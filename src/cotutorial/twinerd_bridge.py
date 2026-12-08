@@ -555,3 +555,95 @@ def run_twinerd_demo(
         "bang_links": [u for u in (novnc_url, grant_url) if u],
         "bang_commands": [f"cotutorial twinerd demo {tutorial.id} --yes --grant <tmrcpt1...>"],
     }
+
+
+def _resolve_vm_chrome_binary() -> str:
+    for cand in ("google-chrome", "chromium", "chromium-browser", "chrome"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    return "google-chrome"
+
+
+def _resolve_vm_snapshot_dir(vm: str, snapshot_dir: Optional[str] = None) -> Path:
+    if snapshot_dir:
+        return Path(snapshot_dir).expanduser()
+    base = Path.home() / ".local" / "share" / "twinerd" / "vms" / vm / "home"
+    if base.is_dir():
+        snaps = sorted([p for p in base.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
+        if snaps:
+            return snaps[0]
+    return base
+
+
+def launch_vm_browser_with_cdp(
+    *,
+    vm: str = "default",
+    snapshot_dir: Optional[str] = None,
+    url: str = "about:blank",
+    cdp_port: int = 9222,
+    display: Optional[str] = None,
+    execute: bool = False,
+) -> Dict[str, Any]:
+    """Build or run Chrome launch with `--remote-debugging-port` on a cloned Twinerd VM profile for CDP control."""
+    import shlex
+    import time
+
+    snap = _resolve_vm_snapshot_dir(vm, snapshot_dir)
+    chrome_bin = _resolve_vm_chrome_binary()
+    argv = [
+        chrome_bin,
+        f"--user-data-dir={snap}",
+        f"--remote-debugging-port={int(cdp_port)}",
+        "--remote-debugging-address=127.0.0.1",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--new-window",
+        url,
+    ]
+    cmd_str = shlex.join(argv)
+    cdp_url = f"http://127.0.0.1:{int(cdp_port)}"
+    out: Dict[str, Any] = {
+        "schema": "cotutorial.vm-browser-cdp/v1",
+        "status": "planned",
+        "vm": vm,
+        "snapshot_dir": str(snap),
+        "cdp_port": int(cdp_port),
+        "cdp_url": cdp_url,
+        "display": display or ":101",
+        "command": cmd_str,
+    }
+    if not execute:
+        return out
+
+    snap.mkdir(parents=True, exist_ok=True)
+    launched_via = "subprocess"
+    if find_twinerd_mcp_bin():
+        try:
+            with TwinerdMcpClient() as client:
+                client.call_tool("app_launch", {"command": cmd_str, "target_id": vm})
+                launched_via = "twinerd-mcp"
+        except Exception:
+            launched_via = "subprocess"
+
+    if launched_via == "subprocess":
+        env = dict(os.environ)
+        env["DISPLAY"] = display or env.get("DISPLAY") or ":101"
+        subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    cdp_version: Any = None
+    deadline = time.time() + 4.0
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{cdp_url}/json/version", timeout=0.6) as resp:
+                if int(getattr(resp, "status", 200)) == 200:
+                    cdp_version = json.loads(resp.read().decode("utf-8"))
+                    break
+        except Exception:
+            time.sleep(0.25)
+
+    out["launched_via"] = launched_via
+    out["cdp_version"] = cdp_version
+    out["status"] = "ready" if cdp_version else "launched_cdp_pending"
+    return out
+

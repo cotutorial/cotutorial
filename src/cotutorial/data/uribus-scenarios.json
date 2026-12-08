@@ -1,0 +1,158 @@
+{
+  "schema": "cotutorial.templates/v1",
+  "templates": [
+    {
+      "id": "tellmesh-jetson-orin-to-oqllm",
+      "title": "Expose Jetson Orin (jetson-867e) LLM to user.oqllm.com & app.heyasa.com via TellMesh + Twinerd CDP",
+      "summary": "Executes end-to-end UriBus scenario: probes Twinerd VM + Jetson Orin TellMesh node, clones PC Chrome session into VM, launches Chrome with CDP remote-debugging port, navigates TellMesh permissions & connect portals via browser://cdp with browser://kvm OCR fallback, and verifies jetson-867e in user.oqllm.com.",
+      "tags": ["tellmesh", "jetson", "orin", "jetson-867e", "oqllm", "twinerd", "cdp", "uribus", "heyasa"],
+      "steps": [
+        {
+          "id": "step-1-probe-twinerd-vm",
+          "title": "Probe Twinerd VM noVNC target & Jetson Orin sensor readiness",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Checks active Twinerd VMs/noVNC ports and verifies Jetson Orin TellMesh LLM service readiness.",
+          "probe": {"type": "twinerd_vm_probe"},
+          "sensors": [
+            {
+              "uri": "sensor://twinerd/vm/default/health",
+              "description": "Twinerd VM noVNC reachability probe"
+            },
+            {
+              "uri": "sensor://jetson-867e/llm/health",
+              "description": "Jetson Orin TellMesh LLM availability sensor"
+            }
+          ],
+          "triggers": [
+            {
+              "uri": "trigger://cotutorial/on-jetson-offline",
+              "on_uri_pattern": "sensor://jetson-867e/llm/*",
+              "on_statuses": ["alert", "critical", "offline"],
+              "target_template_id": "tellmesh-jetson-orin-to-oqllm"
+            }
+          ],
+          "actions": [
+            {
+              "uri": "vm://twinerd/status",
+              "payload": {"vm": "default"}
+            }
+          ],
+          "bang_commands": [
+            "cotutorial twinerd status --json"
+          ]
+        },
+        {
+          "id": "step-2-clone-browser-to-vm",
+          "title": "Clone PC Chrome open tabs & cookies into Twinerd VM (with CDP launch)",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": ["step-1-probe-twinerd-vm"],
+          "requires_grant": false,
+          "description": "Creates an SQLite-safe Chrome snapshot for tellmesh.com, user.oqllm.com, and app.heyasa.com and prepares Chrome with --remote-debugging-port for deterministic browser://cdp automation.",
+          "actions": [
+            {
+              "uri": "vm://twinerd/clone-browser",
+              "payload": {
+                "browser": "auto",
+                "vm": "default",
+                "domains": ["tellmesh.com", "user.oqllm.com", "app.heyasa.com"],
+                "import_passwords": false
+              }
+            },
+            {
+              "uri": "vm://twinerd/launch-browser",
+              "payload": {
+                "vm": "default",
+                "cdp_port": 9222,
+                "url": "https://tellmesh.com/login/permissions.html"
+              }
+            }
+          ],
+          "bang_commands": [
+            "cotutorial twinerd clone-browser --browser auto --vm default --domains tellmesh.com,user.oqllm.com,app.heyasa.com --execute",
+            "python -m cotutorial.uribus_runtime launch-browser --vm default --cdp-port 9222 --execute"
+          ]
+        },
+        {
+          "id": "step-3-grant-orin-in-tellmesh",
+          "title": "Pre-grant proc://device/jetson-867e/llm/* for portal:user-oqllm-com",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-2-clone-browser-to-vm"],
+          "requires_grant": true,
+          "boundary_code": "tellmesh_pregrant_approval",
+          "description": "Opens TellMesh permissions pre-grant URL in VM Chrome via CDP (falling back to browser://kvm OCR click if CDP is unavailable) and pauses if phone/2FA or owner confirmation is needed.",
+          "actions": [
+            {
+              "uri": "browser://cdp/page/command/navigate",
+              "payload": {
+                "url": "https://tellmesh.com/login/permissions.html?pregrant_uri=proc%3A%2F%2Fdevice%2Fjetson-867e%2Fllm%2F%2A&pregrant_principal=portal%3Auser-oqllm-com&pregrant_kind=device&pregrant_effect=read&pregrant_ttl=86400"
+              },
+              "fallback_uri": "browser://kvm/page/command/navigate"
+            }
+          ],
+          "bang_links": [
+            "https://tellmesh.com/login/permissions.html?pregrant_uri=proc%3A%2F%2Fdevice%2Fjetson-867e%2Fllm%2F%2A&pregrant_principal=portal%3Auser-oqllm-com&pregrant_kind=device&pregrant_effect=read&pregrant_ttl=86400"
+          ]
+        },
+        {
+          "id": "step-4-bind-resources-token-in-oqllm",
+          "title": "Issue TellMesh resources token & sync user.oqllm.com/#org-proxy",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": ["step-3-grant-orin-in-tellmesh"],
+          "requires_grant": true,
+          "description": "Navigates VM browser via CDP to TellMesh resources connect flow and binds the device manifest token inside user.oqllm.com/#org-proxy.",
+          "actions": [
+            {
+              "uri": "browser://cdp/page/command/navigate",
+              "payload": {
+                "url": "https://tellmesh.com/login/connect.html?portal=user-oqllm-com&scope=resources&ttl=604800&group=oqllm"
+              },
+              "fallback_uri": "browser://kvm/page/command/navigate"
+            },
+            {
+              "uri": "browser://cdp/page/command/navigate",
+              "payload": {
+                "url": "https://user.oqllm.com/#org-proxy"
+              },
+              "fallback_uri": "browser://kvm/page/command/navigate"
+            }
+          ],
+          "bang_links": [
+            "https://tellmesh.com/login/connect.html?portal=user-oqllm-com&scope=resources&ttl=604800&group=oqllm",
+            "https://user.oqllm.com/#org-proxy"
+          ]
+        },
+        {
+          "id": "step-5-verify-orin-in-oqllm-models",
+          "title": "Verify jetson-867e models appear in user.oqllm.com/#models",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-4-bind-resources-token-in-oqllm"],
+          "description": "Checks user.oqllm.com/#models via browser://cdp (or read probe) and records final completion LOG onto UriBus.",
+          "sensors": [
+            {
+              "uri": "sensor://oqllm/models/jetson-867e",
+              "description": "Confirms Jetson Orin models visible in oqLLM catalog"
+            }
+          ],
+          "actions": [
+            {
+              "uri": "browser://cdp/page/command/navigate",
+              "payload": {
+                "url": "https://user.oqllm.com/#models"
+              },
+              "fallback_uri": "browser://kvm/page/command/navigate"
+            }
+          ],
+          "bang_links": [
+            "https://user.oqllm.com/#models",
+            "https://app.heyasa.com/panel/apx.html?uri=proc%3A%2F%2Fdevice%2Fjetson-867e%2Fllm%2Fmodels%2Fv1"
+          ]
+        }
+      ]
+    }
+  ]
+}

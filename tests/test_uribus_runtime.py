@@ -1,0 +1,132 @@
+"""Tests for 5-mode UriBus runtime, VM Chrome CDP launcher, and tellmesh-jetson-orin-to-oqllm scenario."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from cotutorial.models import Tutorial
+from cotutorial.oqllm_bridge import generate_tutorial, get_template, load_builtin_templates
+from cotutorial.twinerd_bridge import launch_vm_browser_with_cdp
+from cotutorial.uribus_runtime import (
+    URTLOG_RECORD_SCHEMA,
+    build_uribus_record,
+    emit_tutorial_uribus_jsonl,
+    execute_tutorial_uribus,
+    main as uribus_cli_main,
+)
+
+
+def test_uribus_scenario_merges_into_templates_without_changing_v1_hashes() -> None:
+    templates = load_builtin_templates()
+    ids = {t["id"] for t in templates}
+    assert "tellmesh-jetson-orin-to-oqllm" in ids
+    assert "github-app-install-lockerless" in ids
+
+    v1 = generate_tutorial("github-app-install-lockerless", template_id="github-app-install-lockerless", use_llm=False)
+    h1 = v1.compute_plan_hash()
+    assert len(h1) == 64
+
+    tpl_dict = get_template("tellmesh-jetson-orin-to-oqllm")
+    assert tpl_dict is not None
+    tut = Tutorial.from_dict(tpl_dict)
+    waves = tut.validate()
+    assert len(waves) == 5
+    assert tut.steps[0].sensors
+    assert tut.steps[0].triggers
+    assert tut.steps[2].actions[0]["fallback_uri"] == "browser://kvm/page/command/navigate"
+
+
+def test_emit_uribus_jsonl_template_and_plan_modes(tmp_path: Path) -> None:
+    tut = generate_tutorial("tellmesh-jetson-orin-to-oqllm", template_id="tellmesh-jetson-orin-to-oqllm", use_llm=False)
+
+    tpl_path = tmp_path / "scenario.template.uribus.jsonl"
+    tpl_meta = emit_tutorial_uribus_jsonl(tut, tpl_path, mode="template", device_id="jetson-867e")
+    assert tpl_meta["mode"] == "template"
+    tpl_rows = [json.loads(line) for line in tpl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert all(r["schema"] == URTLOG_RECORD_SCHEMA for r in tpl_rows)
+    kinds = {r["kind"] for r in tpl_rows}
+    assert kinds == {"template", "sensor", "trigger"}
+    assert any(r["dsl"].startswith("TEMPLATE ") for r in tpl_rows)
+    assert any(r["dsl"].startswith("SENSOR ") for r in tpl_rows)
+    assert any(r["dsl"].startswith("TRIGGER ") for r in tpl_rows)
+
+    plan_path = tmp_path / "scenario.plan.uribus.jsonl"
+    plan_meta = emit_tutorial_uribus_jsonl(tut, plan_path, mode="plan", device_id="jetson-867e", run_id="run_demo_1")
+    assert plan_meta["mode"] == "plan"
+    plan_rows = [json.loads(line) for line in plan_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert any(r["kind"] == "intent" and r["dsl"].startswith("PLAN ") for r in plan_rows)
+
+
+def test_execute_tutorial_uribus_dry_run_redacts_secrets_and_pauses_at_human(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setattr(
+        "cotutorial.uribus_runtime.discover_twinerd_targets",
+        lambda: {"available": True, "targets": [{"target_id": "default", "novnc_url": "http://127.0.0.1:40401/vnc.html"}]},
+    )
+
+    tut = generate_tutorial("tellmesh-jetson-orin-to-oqllm", template_id="tellmesh-jetson-orin-to-oqllm", use_llm=False)
+    log_path = tmp_path / "exec.uribus.jsonl"
+    _tut, run, summary = execute_tutorial_uribus(tut, uribus_path=log_path, vm="default", cdp_port=9222, dry_run=True)
+
+    assert run.overall_status == "awaiting_human"
+    assert summary["emitted_plan_events"] >= 5
+    assert summary["appended_live_events"] >= 3
+    rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    emitted_kinds = {r["kind"] for r in rows}
+    assert {"template", "intent", "sensor", "trigger", "log"}.issubset(emitted_kinds)
+
+    # Secret redaction check inside UriBus record builder
+    redacted_rec = build_uribus_record(
+        kind="log",
+        uri="shell://local/exec",
+        summary="token sk-supersecret1234567890 leaked?",
+        metadata={"note": "ghp_0123456789abcdefghijklmnopqrstuvwxyz"},
+    )
+    serialized = json.dumps(redacted_rec)
+    assert "sk-supersecret1234567890" not in serialized
+    assert "ghp_0123456789abcdefghijklmnopqrstuvwxyz" not in serialized
+
+
+def test_launch_vm_browser_with_cdp_plan_and_module_cli(tmp_path: Path, capsys) -> None:
+    snap_dir = tmp_path / "chrome-snap"
+    plan = launch_vm_browser_with_cdp(vm="default", snapshot_dir=str(snap_dir), url="https://user.oqllm.com", cdp_port=9222, execute=False)
+    assert plan["schema"] == "cotutorial.vm-browser-cdp/v1"
+    assert plan["status"] == "planned"
+    assert plan["cdp_url"] == "http://127.0.0.1:9222"
+    assert "--remote-debugging-port=9222" in plan["command"]
+    assert f"--user-data-dir={snap_dir}" in plan["command"]
+
+    out_jsonl = tmp_path / "cli.uribus.jsonl"
+    assert uribus_cli_main(["emit", "tellmesh-jetson-orin-to-oqllm", "--out", str(out_jsonl), "--mode", "template"]) == 0
+    capsys.readouterr()
+    assert out_jsonl.is_file()
+
+    assert uribus_cli_main(["launch-browser", "--vm", "default", "--snapshot", str(snap_dir), "--cdp-port", "9222", "--json"]) == 0
+    cli_cdp = json.loads(capsys.readouterr().out)
+    assert cli_cdp["cdp_port"] == 9222
+
+    # Smoke invoke `python -m cotutorial.uribus_runtime run ... --dry-run`
+    src_root = Path(__file__).resolve().parents[1] / "src"
+    env = dict(os.environ, PYTHONPATH=str(src_root), COTUTORIAL_RUNS_DIR=str(tmp_path / "runs"))
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "cotutorial.uribus_runtime",
+            "run",
+            "tellmesh-jetson-orin-to-oqllm",
+            "--uribus-log",
+            str(tmp_path / "subproc.uribus.jsonl"),
+            "--dry-run",
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["schema"] == "cotutorial.uribus-run/v1"

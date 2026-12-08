@@ -39,9 +39,19 @@ def resolve_oqllm_base() -> str:
 
 
 def load_builtin_templates() -> list[Dict[str, Any]]:
-    data_path = Path(__file__).resolve().parent / "data" / "builtin-templates.json"
-    doc = json.loads(data_path.read_text(encoding="utf-8"))
-    return list(doc.get("templates") or [])
+    data_dir = Path(__file__).resolve().parent / "data"
+    doc = json.loads((data_dir / "builtin-templates.json").read_text(encoding="utf-8"))
+    templates = list(doc.get("templates") or [])
+    seen = {t.get("id") for t in templates}
+    extra_path = data_dir / "uribus-scenarios.json"
+    if extra_path.is_file():
+        extra_doc = json.loads(extra_path.read_text(encoding="utf-8"))
+        for item in extra_doc.get("templates") or []:
+            tid = item.get("id")
+            if tid and tid not in seen:
+                seen.add(tid)
+                templates.append(item)
+    return templates
 
 
 def get_template(template_id: str) -> Optional[Dict[str, Any]]:
