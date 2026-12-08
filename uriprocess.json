@@ -1,7 +1,7 @@
 {
   "schema": "uriprocess.rust-package/v1",
   "name": "cotutorial",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "crate": "cotutorial-kernel",
   "transports": ["cdylib"],
   "fallback_chain": ["cotutorial"],
@@ -15,6 +15,8 @@
     "proc://cotutorial/kvm/plan/v1",
     "proc://cotutorial/auth/login/v1",
     "proc://cotutorial/twinerd/clone_plan/v1",
-    "proc://cotutorial/twinerd/share_plan/v1"
+    "proc://cotutorial/twinerd/share_plan/v1",
+    "proc://cotutorial/twinerd/vm_inject/v1",
+    "proc://cotutorial/twinerd/workspace/v1"
   ]
 }
