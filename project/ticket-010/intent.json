@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-010",
+  "summary": "Add OQL v6 to cotutorial bridge, oql_scenario_store probe and live Twinerd VM workflow",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-010/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/data/builtin-templates.json",
+    "src/cotutorial/oql_bridge.py",
+    "src/cotutorial/runner.py",
+    "tests/test_oql_bridge.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

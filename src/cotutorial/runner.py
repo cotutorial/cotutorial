@@ -195,6 +195,47 @@ def _probe_twinerd_vm(_probe: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _probe_oql_scenario_store(probe: Dict[str, Any]) -> Dict[str, Any]:
+    url = str(probe.get("url") or "").strip()
+    required_commands = [str(c).strip() for c in (probe.get("required_commands") or []) if str(c).strip()]
+    expected_sha = str(probe.get("expected_sha256") or "").strip()
+    if not url:
+        return {"status": "failed", "message": "oql_scenario_store probe missing url"}
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return {"status": "failed", "message": f"GET {url} failed: {type(exc).__name__}"}
+    dsl = str(data.get("dsl") or "")
+    if not dsl.strip():
+        return {"status": "failed", "message": f"Scenario at {url} returned empty dsl"}
+    missing = [cmd for cmd in required_commands if cmd not in dsl]
+    if missing:
+        return {
+            "status": "failed",
+            "scenario_id": data.get("id"),
+            "missing_commands": missing,
+            "message": f"Scenario {data.get('id') or url} missing required OQL commands: {missing}",
+        }
+    actual_sha = str(data.get("sha256") or "")
+    if expected_sha and actual_sha and actual_sha != expected_sha:
+        return {
+            "status": "failed",
+            "scenario_id": data.get("id"),
+            "expected_sha256": expected_sha,
+            "actual_sha256": actual_sha,
+            "message": f"Scenario {data.get('id') or url} sha256 mismatch ({actual_sha} != {expected_sha})",
+        }
+    return {
+        "status": "passed",
+        "scenario_id": data.get("id"),
+        "sha256": actual_sha,
+        "bytes": data.get("bytes") or len(dsl.encode("utf-8")),
+        "message": f"Scenario {data.get('id') or url} ready ({data.get('bytes') or len(dsl)} B, commands={required_commands or ['ok']}).",
+    }
+
+
 def execute_read_probe(probe: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not probe or not isinstance(probe, dict):
         return {"status": "passed", "message": "No automated probe configured."}
@@ -207,6 +248,7 @@ def execute_read_probe(probe: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "personauth_device_probe": _probe_personauth_device,
         "oqllm_ready": _probe_oqllm_ready,
         "twinerd_vm_probe": _probe_twinerd_vm,
+        "oql_scenario_store": _probe_oql_scenario_store,
     }
     fn = handlers.get(str(probe.get("type") or ""))
     return fn(probe) if fn is not None else {"status": "failed", "message": f"Unsupported read probe type: {probe.get('type')}"}
