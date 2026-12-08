@@ -415,14 +415,13 @@ def dispatch_uri_action(
             domains = [str(d) for d in (payload.get("domains") or [])]
             import_pw = bool(payload.get("import_passwords", False))
             if yes and not dry_run:
-                res = execute_browser_clone_snapshot(
-                    browser=browser, vm_name=eff_vm, domains=domains, import_passwords=import_pw
-                )
+                res = execute_browser_clone_snapshot(browser, eff_vm)
+                dest = res.get("snapshot_path") or res.get("snapshot_dest") or "staged"
                 return {
                     "status": "passed",
                     "uri": uri_raw,
                     "result": res,
-                    "message": f"Cloned {res.get('effective_browser')} tabs ({res.get('open_tabs_count')}) -> {res.get('target_dest')}",
+                    "message": f"Cloned {res.get('browser')} tabs ({res.get('open_tabs_count')}) -> {dest}",
                 }
             plan = build_browser_clone_plan(browser=browser, vm_name=eff_vm, domains=domains, import_passwords=import_pw)
             return {
