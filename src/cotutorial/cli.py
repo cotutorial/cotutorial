@@ -21,6 +21,7 @@ from cotutorial.auth import (
 )
 from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
 from cotutorial.oql_bridge import oql_to_tutorial
+from cotutorial.oql_config_bridge import handle_config_nl, handle_from_oql_uribus, handle_to_oql
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
@@ -84,7 +85,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p_oql.add_argument("--vm", default="default", help="Twinerd VM target id")
     p_oql.add_argument("--dry-run", action="store_true", help="Preview Twinerd demo without executing input actions")
     p_oql.add_argument("--output", default="", help="Optional output path for JSON tutorial")
+    p_oql.add_argument("--uribus-out", default="", help="Emit enriched 5-mode UriBus JSONL to PATH")
+    p_oql.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live mirror")
     p_oql.add_argument("--json", action="store_true")
+
+    p_to_oql = sub.add_parser("to-oql", help="Compile natural language into OQL v6 + enriched Co-Tutorial")
+    p_to_oql.add_argument("nl_request", help="Natural-language test procedure description")
+    p_to_oql.add_argument("--scenario-id", default="custom-oql-scenario", help="Target OQL scenario slug")
+    p_to_oql.add_argument("--lang", default="pl", help="Human description language (pl/en)")
+    p_to_oql.add_argument("--use-oqllm", action="store_true", help="Allow OQLLM fallback when deterministic rules match nothing")
+    p_to_oql.add_argument("--output", default="", help="Optional output path for generated .oql")
+    p_to_oql.add_argument("--uribus-out", default="", help="Emit 5-mode UriBus JSONL to PATH")
+    p_to_oql.add_argument("--json", action="store_true")
+
+    p_cfg_nl = sub.add_parser("config-nl", help="Inspect OQL config layer or compile NL config patch with human gate")
+    p_cfg_nl.add_argument("layer_file", help="Path to OQL config layer (.oql)")
+    p_cfg_nl.add_argument("--request", default="", help="Optional NL config change request (omit to render human view)")
+    p_cfg_nl.add_argument("--lang", default="pl", help="Human description language (pl/en)")
+    p_cfg_nl.add_argument("--use-oqllm", action="store_true", help="Allow OQLLM fallback when deterministic rules match nothing")
+    p_cfg_nl.add_argument("--uribus-out", default="", help="Emit approval workflow UriBus JSONL to PATH")
+    p_cfg_nl.add_argument("--json", action="store_true")
 
     p_plan = sub.add_parser("plan", help="Compute topological waves for a tutorial")
     p_plan.add_argument("target")
@@ -622,14 +642,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not src_path.is_file():
             print(f"OQL file not found: {src_path}", file=sys.stderr)
             return 2
+        src_text = src_path.read_text(encoding="utf-8")
         tut = oql_to_tutorial(
-            src_path.read_text(encoding="utf-8"),
+            src_text,
             scenario_id=args.scenario_id or None,
             source_path=str(src_path),
             connect_url=args.connect_url or None,
             lang=args.lang,
             explain_via_oqllm=bool(args.explain),
             include_twinerd_probe=not args.no_vm_probe,
+        )
+        tut, uribus_meta = handle_from_oql_uribus(
+            tut,
+            src_text,
+            scenario_id=args.scenario_id or None,
+            uribus_out=args.uribus_out,
+            urtlog_state=args.urtlog_state,
         )
         if args.output:
             Path(args.output).write_text(json.dumps(tut.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -639,13 +667,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.twinerd_guide:
             tw_res = run_twinerd_guide(tut, target_id=args.vm)
         if args.json:
-            payload = tut.to_dict() if tw_res is None else {"tutorial": tut.to_dict(), "twinerd": tw_res}
+            payload = {**tut.to_dict(), **uribus_meta} if tw_res is None else {"tutorial": tut.to_dict(), "twinerd": tw_res, **uribus_meta}
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
             print(render_tutorial_markdown(tut.to_dict()))
             if tw_res is not None:
                 print(f"Twinerd [{tw_res.get('status')}] planned_actions={len(tw_res.get('planned_actions') or [])} frame_b64={tw_res.get('captured_frame_bytes', 0)}")
         return 0
+
+    if args.command == "to-oql":
+        return handle_to_oql(args)
+
+    if args.command == "config-nl":
+        return handle_config_nl(args)
 
     if args.command == "catalog":
         if args.format == "gbnf":
