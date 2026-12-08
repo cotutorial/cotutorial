@@ -236,7 +236,19 @@ def build_browser_clone_plan(
     detected = detect_host_browsers(home=home)
     norm_browser = (browser or "auto").strip().lower()
     if norm_browser == "auto":
-        selected = detected[0]["browser"] if detected else "chrome"
+        if detected:
+            ranked = sorted(
+                detected,
+                key=lambda row: (
+                    (4 if row.get("has_open_tabs") else 0)
+                    + (2 if row.get("has_logins") else 0)
+                    + (1 if row.get("has_cookies") else 0)
+                ),
+                reverse=True,
+            )
+            selected = ranked[0]["browser"]
+        else:
+            selected = "chrome"
     else:
         if norm_browser not in _BROWSER_CONFIG_PATHS:
             raise ValueError(f"Unsupported browser {browser!r}; expected auto, firefox, chrome, chromium, brave")
@@ -331,6 +343,8 @@ def execute_browser_clone_snapshot(
     safe_vm = _safe_vm_name(vm_name)
     base_home = (home or Path.home()).resolve()
     target_dest = (dest_dir or (base_home / ".local" / "share" / "twinerd" / "vms" / safe_vm / "home")).resolve()
+    target_dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tabs_count = len(extract_open_browser_tabs(browser, home=base_home))
     try:
         from twinerd_browser_vault.profiles import create_profile_snapshot  # type: ignore
 
@@ -340,18 +354,19 @@ def execute_browser_clone_snapshot(
             "status": "ok" if snap else "skipped",
             "browser": browser,
             "vm_name": safe_vm,
+            "open_tabs_count": tabs_count,
             "snapshot_path": str(snap) if snap else None,
+            "next_command": f"cotutorial twinerd workspace --vm {safe_vm}",
         }
     except ImportError:
         bin_path = shutil.which("twinerd-browser-vault")
         if not bin_path:
             raise FileNotFoundError("twinerd-browser-vault is not installed on PATH")
-        target_dest.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(
             [bin_path, "snapshot", browser, "--account", safe_vm, "--dest", str(target_dest)],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=120,
         )
         if proc.returncode != 0:
             raise RuntimeError(redact_secrets(proc.stderr or proc.stdout or "snapshot failed"))
@@ -360,7 +375,10 @@ def execute_browser_clone_snapshot(
             "status": "ok",
             "browser": browser,
             "vm_name": safe_vm,
+            "open_tabs_count": tabs_count,
+            "snapshot_dest": str(target_dest),
             "stdout": redact_secrets(proc.stdout.strip()),
+            "next_command": f"cotutorial twinerd workspace --vm {safe_vm}",
         }
 
 

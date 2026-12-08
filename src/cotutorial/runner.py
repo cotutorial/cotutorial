@@ -217,8 +217,29 @@ def _is_builtin_id(target: str) -> bool:
     return get_template(target) is not None
 
 
+def _resolve_target_from_url(target: str) -> str:
+    """Resolve `https://user.cotutorial.com/?tab=plan&template=<id>` or `https://api.cotutorial.com/v1/plans/<id>`."""
+    raw = (target or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return raw
+    import urllib.parse as _up
+
+    parsed = _up.urlparse(raw)
+    qs = _up.parse_qs(parsed.query)
+    if qs.get("template"):
+        return str(qs["template"][0]).strip()
+    if parsed.path.startswith("/v1/plans/"):
+        seg = parsed.path[len("/v1/plans/") :].strip("/")
+        if seg:
+            return seg
+    if qs.get("run"):
+        return str(qs["run"][0]).strip()
+    return raw
+
+
 def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tutorial, List[Dict[str, Any]]]:
-    tut = generate_tutorial(target, template_id=template_id or (target if _is_builtin_id(target) else None), use_llm=False)
+    resolved = _resolve_target_from_url(target)
+    tut = generate_tutorial(resolved, template_id=template_id or (resolved if _is_builtin_id(resolved) else None), use_llm=False)
     return tut, tut.validate()
 
 
