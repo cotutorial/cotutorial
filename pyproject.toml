@@ -4,7 +4,7 @@ build-backend = "sorust.backend"
 
 [project]
 name = "cotutorial"
-version = "0.5.0"
+version = "0.6.0"
 description = "Hybrid human + AI operational tutorial CLI, Twinerd noVNC + KVM connector runner, MCP server, and library for Heyasa, PersonAuth, TellMesh, and OQLLM"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -39,7 +39,7 @@ rust-manifest = "crates/cotutorial-kernel/Cargo.toml"
 rust-library = "cotutorial_kernel"
 artifact-package = "cotutorial"
 abi-version = 1
-resources = ["data/builtin-templates.json"]
+resources = ["data/builtin-templates.json", "data/uribus-scenarios.json"]
 
 [tool.wellmanifest]
 standard = "0.20.168"
