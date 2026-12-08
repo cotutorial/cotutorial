@@ -329,7 +329,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.json:
                 print(json.dumps(plan, indent=2, ensure_ascii=False))
             else:
-                print(f"Browser Clone Plan: browser={plan['selected_browser']} vm={plan['vm_name']}")
+                print(f"Browser Clone Plan: browser={plan['selected_browser']} vm={plan['vm_name']} open_tabs={len(plan.get('open_tabs') or [])}")
+                if "execution" in plan:
+                    ex = plan["execution"]
+                    print(f"  Executed snapshot: status={ex.get('status')} path={ex.get('snapshot_path') or ex.get('snapshot_dest')}")
                 for w in plan["warnings"]:
                     print(f"  WARN: {w}")
                 for st in plan["steps"]:
@@ -397,9 +400,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, indent=2, ensure_ascii=False))
             return 0
         if args.tw_command == "workspace":
-            srv = create_workspace_server(port=args.port, vm_name=args.vm, novnc_url=args.novnc_url)
+            novnc = args.novnc_url
+            if not novnc and not args.check:
+                tlist = discover_twinerd_targets().get("targets") or []
+                if tlist and tlist[0].get("novnc_url"):
+                    novnc = str(tlist[0]["novnc_url"])
+            srv = create_workspace_server(port=args.port, vm_name=args.vm, novnc_url=novnc)
             bound_port = srv.server_address[1]
-            info = {"schema": "cotutorial.workspace-server/v1", "url": f"http://127.0.0.1:{bound_port}/", "vm_name": args.vm, "status": "ready"}
+            info = {"schema": "cotutorial.workspace-server/v1", "url": f"http://127.0.0.1:{bound_port}/", "vm_name": args.vm, "novnc_url": novnc, "status": "ready"}
             if args.check:
                 srv.server_close()
                 print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else f"!{info['url']}")

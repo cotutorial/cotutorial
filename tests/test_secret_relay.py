@@ -210,3 +210,31 @@ def test_vm_inject_and_seal_clipboard_and_workspace_server(monkeypatch, capsys) 
     ws_out = json.loads(capsys.readouterr().out)
     assert ws_out["url"].startswith("http://127.0.0.1:")
 
+
+def test_auto_browser_ranking_loopback_discovery_and_plan_url(tmp_path: Path) -> None:
+    from cotutorial.runner import plan_tutorial
+    from cotutorial.twinerd_bridge import _probe_loopback_novnc_ports
+
+    # Create empty Firefox + Chrome with live tabs/logins; auto must prefer Chrome!
+    (tmp_path / ".mozilla" / "firefox").mkdir(parents=True)
+    ch = tmp_path / ".config" / "google-chrome" / "Default"
+    (ch / "Sessions").mkdir(parents=True)
+    (ch / "Cookies").write_text("sqlite", encoding="utf-8")
+    (ch / "Login Data").write_text("sqlite", encoding="utf-8")
+    plan = build_browser_clone_plan(browser="auto", vm_name="dev-onboarding", home=tmp_path)
+    assert plan["selected_browser"] == "chrome"
+
+    class _OkResp:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *_a):
+            return False
+
+    with patch("urllib.request.urlopen", return_value=_OkResp()):
+        found = _probe_loopback_novnc_ports((56791,))
+        assert len(found) == 1 and found[0].novnc_url.startswith("http://127.0.0.1:56791")
+
+    tut, waves = plan_tutorial("https://user.cotutorial.com/?tab=plan&template=vm-browser-clone-api-key-to-codex#plan")
+    assert tut.id == "vm-browser-clone-api-key-to-codex" and len(waves) == 5
+

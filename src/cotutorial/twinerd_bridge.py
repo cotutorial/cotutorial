@@ -222,7 +222,11 @@ def discover_twinerd_targets(
 
     fallback_novnc = os.environ.get("COTUTORIAL_NOVNC_URL", "").strip()
     if fallback_novnc and fallback_novnc not in seen_urls:
+        seen_urls.add(fallback_novnc)
         targets.append(TwinerdTarget(target_id="env-novnc", source="loopback-novnc", novnc_url=fallback_novnc))
+
+    for t in _probe_loopback_novnc_ports(seen_urls=seen_urls):
+        targets.append(t)
 
     return {
         "schema": "cotutorial.twinerd-status/v1",
@@ -233,6 +237,29 @@ def discover_twinerd_targets(
         "mcp_health": mcp_health,
         "targets": [t.to_dict() for t in targets],
     }
+
+
+def _probe_loopback_novnc_ports(
+    ports: tuple[int, ...] = (56791, 6080, 58555, 6098),
+    *,
+    seen_urls: Optional[set[str]] = None,
+) -> List[TwinerdTarget]:
+    """Probe active local noVNC HTTP endpoints on loopback so `cotutorial twinerd status` sees live VMs."""
+    found: List[TwinerdTarget] = []
+    seen = seen_urls if seen_urls is not None else set()
+    for port in ports:
+        url = f"http://127.0.0.1:{port}/vnc.html?autoconnect=true&resize=scale"
+        if url in seen:
+            continue
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/vnc.html", method="HEAD")
+            with urllib.request.urlopen(req, timeout=0.4) as resp:
+                if int(getattr(resp, "status", 200)) == 200:
+                    seen.add(url)
+                    found.append(TwinerdTarget(target_id=f"loopback-{port}", source="loopback-novnc", novnc_url=url))
+        except Exception:
+            continue
+    return found
 
 
 def render_browser_guide_html(
