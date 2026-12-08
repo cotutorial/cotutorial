@@ -1,0 +1,11 @@
+/.worktrees/
+.subactor/recovery/
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+target/
+.pytest_cache/
+.ruff_cache/
