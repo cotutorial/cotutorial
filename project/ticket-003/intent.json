@@ -1,0 +1,92 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-003",
+  "summary": "Add sorust pyproject, dockuri, and uriprocess packaging contracts",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-003/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "MANIFEST.in",
+    "dockuri.json",
+    "pyproject.toml",
+    "uriprocess.json",
+    "VERSION"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [
+    "ticket-002"
+  ],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "024053de5665164f6210de1d4404130d4a625c49",
+    "targetBranch": "main",
+    "outcome": "Deliver wellmanifest/sorust pyproject packaging, MANIFEST.in, dockuri.json, and uriprocess.json v0.2.0 contracts.",
+    "nonGoals": [
+      "Duplicate application source files (delivered by ticket-002)."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Packaging and URI process contracts isolated to integration workstream depending on ticket-002 application code.",
+      "components": [
+        {
+          "name": "sorust-packaging",
+          "paths": [
+            "pyproject.toml",
+            "MANIFEST.in",
+            "dockuri.json",
+            "uriprocess.json",
+            "VERSION"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "cotutorial CLI + heyasa.registry_kinds entry points"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": [
+          "Packaging manifests only."
+        ]
+      },
+      "rollback": "Revert integration packaging commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh --actor agent"
+        ],
+        "evidence": "GOV-PASS"
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "wellman check --root ."
+        ],
+        "evidence": "0 errors"
+      }
+    ]
+  }
+}
