@@ -1,0 +1,29 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-011",
+  "summary": "Add 5-mode UriBus runtime, URI step actions, VM Chrome CDP launcher, and Jetson Orin scenario",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-011/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "src/cotutorial/models.py",
+    "src/cotutorial/oqllm_bridge.py",
+    "src/cotutorial/twinerd_bridge.py",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_uribus_runtime.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
