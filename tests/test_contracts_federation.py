@@ -119,9 +119,9 @@ def test_lockerless_bridge_py_rest_fallback_and_uribus_guard(tmp_path: Path, mon
 
     # Tier 1: lockerless-py client
     class _FakeClient:
-        def __init__(self, base_url=None, token=None) -> None:
+        def __init__(self, base_url=None, auth_credential=None) -> None:
             self.base_url = base_url
-            self.token = token
+            self.auth_credential = auth_credential
 
         def call(self, op_id: str, **_kwargs):
             if op_id == "secret.list":

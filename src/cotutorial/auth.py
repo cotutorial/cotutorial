@@ -314,7 +314,7 @@ def list_lockerless_metadata() -> Dict[str, Any]:
         try:
             from lockerless.client import Client  # type: ignore
 
-            client = Client(base_url=base, token=tok)
+            client = Client(base, tok)
             data = client.call("secret.list")
             return _normalize_lockerless_entries(data, source="lockerless-py")
         except ImportError:
@@ -376,14 +376,14 @@ def call_lockerless_operation(
         from lockerless import a2a as lk_a2a  # type: ignore
         from lockerless.client import Client  # type: ignore
 
-        client = Client(base_url=base, token=tok)
+        client = Client(base, tok)
         return {"ok": True, "source": "lockerless-a2a", "secret_plane": policy, "result": lk_a2a.send(client, operation=op_id, arguments=args)}
 
     if via in ("client", "auto", "uribus"):
         try:
             from lockerless.client import Client  # type: ignore
 
-            client = Client(base_url=base, token=tok)
+            client = Client(base, tok)
             res = client.call(op_id, **args)
             return {"ok": True, "source": "lockerless-py", "secret_plane": policy, "result": res}
         except ImportError:
