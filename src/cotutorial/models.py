@@ -1,0 +1,338 @@
+"""Data models, Heyasa POA/registry catalog, and version probe helpers for cotutorial."""
+
+from __future__ import annotations
+
+import importlib.metadata
+import json
+import subprocess
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from cotutorial import NativeArtifactError, abi_version, sha256_canonical, validate_dag, verify_native_artifacts
+
+
+@dataclass
+class TutorialStep:
+    id: str
+    title: str
+    actor: str  # "machine" | "human"
+    kind: str  # "read" | "write" | "manual"
+    description: str
+    depends_on: List[str] = field(default_factory=list)
+    probe: Optional[Dict[str, Any]] = None
+    bang_links: List[str] = field(default_factory=list)
+    bang_commands: List[str] = field(default_factory=list)
+    boundary_code: Optional[str] = None
+    requires_grant: bool = False
+    status: str = "pending"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Tutorial:
+    id: str
+    title: str
+    summary: str
+    steps: List[TutorialStep]
+    schema: str = "cotutorial.tutorial/v1"
+    generator: str = "builtin-template"
+    tags: List[str] = field(default_factory=list)
+    plan_hash: str = ""
+
+    def compute_plan_hash(self) -> str:
+        payload = {
+            "schema": self.schema,
+            "id": self.id,
+            "title": self.title,
+            "steps": [
+                {
+                    "id": s.id,
+                    "actor": s.actor,
+                    "kind": s.kind,
+                    "depends_on": s.depends_on,
+                    "probe": s.probe,
+                    "requires_grant": s.requires_grant,
+                }
+                for s in self.steps
+            ],
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        self.plan_hash = sha256_canonical(canonical)
+        return self.plan_hash
+
+    def validate(self) -> List[Dict[str, Any]]:
+        waves = validate_dag([s.to_dict() for s in self.steps])
+        if not self.plan_hash:
+            self.compute_plan_hash()
+        return waves
+
+    def to_dict(self) -> Dict[str, Any]:
+        if not self.plan_hash:
+            self.compute_plan_hash()
+        return {
+            "schema": self.schema,
+            "id": self.id,
+            "title": self.title,
+            "summary": self.summary,
+            "generator": self.generator,
+            "tags": list(self.tags),
+            "plan_hash": self.plan_hash,
+            "steps": [s.to_dict() for s in self.steps],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "Tutorial":
+        raw_steps = data.get("steps") or []
+        steps = [
+            TutorialStep(
+                id=str(item["id"]),
+                title=str(item.get("title") or item["id"]),
+                actor=str(item.get("actor") or "machine"),
+                kind=str(item.get("kind") or ("manual" if item.get("actor") == "human" else "read")),
+                description=str(item.get("description") or ""),
+                depends_on=[str(d) for d in (item.get("depends_on") or [])],
+                probe=item.get("probe"),
+                bang_links=[str(x) for x in (item.get("bang_links") or [])],
+                bang_commands=[str(x) for x in (item.get("bang_commands") or [])],
+                boundary_code=item.get("boundary_code"),
+                requires_grant=bool(item.get("requires_grant", False)),
+                status=str(item.get("status") or "pending"),
+            )
+            for item in raw_steps
+        ]
+        tut = cls(
+            id=str(data.get("id") or "custom-tutorial"),
+            title=str(data.get("title") or "Custom Operational Tutorial"),
+            summary=str(data.get("summary") or ""),
+            steps=steps,
+            schema=str(data.get("schema") or "cotutorial.tutorial/v1"),
+            generator=str(data.get("generator") or "oqllm"),
+            tags=[str(t) for t in (data.get("tags") or [])],
+            plan_hash=str(data.get("plan_hash") or ""),
+        )
+        tut.validate()
+        return tut
+
+
+@dataclass
+class TutorialRun:
+    run_id: str
+    tutorial_id: str
+    plan_hash: str
+    overall_status: str
+    step_results: Dict[str, Dict[str, Any]]
+    waves: List[Dict[str, Any]]
+    schema: str = "cotutorial.run/v1"
+    oqllm_analysis: Optional[Dict[str, Any]] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class TwinerdTarget:
+    target_id: str
+    source: str  # "twinerd-mcp" | "tellmesh-mesh" | "loopback-novnc"
+    display: str = ":101"
+    novnc_url: str = ""
+    resolution: str = "1024x768"
+    operation_uri: str = "proc://device/twinerd-vm/twinerd/*"
+    kasm_available: bool = False
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class KvmDemoAction:
+    step_id: str
+    description: str
+    kvm_uri: str
+    mcp_tool: str
+    parameters: Dict[str, Any] = field(default_factory=dict)
+    human_only: bool = False
+    rationale: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def get_api_registry() -> Dict[str, Any]:
+    return {
+        "schema": "wellmanifest.api-registry/v1",
+        "service": "api.cotutorial.com",
+        "version": "0.2.0",
+        "operations": [
+            {"id": "health", "method": "GET", "path": "/health", "mutating": False, "summary": "Service health"},
+            {"id": "templates.list", "method": "GET", "path": "/v1/templates", "mutating": False, "summary": "List templates"},
+            {"id": "tutorials.generate", "method": "POST", "path": "/v1/tutorials/generate", "mutating": True, "summary": "Generate tutorial via OQLLM"},
+            {"id": "tutorials.verify", "method": "POST", "path": "/v1/tutorials/verify", "mutating": False, "summary": "Verify machine probes"},
+            {"id": "tutorials.analyze", "method": "POST", "path": "/v1/tutorials/analyze", "mutating": False, "summary": "Analyze blocker via OQLLM"},
+            {"id": "twinerd.connect", "method": "GET", "path": "/v1/twinerd/connect", "mutating": False, "summary": "TellMesh group=twinerd & KVM routes"},
+            {"id": "twinerd.guide_plan", "method": "POST", "path": "/v1/twinerd/guide-plan", "mutating": False, "summary": "Plan VM noVNC guide & KVM demo"},
+            {"id": "auth.device.start", "method": "POST", "path": "/v1/auth/device", "mutating": True, "summary": "PersonAuth CLI device grant"},
+        ],
+    }
+
+
+def get_poa_operations() -> List[Dict[str, Any]]:
+    return [
+        {
+            "uri": "proc://cotutorial/tutorial/generate/v1",
+            "system": "cotutorial",
+            "kind": "command",
+            "desc": "Generate a hybrid human+AI operational tutorial via oqllm and validate DAG via Rust .so",
+            "triggers": ["generuj tutorial", "utworz tutorial", "generate tutorial", "cotutorial", "zainstaluj aplikacje github"],
+            "effects": ["llm:read", "fs:write"],
+            "urn": "urn:heyasa:cotutorial:tutorial:generate",
+            "aliases": ["cotutorial://tutorial/generate"],
+            "parameters": {"problem": "string", "template": "string?", "lang": "string?"},
+            "canonical": True,
+        },
+        {
+            "uri": "proc://cotutorial/tutorial/plan/v1",
+            "system": "cotutorial",
+            "kind": "query",
+            "desc": "Plan hybrid machine+human execution waves for an operational tutorial",
+            "triggers": ["plan tutorial", "zaplanuj kroki", "cotutorial plan"],
+            "effects": ["fs:read"],
+            "urn": "urn:heyasa:cotutorial:tutorial:plan",
+            "aliases": ["cotutorial://tutorial/plan"],
+            "parameters": {"target": "string"},
+            "canonical": True,
+        },
+        {
+            "uri": "proc://cotutorial/tutorial/verify/v1",
+            "system": "cotutorial",
+            "kind": "query",
+            "desc": "Verify read-only machine steps and report exact ! human boundaries",
+            "triggers": ["weryfikuj tutorial", "verify tutorial", "sprawdz kroki", "cotutorial verify"],
+            "effects": ["net:read", "fs:read"],
+            "urn": "urn:heyasa:cotutorial:tutorial:verify",
+            "aliases": ["cotutorial://tutorial/verify"],
+            "parameters": {"target": "string"},
+            "canonical": True,
+        },
+        {
+            "uri": "proc://cotutorial/tutorial/analyze/v1",
+            "system": "cotutorial",
+            "kind": "query",
+            "desc": "Analyze a failed step or permission blocker through oqllm.com",
+            "triggers": ["analizuj blad", "analyze blocker", "dlaczego nie dziala"],
+            "effects": ["llm:read"],
+            "urn": "urn:heyasa:cotutorial:tutorial:analyze",
+            "aliases": ["cotutorial://tutorial/analyze"],
+            "parameters": {"target": "string", "step": "string?"},
+            "canonical": True,
+        },
+        {
+            "uri": "proc://cotutorial/twinerd/guide/v1",
+            "system": "cotutorial",
+            "kind": "command",
+            "desc": "Display tutorial step guide in Twinerd VM noVNC embedded browser with OSD toasts",
+            "triggers": ["twinerd guide", "pokaz w novnc", "przegladarka twinerd", "novnc tutorial"],
+            "effects": ["ui:notify", "browser:open"],
+            "urn": "urn:heyasa:cotutorial:twinerd:guide",
+            "aliases": ["cotutorial://twinerd/guide", "twinerd://cotutorial/guide"],
+            "parameters": {"target": "string", "vm": "string?"},
+            "canonical": True,
+        },
+        {
+            "uri": "proc://cotutorial/twinerd/demo/v1",
+            "system": "cotutorial",
+            "kind": "command",
+            "desc": "Observe Twinerd VM, plan KVM actions via OQLLM Vision/POA, and run bounded AI KVM demo",
+            "triggers": ["twinerd demo", "pokaz przez kvm", "ai kvm demo", "steruj novnc"],
+            "effects": ["vision:read", "kvm:control"],
+            "urn": "urn:heyasa:cotutorial:twinerd:demo",
+            "aliases": ["cotutorial://twinerd/demo", "kvm://cotutorial/demo"],
+            "parameters": {"target": "string", "connector": "string?", "yes": "boolean?"},
+            "canonical": True,
+        },
+    ]
+
+
+def get_gbnf_grammar() -> str:
+    return (
+        'root ::= "cotutorial " subcmd\n'
+        'subcmd ::= "generate " arg | "plan " arg | "verify " arg | "run " arg | "analyze " arg | "ask " arg | "twinerd " twcmd | "doctor" | "login"\n'
+        'twcmd ::= "status" | "guide " arg | "demo " arg\n'
+        'arg ::= [^\\n]+\n'
+    )
+
+
+def get_registry_spec() -> Dict[str, Any]:
+    """Entry point for `heyasa.registry_kinds`."""
+    return {
+        "kind": "cotutorial_operation",
+        "schema": "heyasa.registry-seed/v1",
+        "system": "cotutorial",
+        "api_registry": get_api_registry(),
+        "poa_operations": get_poa_operations(),
+    }
+
+
+def probe_version() -> Dict[str, Any]:
+    pkg_dir = Path(__file__).resolve().parent
+    source_version = "0.2.0"
+    git_head = "unknown"
+    repo_root = pkg_dir.parent.parent
+    if (repo_root / "VERSION").is_file():
+        source_version = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
+    if (repo_root / ".git").exists():
+        res = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+        if res.returncode == 0:
+            git_head = res.stdout.strip()
+
+    installed_version = "not-installed"
+    install_mode = "unknown"
+    try:
+        dist = importlib.metadata.distribution("cotutorial")
+        installed_version = dist.version
+        direct_url = dist.read_text("direct_url.json") or ""
+        install_mode = "editable" if '"editable": true' in direct_url else "wheel"
+    except importlib.metadata.PackageNotFoundError:
+        pass
+
+    wheel_parity = "no-local-dist-wheel"
+    for whl_dir in (repo_root / ".subactor" / "recovery" / "dist", repo_root / "dist"):
+        if whl_dir.is_dir():
+            wheels = sorted(whl_dir.glob("cotutorial-*.whl"))
+            if wheels:
+                wheel_parity = wheels[-1].name
+                break
+
+    try:
+        native = verify_native_artifacts()
+        native["kernel_abi"] = abi_version()
+    except NativeArtifactError as exc:
+        native = {"mode": "error", "error": str(exc)}
+
+    return {
+        "package": "cotutorial",
+        "source_version": source_version,
+        "git_head": git_head,
+        "installed_version": installed_version,
+        "install_mode": install_mode,
+        "wheel_artifact": wheel_parity,
+        "native": native,
+    }
+
+
+def format_version_output() -> str:
+    info = probe_version()
+    nat = info["native"]
+    nat_desc = (
+        f"sorust:{nat.get('mode')} abi=v{nat.get('kernel_abi')} rust={str(nat.get('rust_sha256', ''))[:12]}"
+        if nat.get("mode") != "error"
+        else f"native-error:{nat.get('error')}"
+    )
+    return (
+        f"cotutorial {info['installed_version'] if info['installed_version'] != 'not-installed' else info['source_version']} "
+        f"(source={info['source_version']}@{info['git_head']}, "
+        f"installed={info['installed_version']}[{info['install_mode']}], "
+        f"dist={info['wheel_artifact']}, {nat_desc})"
+    )

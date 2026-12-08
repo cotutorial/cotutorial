@@ -1,0 +1,9 @@
+[package]
+name = "cotutorial-kernel"
+version = "0.2.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "cotutorial_kernel"
+crate-type = ["cdylib"]

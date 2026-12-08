@@ -1,0 +1,209 @@
+{
+  "schema": "cotutorial.templates/v1",
+  "templates": [
+    {
+      "id": "github-app-install-lockerless",
+      "title": "Install GitHub App (willman-integration) & Configure Lockerless + Repo Secrets",
+      "summary": "Resolves the exact boundary where a GitHub PAT (repo/workflow/read:org) and TellMesh merge grant cannot create/install a GitHub App or generate a PEM key: probes live org installations and Lockerless metadata first, pauses cleanly for owner installation/vault storage with actionable ! commands, then verifies and configures repo variables/secrets.",
+      "tags": ["github", "app", "willman", "willman-integration", "lockerless", "heyasa", "install", "pem", "secrets", "zainstaluj", "aplikacje"],
+      "steps": [
+        {
+          "id": "step-1-probe-org-apps",
+          "title": "Probe GitHub organization App installations and repo secrets",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Checks gh api /orgs/{org}/installations, repo variables/secrets on {repo}, and Lockerless entry metadata for {app_slug}.",
+          "probe": {"type": "gh_org_installations", "org": "heyasa", "repo": "dockuri/dockuri", "expected_app_slug": "willman-integration", "expected_var": "WILLMAN_APP_ID", "lockerless_keywords": ["willman", "github"]}
+        },
+        {
+          "id": "step-2-human-install-app",
+          "title": "Owner installs GitHub App and stores App ID + PEM in Lockerless",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-1-probe-org-apps"],
+          "boundary_code": "github_app_no_pat_api",
+          "description": "GitHub provides no PAT/API endpoint to create or install a GitHub App or mint its PEM private key, and a TellMesh merge grant covers PR merge only. Install/verify the App in the organization settings, then store app_id and private_key in Lockerless.",
+          "bang_links": ["https://github.com/organizations/heyasa/settings/installations"],
+          "bang_commands": [
+            "lockerless put --name willman-integration --origin https://github.com --field app_id --value <APP_ID>",
+            "lockerless put --name willman-integration --origin https://github.com --field private_key --value-stdin < /path/to/willman-integration.private-key.pem"
+          ]
+        },
+        {
+          "id": "step-3-verify-app-and-vault",
+          "title": "Re-verify organization App installation and Lockerless metadata",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-2-human-install-app"],
+          "description": "Confirms willman-integration appears in org installations and Lockerless holds app_id + private_key metadata.",
+          "probe": {"type": "lockerless_entry_exists", "entry_name": "willman-integration", "required_fields": ["app_id", "private_key"]}
+        },
+        {
+          "id": "step-4-configure-repo-secrets",
+          "title": "Set WILLMAN_APP_ID variable and PEM secret from Lockerless lease",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": ["step-3-verify-app-and-vault"],
+          "description": "With explicit --yes / TellMesh grant, leases app_id and private_key from Lockerless in-memory and writes WILLMAN_APP_ID + WILLMAN_APP_PRIVATE_KEY.",
+          "bang_commands": ["cotutorial run github-app-install-lockerless --yes --resume <run_id>"]
+        }
+      ]
+    },
+    {
+      "id": "plesk-domain-dns-tls",
+      "title": "Cut Over Domain DNS to Plesk (prototypowanie.pl) & Verify Origin + Let's Encrypt TLS",
+      "summary": "Probes current public DNS A/NS records vs Plesk origin 217.160.250.222, pauses at the registrar/Cloudflare DNS boundary with exact records, then verifies DNS propagation and HTTPS TLS per domain.",
+      "tags": ["plesk", "dns", "prototypowanie", "cotutorial", "tls", "letsencrypt", "ssl", "namecheap", "cloudflare"],
+      "steps": [
+        {
+          "id": "step-1-probe-dns",
+          "title": "Probe public DNS A/NS records for cotutorial.com and subdomains",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Checks dig +short A records for cotutorial.com, www, docs, api, user, get against Plesk IP 217.160.250.222.",
+          "probe": {"type": "dns_a", "hosts": ["cotutorial.com", "www.cotutorial.com", "docs.cotutorial.com", "api.cotutorial.com", "user.cotutorial.com", "get.cotutorial.com"], "expected_ip": "217.160.250.222"}
+        },
+        {
+          "id": "step-2-probe-origin",
+          "title": "Verify Plesk origin endpoints directly on 217.160.250.222",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Verifies api.cotutorial.com/health directly against Plesk origin IP before DNS cutover.",
+          "probe": {"type": "http_origin", "origin_ip": "217.160.250.222", "url": "https://api.cotutorial.com/health"}
+        },
+        {
+          "id": "step-3-human-dns-cutover",
+          "title": "Update Namecheap DNS / Nameservers to point cotutorial.com -> 217.160.250.222",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-1-probe-dns", "step-2-probe-origin"],
+          "boundary_code": "registrar_dns_owner_required",
+          "description": "cotutorial.com uses dns1.registrar-servers.com (parking 192.64.119.98/254). Point A records (@, www, docs, api, user, get) to 217.160.250.222.",
+          "bang_links": ["https://ap.www.namecheap.com/domains/domaincontrolpanel/cotutorial.com/advancedns"],
+          "bang_commands": ["dig +short @1.1.1.1 cotutorial.com www.cotutorial.com docs.cotutorial.com api.cotutorial.com user.cotutorial.com get.cotutorial.com A"]
+        },
+        {
+          "id": "step-4-issue-letsencrypt",
+          "title": "Issue Let's Encrypt TLS certificates on Plesk after DNS propagation",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": ["step-3-human-dns-cutover"],
+          "description": "Runs Plesk Let's Encrypt per virtual host for cotutorial.com (+www) and each subdomain once public DNS resolves to 217.160.250.222.",
+          "bang_commands": ["ssh root@prototypowanie.pl 'plesk bin extension --exec letsencrypt cli.php -d cotutorial.com -d www.cotutorial.com -m info@prototypowanie.pl --agree-tos && for d in docs api user get; do plesk bin extension --exec letsencrypt cli.php -d ${d}.cotutorial.com -m info@prototypowanie.pl --agree-tos; done'"]
+        }
+      ]
+    },
+    {
+      "id": "service-oauth-personauth",
+      "title": "Onboard Service & CLI to PersonAuth OIDC + PKCE + Device Grant",
+      "summary": "Verifies PersonAuth discovery, RFC 8628 device grant endpoint, and opaque userinfo audience binding for a Heyasa ecosystem service.",
+      "tags": ["personauth", "oauth", "oidc", "pkce", "device", "login", "auth", "heyasa"],
+      "steps": [
+        {
+          "id": "step-1-probe-discovery",
+          "title": "Verify PersonAuth OIDC discovery and device endpoint",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Fetches https://personauth.com/.well-known/openid-configuration and checks required grant types.",
+          "probe": {"type": "http_json", "url": "https://personauth.com/.well-known/openid-configuration", "required_keys": ["issuer", "authorization_endpoint", "token_endpoint", "device_authorization_endpoint"]}
+        },
+        {
+          "id": "step-2-human-device-login",
+          "title": "Approve cotutorial CLI Device Grant in PersonAuth",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-1-probe-discovery"],
+          "boundary_code": "personauth_browser_consent",
+          "description": "Run `cotutorial login` in your terminal and approve the code on personauth.com/device.",
+          "bang_links": ["https://personauth.com/device", "https://user.cotutorial.com/#device"],
+          "bang_commands": ["cotutorial login"]
+        },
+        {
+          "id": "step-3-verify-userinfo",
+          "title": "Verify stored PersonAuth token via /oauth/userinfo",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-2-human-device-login"],
+          "description": "Confirms email_verified === true and client_id == cotutorial-cli.",
+          "probe": {"type": "personauth_device_probe", "issuer": "https://personauth.com", "client_id": "cotutorial-cli"}
+        }
+      ]
+    },
+    {
+      "id": "tellmesh-oqllm-delegated-op",
+      "title": "Authorize Delegated Operational Analysis via TellMesh & OQLLM",
+      "summary": "Combines secret-redacted OQLLM reasoning with TellMesh signed grant receipts (tmrcpt1.) before executing any mutating operation.",
+      "tags": ["tellmesh", "oqllm", "grant", "delegated", "lockerless", "poa", "uribus"],
+      "steps": [
+        {
+          "id": "step-1-probe-oqllm",
+          "title": "Check OQLLM proxy/API and Lockerless operational readiness",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Checks OQLLM endpoint configuration and Lockerless credential store.",
+          "probe": {"type": "oqllm_ready"}
+        },
+        {
+          "id": "step-2-human-tellmesh-grant",
+          "title": "Approve time-boxed TellMesh execution grant for target operation URI",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-1-probe-oqllm"],
+          "boundary_code": "tellmesh_grant_required",
+          "description": "Issue a scoped tmrcpt1. grant in TellMesh for the target proc:// URI.",
+          "bang_links": ["https://tellmesh.com/login/permissions.html"],
+          "bang_commands": ["cotutorial run --yes --grant <tmrcpt1_receipt> <tutorial_or_run_id>"]
+        }
+      ]
+    },
+    {
+      "id": "twinerd-novnc-ai-guided-demo",
+      "title": "Run Co-Tutorial Inside Twinerd VM noVNC Embedded Browser & AI KVM Demo",
+      "summary": "Connects Twinerd VM via TellMesh (group=twinerd), stages the Co-Tutorial HTML guide inside the VM embedded browser with OSD toasts, uses OQLLM Vision/POA to demonstrate non-sensitive steps through KVM connectors (kvm:// / twinerd-mcp), and pauses cleanly for human preemption.",
+      "tags": ["twinerd", "novnc", "kvm", "tellmesh", "oqllm", "vision", "browser", "vm", "demo", "pokaz"],
+      "steps": [
+        {
+          "id": "step-1-probe-twinerd-vm",
+          "title": "Discover active Twinerd VM, noVNC endpoint, and KVM connector readiness",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Probes twinerd-mcp targets_list, TellMesh mesh resources (group=twinerd), and urirun-connector-kvm availability.",
+          "probe": {"type": "twinerd_vm_probe"}
+        },
+        {
+          "id": "step-2-stage-browser-guide",
+          "title": "Open Co-Tutorial step guide in Twinerd VM embedded browser & OSD toast",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": false,
+          "depends_on": ["step-1-probe-twinerd-vm"],
+          "description": "Renders HTML step guide and launches it inside Twinerd VM noVNC browser with live desktop_notify toast.",
+          "bang_commands": ["cotutorial twinerd guide twinerd-novnc-ai-guided-demo"]
+        },
+        {
+          "id": "step-3-ai-kvm-demo",
+          "title": "Observe VM via desktop_observe and plan/run AI KVM demo via OQLLM Vision/POA",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": ["step-2-stage-browser-guide"],
+          "description": "Captures VM desktop frame, asks OQLLM Vision/POA for bounded kvm:// / twinerd-mcp actions, and executes AI demo under control_acquire.",
+          "bang_commands": ["cotutorial twinerd demo twinerd-novnc-ai-guided-demo --dry-run"]
+        },
+        {
+          "id": "step-4-human-preempt-complete",
+          "title": "Human verifies or completes gated credentials/approval inside noVNC",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-3-ai-kvm-demo"],
+          "boundary_code": "twinerd_human_preemption",
+          "description": "Twinerd yields input lock back to the operator for any password, 2FA, CAPTCHA, or organization approval inside the noVNC browser.",
+          "bang_links": ["https://tellmesh.com/login/connect.html?portal=user-cotutorial-com&scope=resources&ttl=7d&group=twinerd"],
+          "bang_commands": ["cotutorial twinerd status"]
+        }
+      ]
+    }
+  ]
+}
