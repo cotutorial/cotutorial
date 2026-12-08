@@ -1,0 +1,18 @@
+{
+  "schema": "uriprocess.rust-package/v1",
+  "name": "cotutorial",
+  "version": "0.2.0",
+  "crate": "cotutorial-kernel",
+  "transports": ["cdylib"],
+  "fallback_chain": ["cotutorial"],
+  "public_uris": [
+    "proc://cotutorial/tutorial/generate/v1",
+    "proc://cotutorial/tutorial/plan/v1",
+    "proc://cotutorial/tutorial/verify/v1",
+    "proc://cotutorial/tutorial/analyze/v1",
+    "proc://cotutorial/twinerd/guide/v1",
+    "proc://cotutorial/twinerd/demo/v1",
+    "proc://cotutorial/kvm/plan/v1",
+    "proc://cotutorial/auth/login/v1"
+  ]
+}

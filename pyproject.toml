@@ -1,0 +1,52 @@
+[build-system]
+requires = ["sorust[build]==0.1.0", "setuptools>=77", "wheel>=0.45", "Cython>=3,<4"]
+build-backend = "sorust.backend"
+
+[project]
+name = "cotutorial"
+version = "0.2.0"
+description = "Hybrid human + AI operational tutorial CLI, Twinerd noVNC + KVM connector runner, MCP server, and library for Heyasa, PersonAuth, TellMesh, and OQLLM"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "Tom Sapletta / Softreck", email = "info@prototypowanie.pl" }]
+keywords = ["cotutorial", "oqllm", "tellmesh", "personauth", "heyasa", "sorust", "mcp", "twinerd", "novnc", "kvm"]
+classifiers = ["Private :: Do Not Upload"]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://cotutorial.com"
+Documentation = "https://docs.cotutorial.com"
+API = "https://api.cotutorial.com"
+Portal = "https://user.cotutorial.com"
+Installer = "https://get.cotutorial.com"
+
+[project.scripts]
+cotutorial = "cotutorial.cli:main"
+
+[project.entry-points."heyasa.registry_kinds"]
+cotutorial = "cotutorial.models:get_registry_spec"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.sorust]
+python-modules = ["cotutorial._compiled"]
+rust-manifest = "crates/cotutorial-kernel/Cargo.toml"
+rust-library = "cotutorial_kernel"
+artifact-package = "cotutorial"
+abi-version = 1
+resources = ["data/builtin-templates.json"]
+
+[tool.wellmanifest]
+standard = "0.20.168"
+revision = "b7d2de9ad8d1e993262d99cd92d89dfede23a116"
+gate = "project/governance-check.sh"
+
+[tool.pytest.ini_options]
+addopts = "-p wellmanifest_governance"
+pythonpath = ["src"]
+testpaths = ["tests"]

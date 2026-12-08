@@ -1,0 +1,55 @@
+{
+  "schema": "wellmanifest.dockuri/v1",
+  "app": "cotutorial",
+  "version": "0.2.0",
+  "processes": [
+    {
+      "uri": "proc://cotutorial/tutorial/generate/v1",
+      "kind": "command",
+      "effects": ["llm:read"],
+      "desc": "Generate a dual human+machine tutorial via oqllm with secret redaction and Rust DAG validation"
+    },
+    {
+      "uri": "proc://cotutorial/tutorial/plan/v1",
+      "kind": "query",
+      "effects": ["fs:read"],
+      "desc": "Compute deterministic topological wave plan for a tutorial"
+    },
+    {
+      "uri": "proc://cotutorial/tutorial/verify/v1",
+      "kind": "query",
+      "effects": ["net:read", "fs:read"],
+      "desc": "Run read-only machine probes and detect human boundary pauses"
+    },
+    {
+      "uri": "proc://cotutorial/tutorial/analyze/v1",
+      "kind": "query",
+      "effects": ["llm:read"],
+      "desc": "Analyze a failing step or human boundary blocker through oqllm.com"
+    },
+    {
+      "uri": "proc://cotutorial/twinerd/guide/v1",
+      "kind": "command",
+      "effects": ["ui:notify", "browser:open"],
+      "desc": "Stage HTML step guide into Twinerd VM noVNC embedded browser and send OSD coaching notifications"
+    },
+    {
+      "uri": "proc://cotutorial/twinerd/demo/v1",
+      "kind": "command",
+      "effects": ["vision:read", "kvm:control"],
+      "desc": "Observe Twinerd VM via desktop_observe, plan KVM actions via OQLLM Vision/POA, and drive bounded demo"
+    },
+    {
+      "uri": "proc://cotutorial/kvm/plan/v1",
+      "kind": "query",
+      "effects": ["llm:read"],
+      "desc": "Map a tutorial step into canonical kvm:// connector and twinerd-mcp actions"
+    },
+    {
+      "uri": "proc://cotutorial/auth/login/v1",
+      "kind": "command",
+      "effects": ["auth:device"],
+      "desc": "Sign in to cotutorial via PersonAuth RFC 8628 Device Grant"
+    }
+  ]
+}
