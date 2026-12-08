@@ -1,0 +1,190 @@
+"""Tests for Etap 3: Rust Levenshtein/negation/slot kernel, System One /v1/decide, Policy-DSL gates, and constrained OQLLM generation."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+from io import BytesIO
+from unittest.mock import patch
+
+from cotutorial import cli, detect_negation, extract_slots, match_intent
+from cotutorial.decision import decide_action_uri, enforce_secret_boundaries
+from cotutorial.models import Tutorial
+from cotutorial.oqllm_bridge import _chat_completion_json, delegated_chat_completion, generate_tutorial
+
+
+def test_rust_levenshtein_negation_and_slot_extraction() -> None:
+    catalog = [
+        "github-app-install-lockerless zainstaluji aplikacje github willman lockerless",
+        "plesk-domain-dns-tls konfiguracja dns plesk ssl",
+    ]
+    idx, score = match_intent("zainstlauj aplikacje githbu wilman", catalog)
+    assert idx == 0 and score >= 0.6
+
+    assert detect_negation("nie uruchamiaj teraz tego scenariusza") is True
+    assert detect_negation("please don't execute on prod") is True
+    assert detect_negation("clone chrome browser into dev-onboarding") is False
+
+    sample_secret = "ghp_" + "1234567890abcdefghij"
+    slots = extract_slots(f"klonuj chrome https://github.com/heyasa/willman/settings --vm dev-onboarding api_key {sample_secret}")
+    assert slots["browser"] == "chrome"
+    assert slots["origin"] == "https://github.com"
+    assert slots["org"] == "heyasa"
+    assert slots["repo"] == "willman"
+    assert slots["vm"] == "dev-onboarding"
+    assert slots["field"] == "api_key"
+    assert sample_secret not in json.dumps(slots)
+
+
+def test_system_one_decide_offline_remote_and_policy_gates() -> None:
+    # Offline deterministic probability distribution & negation Policy-DSL gate
+    neg = decide_action_uri("nie usuwaj i nie wykonuj operacji", use_remote=False)
+    assert neg["decision_source"] == "local-deterministic"
+    assert neg["negated"] is True
+    assert neg["execution_allowed"] is False
+    assert neg["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
+    uri_probs = neg["probabilities"]["action_uri"]
+    assert abs(sum(uri_probs.values()) - 1.0) < 0.02
+
+    # Remote /v1/decide mocked with receipt + confirm gate on risk_score=3
+    class _FakeResp:
+        def __init__(self, body: dict, receipt: str) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+            self.headers = {"X-OQLLM-Receipt-Id": receipt}
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    remote_body = {
+        "answers": {
+            "action_uri": "proc://lockerless/leases/issue",
+            "risk_score": "3",
+            "execution_allowed": True,
+        },
+        "probabilities": {"action_uri": {"proc://lockerless/leases/issue": 0.94}},
+    }
+    with patch("urllib.request.urlopen", return_value=_FakeResp(remote_body, "oqdec_test_01")):
+        gated = decide_action_uri(
+            "issue openrouter lease",
+            autonomy_mode="confirm",
+            base_url="http://127.0.0.1:11437",
+            auth_key="dummy-key",
+            use_remote=True,
+        )
+    assert gated["decision_source"] == "oqllm-decide"
+    assert gated["decide_receipt_id"] == "oqdec_test_01"
+    assert gated["selected_uri"] == "proc://lockerless/leases/issue"
+    assert gated["execution_allowed"] is False
+    assert gated["blocked_by_constraint"] == "POLICY-AUTONOMY-CONFIRM-GATE"
+
+
+def test_enforce_secret_boundaries_promotes_machine_secret_steps() -> None:
+    tut = Tutorial.from_dict({
+        "id": "unsafe-llm-plan",
+        "title": "Unsafe LLM Plan",
+        "summary": "Needs secret boundary enforcement",
+        "steps": [
+            {
+                "id": "step-1-put",
+                "title": "Store key",
+                "actor": "machine",
+                "kind": "write",
+                "description": "Store secret in Lockerless",
+                "actions": [{"uri": "proc://lockerless/secrets/put", "payload": {"name": "x"}}],
+            },
+            {
+                "id": "step-2-2fa",
+                "title": "Verify phone 2fa",
+                "actor": "machine",
+                "kind": "read",
+                "description": "Enter otp from phone",
+            },
+        ],
+    })
+    cleaned, adjustments = enforce_secret_boundaries(tut)
+    assert len(adjustments) == 2
+    assert cleaned.steps[0].actor == "human"
+    assert cleaned.steps[0].kind == "manual"
+    assert cleaned.steps[0].actions == []
+    assert cleaned.steps[0].bang_commands
+    assert cleaned.steps[1].actor == "human"
+
+
+def test_oqllm_schema_fallback_headers_and_delegated_chat() -> None:
+    seen_reqs: list[tuple[str, dict, dict]] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    tutorial_json = {
+        "id": "llm-gen-1",
+        "title": "LLM Gen",
+        "summary": "Generated via schema",
+        "steps": [
+            {
+                "id": "step-1",
+                "title": "Read targets",
+                "actor": "machine",
+                "kind": "read",
+                "description": "Inspect targets",
+                "actions": [{"uri": "vm://twinerd/default/status", "payload": {}}],
+            }
+        ],
+    }
+
+    def _mock_urlopen(req, timeout=30):
+        body = json.loads(req.data.decode("utf-8"))
+        seen_reqs.append((req.full_url, dict(req.header_items()), body))
+        if len(seen_reqs) == 1:
+            raise urllib.error.HTTPError(req.full_url, 400, "unsupported schema", None, BytesIO(b"{}"))
+        if req.full_url.endswith("/v1/delegated/chat"):
+            return _FakeResp({"id": "del_1", "call_id": "call_1", "content": "ok"})
+        return _FakeResp({"choices": [{"message": {"content": json.dumps(tutorial_json)}}]})
+
+    with patch("urllib.request.urlopen", side_effect=_mock_urlopen):
+        res = _chat_completion_json("sys", "usr", base_url="http://127.0.0.1:11437", json_schema={"type": "object"})
+        assert res["id"] == "llm-gen-1"
+        assert seen_reqs[0][2]["response_format"]["type"] == "json_schema"
+        assert seen_reqs[1][2]["response_format"]["type"] == "json_object"
+        assert seen_reqs[0][1].get("Http-referer") == "https://cotutorial.com"
+        assert seen_reqs[0][1].get("X-openrouter-title") == "cotutorial"
+
+        sample_secret = "oqllm_live_" + "1234567890abcdef"
+        d_res = delegated_chat_completion(f"hello {sample_secret}", permit="pmt_abc", base_url="http://127.0.0.1:11437")
+        assert d_res["call_id"] == "call_1"
+        assert sample_secret not in json.dumps(seen_reqs[-1][2])
+
+
+def test_cli_decide_and_enriched_ask(capsys) -> None:
+    rc_blocked = cli.main(["decide", "nie uruchamiaj wdrozenia", "--offline", "--json"])
+    assert rc_blocked == 2
+    dec_out = json.loads(capsys.readouterr().out)
+    assert dec_out["execution_allowed"] is False
+    assert dec_out["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
+
+    rc_ask = cli.main(["ask", "klonuj przegladarke chrome --vm dev-onboarding", "--json"])
+    assert rc_ask == 0
+    ask_out = json.loads(capsys.readouterr().out)
+    assert ask_out["slots"]["browser"] == "chrome"
+    assert ask_out["slots"]["vm"] == "dev-onboarding"
+    assert "selected_uri" in ask_out
+
+    # Ensure generate_tutorial falls back cleanly offline and preserves pre-routed structure
+    fallback = generate_tutorial("clone browser chrome --vm dev-onboarding", use_llm=False)
+    assert fallback.steps

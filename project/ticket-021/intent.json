@@ -1,0 +1,29 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-021",
+  "summary": "Add Rust Levenshtein/negation/slot kernel, System One decide gate, and constrained OQLLM generation",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-021/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "crates/cotutorial-kernel/src/lib.rs",
+    "src/cotutorial/__init__.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/decision.py",
+    "src/cotutorial/oqllm_bridge.py",
+    "tests/test_algorithmic_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

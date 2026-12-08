@@ -125,6 +125,14 @@ def _load_kernel() -> ctypes.CDLL:
         ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_uint32),
     ]
     lib.cotutorial_match_intent_v1.restype = ctypes.c_int32
+    if hasattr(lib, "cotutorial_detect_negation_v1"):
+        lib.cotutorial_detect_negation_v1.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int32)]
+        lib.cotutorial_detect_negation_v1.restype = ctypes.c_int32
+    if hasattr(lib, "cotutorial_extract_slots_v1"):
+        lib.cotutorial_extract_slots_v1.argtypes = [
+            ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
+        ]
+        lib.cotutorial_extract_slots_v1.restype = ctypes.c_int32
     ver = int(lib.cotutorial_kernel_abi_version())
     if ver != 1:
         raise NativeArtifactError(f"Unsupported Rust kernel ABI version: {ver}")
@@ -205,6 +213,36 @@ def match_intent(query: str, catalog_entries: List[str]) -> Tuple[int, float]:
     return int(best_idx.value), float(score_milli.value) / 1000.0
 
 
+def detect_negation(query: str) -> bool:
+    """Detect PL/EN negation or cancellation directives (`CONF-05`) via Rust kernel."""
+    lib = _load_kernel()
+    if hasattr(lib, "cotutorial_detect_negation_v1"):
+        q_bytes = (query or "").encode("utf-8")
+        out_flag = ctypes.c_int32(0)
+        rc = lib.cotutorial_detect_negation_v1(q_bytes, len(q_bytes), ctypes.byref(out_flag))
+        if rc != 0:
+            raise NativeArtifactError(f"cotutorial_detect_negation_v1 failed with rc={rc}")
+        return bool(out_flag.value)
+    folded = (query or "").lower().replace("'", "")
+    neg = {"nie", "bez", "anuluj", "zatrzymaj", "pomin", "not", "no", "dont", "never", "cancel", "stop", "skip", "without"}
+    return any(tok in neg for tok in folded.split())
+
+
+def extract_slots(query: str) -> Dict[str, str]:
+    """Deterministically extract non-secret operational slots (`origin`, `vm`, `browser`, `field`, `org`, `repo`, `entry`)."""
+    lib = _load_kernel()
+    if hasattr(lib, "cotutorial_extract_slots_v1"):
+        raw = redact_secrets(query or "").encode("utf-8")
+        out = _call_buf_fn(lib.cotutorial_extract_slots_v1, raw)
+        slots: Dict[str, str] = {}
+        for line in out.decode("utf-8").splitlines():
+            if "\t" in line:
+                k, v = line.split("\t", 1)
+                slots[k] = v
+        return slots
+    return {}
+
+
 def __getattr__(name: str) -> Any:
     if name in ("Tutorial", "TutorialRun", "TutorialStep", "TwinerdTarget", "KvmDemoAction"):
         from cotutorial import models
@@ -224,6 +262,8 @@ __all__ = [
     "TwinerdTarget",
     "KvmDemoAction",
     "abi_version",
+    "detect_negation",
+    "extract_slots",
     "match_intent",
     "plan_tutorial",
     "redact_secrets",
