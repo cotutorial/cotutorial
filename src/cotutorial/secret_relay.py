@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import getpass
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import urllib.error
@@ -29,6 +32,143 @@ _BROWSER_CONFIG_PATHS: Dict[str, tuple[str, ...]] = {
 }
 
 _VM_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$")
+_SENSITIVE_QUERY_KEYS = ("token", "code", "key", "secret", "auth", "sig", "session", "password", "jwt")
+
+
+def _decompress_mozlz4(raw: bytes) -> bytes:
+    """Decode Firefox mozLz40 container (`mozLz40\\0` + uint32 LE length + raw LZ4 block) using stdlib."""
+    if not raw.startswith(b"mozLz40\x00") or len(raw) < 12:
+        raise ValueError("Invalid mozLz40 header")
+    expected_len = struct.unpack("<I", raw[8:12])[0]
+    src = raw[12:]
+    out = bytearray()
+    idx = 0
+    n = len(src)
+    while idx < n:
+        token = src[idx]
+        idx += 1
+        lit_len = token >> 4
+        if lit_len == 15:
+            while idx < n:
+                add = src[idx]
+                idx += 1
+                lit_len += add
+                if add != 255:
+                    break
+        if idx + lit_len > n:
+            raise ValueError("Truncated mozLz4 literal block")
+        out.extend(src[idx : idx + lit_len])
+        idx += lit_len
+        if idx >= n:
+            break
+        if idx + 2 > n:
+            raise ValueError("Truncated mozLz4 match offset")
+        offset = struct.unpack("<H", src[idx : idx + 2])[0]
+        idx += 2
+        if offset == 0 or offset > len(out):
+            raise ValueError("Invalid mozLz4 match offset")
+        match_len = (token & 0x0F) + 4
+        if (token & 0x0F) == 15:
+            while idx < n:
+                add = src[idx]
+                idx += 1
+                match_len += add
+                if add != 255:
+                    break
+        for _ in range(match_len):
+            out.append(out[-offset])
+    return bytes(out[:expected_len]) if expected_len else bytes(out)
+
+
+def _sanitize_tab_url(url: str) -> str:
+    """Strip query parameters that could carry tokens, codes, or session secrets."""
+    val = (url or "").strip()
+    if not val.startswith(("http://", "https://")):
+        return ""
+    parsed = urllib.parse.urlparse(val)
+    if not parsed.netloc:
+        return ""
+    if not parsed.query:
+        return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    safe_pairs = [
+        (k, v)
+        for k, v in pairs
+        if not any(s in k.lower() for s in _SENSITIVE_QUERY_KEYS)
+    ]
+    safe_q = urllib.parse.urlencode(safe_pairs)
+    return urllib.parse.urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", safe_q, ""))
+
+
+def extract_open_browser_tabs(
+    browser: str = "auto",
+    *,
+    home: Optional[Path] = None,
+    limit: int = 25,
+) -> List[str]:
+    """Extract sanitized open HTTP(S) tab URLs from Firefox recovery.jsonlz4 or Chromium Sessions/."""
+    base_home = (home or Path.home()).resolve()
+    detected = detect_host_browsers(home=base_home)
+    target = (browser or "auto").strip().lower()
+    if target == "auto":
+        target = detected[0]["browser"] if detected else "chrome"
+
+    root: Optional[Path] = None
+    for row in detected:
+        if row["browser"] == target:
+            root = Path(row["profile_root"])
+            break
+    if root is None or not root.is_dir():
+        return []
+
+    seen: set[str] = set()
+    urls: List[str] = []
+
+    def _push(raw_u: str) -> None:
+        cleaned = _sanitize_tab_url(raw_u)
+        if cleaned and cleaned not in seen and len(urls) < limit:
+            seen.add(cleaned)
+            urls.append(cleaned)
+
+    if target == "firefox":
+        candidates = sorted(
+            list(root.glob("*/sessionstore-backups/recovery.jsonlz4")) + list(root.glob("*/sessionstore.jsonlz4")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for cand in candidates[:2]:
+            try:
+                decoded = _decompress_mozlz4(cand.read_bytes())
+                doc = json.loads(decoded.decode("utf-8", errors="ignore"))
+                for win in doc.get("windows") or []:
+                    for tab in win.get("tabs") or []:
+                        entries = tab.get("entries") or []
+                        if entries:
+                            idx = max(0, min(int(tab.get("index", 1)) - 1, len(entries) - 1))
+                            _push(str(entries[idx].get("url") or ""))
+            except Exception:
+                continue
+        return urls
+
+    sess_dirs = [root / "Default" / "Sessions", root / "Sessions"]
+    snss_files: List[Path] = []
+    for sdir in sess_dirs:
+        if sdir.is_dir():
+            snss_files.extend(
+                p for p in sdir.iterdir() if p.is_file() and p.name.startswith(("Session_", "Tabs_"))
+            )
+    snss_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    url_re = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,300}")
+    for sf in snss_files[:4]:
+        try:
+            blob = sf.read_bytes()
+            for match in url_re.findall(blob):
+                _push(match.decode("ascii", errors="ignore"))
+                if len(urls) >= limit:
+                    return urls
+        except Exception:
+            continue
+    return urls
 
 
 def _safe_vm_name(name: str) -> str:
@@ -156,12 +296,21 @@ def build_browser_clone_plan(
         ]
     )
 
+    open_tabs = extract_open_browser_tabs(selected, home=home)
+    vm_open_tabs_cmd = (
+        ("firefox " + " ".join(f"'{u}'" for u in open_tabs[:8]))
+        if selected == "firefox" and open_tabs
+        else (("chromium " + " ".join(f"'{u}'" for u in open_tabs[:8])) if open_tabs else "")
+    )
+
     return {
         "schema": "cotutorial.browser-clone-plan/v1",
         "vm_name": safe_vm,
         "selected_browser": selected,
         "domains": domain_list,
         "detected_profiles": detected,
+        "open_tabs": open_tabs,
+        "vm_open_tabs_command": vm_open_tabs_cmd,
         "twinerd_browser_vault_bin": shutil.which("twinerd-browser-vault"),
         "lockerless_bin": shutil.which("lockerless"),
         "twinerd_bin": shutil.which("twinerd"),
@@ -488,4 +637,214 @@ def build_service_share_plan(
             "commands": agent_commands,
             "note": agent_note,
         },
+    }
+
+
+def _decrypt_browser_ciphertext(payload: str, aes_key_b64: str) -> str:
+    """Decrypt browser WebCrypto `v1.aes256gcm.<b64(iv12 + ct)>` envelope when key is supplied."""
+    if not payload.startswith("v1.aes256gcm.") or not aes_key_b64:
+        return payload
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # type: ignore
+
+    raw = base64.b64decode(payload[len("v1.aes256gcm.") :])
+    if len(raw) < 28:
+        raise ValueError("Invalid AES-GCM envelope length")
+    key = base64.b64decode(aes_key_b64)
+    return AESGCM(key).decrypt(raw[:12], raw[12:], None).decode("utf-8")
+
+
+def _ws_send_masked_text(sock: socket.socket, text: str) -> None:
+    raw = text.encode("utf-8")
+    mask = os.urandom(4)
+    hdr = bytearray([0x81])
+    n = len(raw)
+    if n < 126:
+        hdr.append(0x80 | n)
+    elif n < 65536:
+        hdr.append(0x80 | 126)
+        hdr.extend(struct.pack("!H", n))
+    else:
+        hdr.append(0x80 | 127)
+        hdr.extend(struct.pack("!Q", n))
+    hdr.extend(mask)
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
+    sock.sendall(bytes(hdr) + masked)
+
+
+def _cdp_insert_text(
+    secret: str,
+    *,
+    expected_origin: str = "",
+    cdp_port: int = 9222,
+    timeout: float = 5.0,
+) -> Dict[str, Any]:
+    """Origin-verified loopback CDP `Input.insertText` into active VM Chromium tab (zero clipboard)."""
+    clean_expected = _validate_origin(expected_origin)
+    port = int(cdp_port)
+    if port <= 0 or port > 65535:
+        raise ValueError("Invalid cdp_port")
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=timeout) as resp:
+        targets = json.loads(resp.read().decode("utf-8"))
+    pages = [t for t in targets if isinstance(t, dict) and t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+    if not pages:
+        raise RuntimeError("No active CDP page target on 127.0.0.1")
+    page = pages[0]
+    actual_origin = _validate_origin(str(page.get("url") or ""))
+    if clean_expected and actual_origin != clean_expected:
+        raise PermissionError(f"origin_mismatch: expected {clean_expected}, got {actual_origin or 'unknown'}")
+
+    ws_url = urllib.parse.urlparse(str(page["webSocketDebuggerUrl"]))
+    if (ws_url.hostname or "") not in ("127.0.0.1", "localhost"):
+        raise ValueError("Refusing non-loopback CDP WebSocket target")
+    ws_path = ws_url.path or "/"
+    if ws_url.query:
+        ws_path += "?" + ws_url.query
+
+    ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+    with socket.create_connection(("127.0.0.1", ws_url.port or port), timeout=timeout) as sock:
+        hs = (
+            f"GET {ws_path} HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{ws_url.port or port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {ws_key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        sock.sendall(hs.encode("ascii"))
+        banner = sock.recv(4096)
+        if b"101 " not in banner:
+            raise RuntimeError("CDP WebSocket handshake rejected")
+        _ws_send_masked_text(
+            sock, json.dumps({"id": 1, "method": "Input.insertText", "params": {"text": secret}})
+        )
+        sock.recv(4096)
+    return {"method": "cdp", "origin_verified": True, "active_origin": actual_origin}
+
+
+def vm_inject_secret_from_share(
+    share_token: str,
+    *,
+    aes_key_b64: str = "",
+    expected_origin: str = "",
+    inject_mode: str = "cdp_then_clipboard",
+    clipboard_ttl: int = 20,
+    display: str = ":101",
+    cdp_port: int = 9222,
+    lockerless_base: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Open single-use Lockerless share inside VM and inject via origin-checked CDP or auto-wiping clipboard."""
+    tok = (share_token or "").strip()
+    if not tok:
+        raise ValueError("share_token is required")
+    mode = inject_mode if inject_mode in ("cdp_then_clipboard", "clipboard_only", "cdp_only") else "cdp_then_clipboard"
+    ttl_wipe = max(5, min(int(clipboard_ttl), 120))
+    clean_expected = _validate_origin(expected_origin)
+    resolved_base, _ = _resolve_lockerless_credentials()
+    base_url = (lockerless_base or resolved_base).rstrip("/")
+
+    if dry_run:
+        return {
+            "schema": "cotutorial.vm-inject-result/v1",
+            "status": "dry_run",
+            "injected": False,
+            "inject_mode": mode,
+            "clipboard_wipe_seconds": ttl_wipe,
+            "expected_origin": clean_expected,
+            "lockerless_open_endpoint": f"{base_url}/api/v1/shares/open",
+            "secret_plane": "lockerless",
+        }
+
+    req = urllib.request.Request(
+        f"{base_url}/api/v1/shares/open",
+        data=json.dumps({"token": tok}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-Requested-With": "lockerless", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    raw_val = str(data.get("ciphertext") or data.get("value") or "")
+    if not raw_val:
+        raise RuntimeError("Empty secret value from Lockerless shares/open")
+    plaintext = _decrypt_browser_ciphertext(raw_val, aes_key_b64)
+
+    if mode in ("cdp_then_clipboard", "cdp_only"):
+        try:
+            cdp_res = _cdp_insert_text(plaintext, expected_origin=clean_expected, cdp_port=cdp_port)
+            return {
+                "schema": "cotutorial.vm-inject-result/v1",
+                "status": "injected",
+                "injected": True,
+                "method": cdp_res["method"],
+                "origin_verified": cdp_res["origin_verified"],
+                "clipboard_wipe_seconds": ttl_wipe,
+            }
+        except PermissionError:
+            raise
+        except Exception:
+            if mode == "cdp_only":
+                raise
+
+    if not shutil.which("xclip"):
+        raise FileNotFoundError("xclip is required for VM clipboard injection fallback")
+    env = {**os.environ, "DISPLAY": display}
+    subprocess.run(["xclip", "-i", "-selection", "clipboard"], input=plaintext, text=True, env=env, check=True)
+    subprocess.Popen(
+        ["sh", "-c", f"sleep {ttl_wipe} && printf '' | xclip -i -selection clipboard"],
+        env=env,
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return {
+        "schema": "cotutorial.vm-inject-result/v1",
+        "status": "injected",
+        "injected": True,
+        "method": "clipboard",
+        "origin_verified": False,
+        "clipboard_wipe_seconds": ttl_wipe,
+    }
+
+
+def execute_seal_clipboard(
+    vault_name: str,
+    origin: str,
+    *,
+    field: str = "api_key",
+    display: str = ":101",
+) -> Dict[str, Any]:
+    """Read VM X11 clipboard, store via `lockerless put --value-stdin`, and unconditionally wipe clipboard."""
+    plan = build_seal_clipboard_plan(vault_name=vault_name, origin=origin, field=field, display=display)
+    xclip_bin = shutil.which("xclip")
+    lockerless_bin = shutil.which("lockerless")
+    if not xclip_bin:
+        raise FileNotFoundError("xclip not found on PATH")
+    if not lockerless_bin:
+        raise FileNotFoundError("lockerless not found on PATH")
+
+    env = {**os.environ, "DISPLAY": display}
+    wiped = False
+    try:
+        read_proc = subprocess.run([xclip_bin, "-o", "-selection", "clipboard"], capture_output=True, text=True, env=env, check=True)
+        clip_val = read_proc.stdout
+        if not clip_val.strip():
+            raise ValueError("VM clipboard is empty")
+        subprocess.run(
+            [lockerless_bin, "put", "--name", plan["vault_name"], "--origin", plan["origin"], "--field", plan["field"], "--value-stdin"],
+            input=clip_val,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+    finally:
+        wipe = subprocess.run([xclip_bin, "-i", "-selection", "clipboard"], input="", text=True, env=env, check=False)
+        wiped = wipe.returncode == 0
+    return {
+        "schema": "cotutorial.seal-clipboard-result/v1",
+        "ok": True,
+        "vault_name": plan["vault_name"],
+        "origin": plan["origin"],
+        "field": plan["field"],
+        "clipboard_wiped": wiped,
+        "secret_plane": "lockerless",
     }
