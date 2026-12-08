@@ -1,0 +1,229 @@
+"""System One single-pass typed URI decision (`NUL-019`..`NUL-022`), Policy-DSL gates, and static secret-boundary enforcement."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+from cotutorial import detect_negation, extract_slots, match_intent, redact_secrets
+from cotutorial.contracts import COTUTORIAL_OPERATIONS, load_lockerless_contract
+from cotutorial.models import Tutorial
+
+SYSTEM_ONE_DECISION_SCHEMA = "wellmanifest.system-one-decision/v1"
+
+_HUMAN_BOUNDARY_KEYWORDS = (
+    "2fa",
+    "totp",
+    "otp",
+    "captcha",
+    "turnstile",
+    "owner approval",
+    "lockerless put",
+    "pem",
+    "password",
+    "haslo",
+)
+
+
+def _cost_attribution_headers(auth_key: Optional[str]) -> Dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "HTTP-Referer": os.environ.get("OPENROUTER_APP_URL", "https://cotutorial.com"),
+        "X-OpenRouter-Title": os.environ.get("OPENROUTER_APP_NAME", "cotutorial"),
+    }
+    if auth_key:
+        headers["Authorization"] = f"Bearer {auth_key}"
+    return headers
+
+
+def _candidate_index() -> Tuple[List[str], Dict[str, Dict[str, Any]], List[str]]:
+    lk = load_lockerless_contract()
+    all_ops = list(COTUTORIAL_OPERATIONS) + list(lk["operations"])
+    uris: List[str] = []
+    meta_by_uri: Dict[str, Dict[str, Any]] = {}
+    catalog_lines: List[str] = []
+    for op in all_ops:
+        uri = str(op.get("uri") or "").strip()
+        if not uri or uri in meta_by_uri:
+            continue
+        uris.append(uri)
+        meta_by_uri[uri] = op
+        nl = op.get("nl") or {}
+        triggers = [*(nl.get("pl") or []), *(nl.get("en") or [])]
+        catalog_lines.append(f"{op.get('id', '')} {uri} {op.get('summary', '')} {' '.join(str(t) for t in triggers)}")
+        if len(uris) >= 255:
+            break
+    return uris, meta_by_uri, catalog_lines
+
+
+def _risk_for_operation(op: Optional[Dict[str, Any]], uri: str) -> int:
+    if op is None:
+        return 2
+    sec = op.get("secret_plane") or {}
+    if sec.get("bus_policy") in ("refuse_ephemeral_guard", "ephemeral_secret") or bool(op.get("reveals")):
+        return 3
+    if any(tok in uri for tok in ("/delete", "/revoke", "secrets/put", "shares/open")):
+        return 3
+    if bool(op.get("mutates")):
+        return 2
+    return 1
+
+
+def _local_score_candidates(safe_query: str, uris: List[str], meta_by_uri: Dict[str, Dict[str, Any]], catalog_lines: List[str]) -> Tuple[str, Dict[str, float]]:
+    if not uris:
+        return "proc://cotutorial/health/query", {"proc://cotutorial/health/query": 1.0}
+    raw_weights: List[float] = []
+    for uri, line in zip(uris, catalog_lines):
+        _idx, score = match_intent(safe_query, [line])
+        raw_weights.append(max(0.01, float(score)))
+    total = sum(raw_weights) or 1.0
+    probs = {uri: round(w / total, 6) for uri, w in zip(uris, raw_weights)}
+    best_uri = max(uris, key=lambda u: probs.get(u, 0.0))
+    return best_uri, probs
+
+
+def decide_action_uri(
+    query: str,
+    *,
+    candidates: Optional[List[str]] = None,
+    autonomy_mode: str = "confirm",
+    base_url: Optional[str] = None,
+    auth_key: Optional[str] = None,
+    use_remote: bool = True,
+    timeout: float = 10.0,
+) -> Dict[str, Any]:
+    """Run System One single-pass typed URI decision (`choice`, `score`, `noul`) with Policy-DSL enforcement."""
+    from cotutorial.oqllm_bridge import resolve_oqllm_base, resolve_oqllm_token
+
+    safe_query = redact_secrets(query or "")
+    negated = detect_negation(safe_query)
+    slots = extract_slots(safe_query)
+
+    default_uris, meta_by_uri, default_lines = _candidate_index()
+    if candidates:
+        candidate_uris = [str(u).strip() for u in candidates if str(u).strip()][:255]
+        candidate_lines = [f"{u} {meta_by_uri.get(u, {}).get('summary', '')}" for u in candidate_uris]
+    else:
+        candidate_uris = default_uris
+        candidate_lines = default_lines
+
+    selected_uri: str = ""
+    risk_score: int = 2
+    execution_allowed: bool = not negated
+    probabilities: Dict[str, Any] = {}
+    decision_source = "local-deterministic"
+    decide_receipt_id: Optional[str] = None
+
+    effective_key = auth_key if auth_key is not None else resolve_oqllm_token()
+    if use_remote and (effective_key or base_url):
+        url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/decide"
+        payload = {
+            "state": {"query": safe_query, "slots": slots, "negated": negated, "autonomy_mode": autonomy_mode},
+            "questions": [
+                {"id": "action_uri", "type": "choice", "question": "Select canonical Action URI for query", "options": candidate_uris},
+                {"id": "risk_score", "type": "score", "question": "Operational risk 1=read 2=mutate 3=secret-or-destructive", "options": ["1", "2", "3"]},
+                {"id": "execution_allowed", "type": "noul", "question": "Is automatic execution safe and not negated by the user?"},
+            ],
+        }
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=_cost_attribution_headers(effective_key),
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                decide_receipt_id = resp.headers.get("X-OQLLM-Receipt-Id")
+                remote = json.loads(resp.read().decode("utf-8"))
+            answers = remote.get("answers") or {}
+            cand_choice = str(answers.get("action_uri") or "")
+            if cand_choice in candidate_uris:
+                selected_uri = cand_choice
+                try:
+                    risk_score = max(1, min(3, int(answers.get("risk_score", 2))))
+                except (TypeError, ValueError):
+                    risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
+                if isinstance(answers.get("execution_allowed"), bool):
+                    execution_allowed = bool(answers["execution_allowed"])
+                probabilities = dict(remote.get("probabilities") or {})
+                decision_source = "oqllm-decide"
+        except Exception:
+            pass
+
+    if not selected_uri:
+        selected_uri, uri_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
+        risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
+        execution_allowed = not negated
+        probabilities = {
+            "action_uri": uri_probs,
+            "risk_score": {str(i): (1.0 if i == risk_score else 0.0) for i in (1, 2, 3)},
+            "execution_allowed": {"true": 0.0 if negated else 1.0, "false": 1.0 if negated else 0.0},
+        }
+
+    # NUL-020 deterministic cross-question Policy-DSL constraint enforcement
+    blocked_by_constraint: Optional[str] = None
+    if negated or not execution_allowed:
+        execution_allowed = False
+        blocked_by_constraint = "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
+    elif autonomy_mode == "suggest" and risk_score >= 2:
+        execution_allowed = False
+        blocked_by_constraint = "POLICY-AUTONOMY-SUGGEST-GATE"
+    elif autonomy_mode == "confirm" and risk_score >= 3:
+        execution_allowed = False
+        blocked_by_constraint = "POLICY-AUTONOMY-CONFIRM-GATE"
+
+    return {
+        "schema": SYSTEM_ONE_DECISION_SCHEMA,
+        "selected_uri": selected_uri,
+        "risk_score": risk_score,
+        "execution_allowed": execution_allowed,
+        "blocked_by_constraint": blocked_by_constraint,
+        "negated": negated,
+        "slots": slots,
+        "probabilities": probabilities,
+        "decision_source": decision_source,
+        "decide_receipt_id": decide_receipt_id,
+    }
+
+
+def enforce_secret_boundaries(tut: Tutorial) -> Tuple[Tutorial, List[Dict[str, Any]]]:
+    """Static secret-boundary analyzer: demote unsafe machine secret steps to human boundaries (`CONF-11`)."""
+    lk = load_lockerless_contract()
+    refuse_uris = {
+        str(op["uri"])
+        for op in lk["operations"]
+        if (op.get("secret_plane") or {}).get("bus_policy") == "refuse_ephemeral_guard" and op.get("uri")
+    }
+    adjustments: List[Dict[str, Any]] = []
+
+    for step in tut.steps:
+        kept_actions: List[Dict[str, Any]] = []
+        removed_uris: List[str] = []
+        for action in step.actions:
+            uri = str(action.get("uri") or "").strip()
+            if uri in refuse_uris:
+                removed_uris.append(uri)
+            else:
+                kept_actions.append(action)
+
+        hay = f"{step.id} {step.title} {step.description}".lower()
+        keyword_hit = next((kw for kw in _HUMAN_BOUNDARY_KEYWORDS if kw in hay), None)
+        if removed_uris:
+            step.actions = kept_actions
+
+        if step.actor == "machine" and (removed_uris or keyword_hit):
+            reason = f"refuse_ephemeral_guard:{','.join(removed_uris)}" if removed_uris else f"human_secret_boundary:{keyword_hit}"
+            step.actor = "human"
+            step.kind = "manual"
+            step.boundary_code = step.boundary_code or "secret_plane_human_boundary"
+            if not step.bang_commands:
+                step.bang_commands = ["lockerless put --name <entry> --origin <https://origin> --field <field>"]
+            adjustments.append({"step_id": step.id, "reason": reason, "promoted_to": "human"})
+
+    if adjustments:
+        tut.plan_hash = ""
+        tut.validate()
+    return tut, adjustments

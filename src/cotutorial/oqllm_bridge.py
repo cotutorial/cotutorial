@@ -70,31 +70,62 @@ def select_best_template(query: str) -> tuple[Dict[str, Any], float]:
     return templates[idx], score
 
 
+def _oqllm_headers(auth_key: Optional[str] = None) -> Dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "HTTP-Referer": os.environ.get("OPENROUTER_APP_URL", "https://cotutorial.com"),
+        "X-OpenRouter-Title": os.environ.get("OPENROUTER_APP_NAME", "cotutorial"),
+    }
+    if auth_key:
+        headers["Authorization"] = f"Bearer {auth_key}"
+    return headers
+
+
 def _chat_completion_json(
     system_prompt: str,
     user_prompt: str,
     *,
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
+    auth_key: Optional[str] = None,
     model: Optional[str] = None,
+    json_schema: Optional[Dict[str, Any]] = None,
+    gbnf_grammar: Optional[str] = None,
     timeout: float = 30.0,
 ) -> Dict[str, Any]:
     url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/chat/completions"
-    token = api_key if api_key is not None else resolve_oqllm_token()
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    payload = {
+    credential = auth_key if auth_key is not None else (api_key if api_key is not None else resolve_oqllm_token())
+    headers = _oqllm_headers(credential)
+    resp_fmt: Dict[str, Any] = (
+        {"type": "json_schema", "json_schema": {"name": "cotutorial_tutorial_v1", "strict": True, "schema": json_schema}}
+        if json_schema
+        else {"type": "json_object"}
+    )
+    payload: Dict[str, Any] = {
         "model": model or os.environ.get("OQLLM_MODEL") or "oqlos/system-one-router",
-        "response_format": {"type": "json_object"},
+        "response_format": resp_fmt,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": redact_secrets(normalize_transcript(user_prompt))},
         ],
     }
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    if gbnf_grammar:
+        payload["grammar"] = gbnf_grammar
+
+    def _send(body: Dict[str, Any]) -> Dict[str, Any]:
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        data = _send(payload)
+    except urllib.error.HTTPError as exc:
+        if json_schema and exc.code in (400, 422):
+            payload["response_format"] = {"type": "json_object"}
+            data = _send(payload)
+        else:
+            raise
     content = data["choices"][0]["message"]["content"]
     return json.loads(content)
 
@@ -110,10 +141,8 @@ def analyze_screen_vision(
 ) -> Dict[str, Any]:
     """Send a captured Twinerd/noVNC desktop frame + redacted prompt to OQLLM /v1/vision/analyze."""
     url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/vision/analyze"
-    token = api_key if api_key is not None else resolve_oqllm_token()
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    credential = api_key if api_key is not None else resolve_oqllm_token()
+    headers = _oqllm_headers(credential)
     payload = {
         "image_base64": f"data:{media_type};base64,{image_b64}" if not image_b64.startswith("data:") else image_b64,
         "prompt": redact_secrets(normalize_transcript(prompt, max_chars=2000)),
@@ -247,7 +276,18 @@ def generate_tutorial(
     safe_problem = redact_secrets(normalize_transcript(problem, max_chars=4000))
     safe_transcript = redact_secrets(normalize_transcript(transcript, max_chars=8000)) if transcript else ""
 
+    from cotutorial.contracts import build_tutorial_json_schema
+    from cotutorial.decision import decide_action_uri, enforce_secret_boundaries
+
+    pre_decision = decide_action_uri(safe_problem, use_remote=False)
+    slots = pre_decision.get("slots") or {}
+
     if use_llm and (api_key or resolve_oqllm_token() or base_url):
+        urn_hint = (
+            f"urn:lockerless:secret:{slots['entry']}:{slots.get('field', 'api_key')}"
+            if slots.get("entry")
+            else "urn:lockerless:secret:<entry>:<field>"
+        )
         sys_prompt = (
             "Generate a JSON object matching schema cotutorial.tutorial/v1 with keys: "
             "id, title, summary, tags, steps (each step: id, title, actor ('machine'|'human'), "
@@ -255,15 +295,23 @@ def generate_tutorial(
             "actions ([{uri, payload, fallback_uri?}]), sensors ([{uri, description}]), triggers ([{uri, on_uri_pattern, on_statuses}])). "
             "Allowed URI schemes: vm://twinerd/*, browser://cdp/* (with fallback_uri: browser://kvm/page/command/navigate), "
             "kvm://, shell://local/exec, proc://, subactor://, org://, secret://lockerless/*, human://handoff/*. "
-            "Never put passwords/OTP/tokens in actions payloads or chat. "
+            f"Refer to secrets ONLY via Resource URN ({urn_hint}), NEVER raw passwords/OTP/keys in payloads or chat. "
+            f"Selected primary action URI hint: {pre_decision['selected_uri']}. "
             f"Separate machine probes from human-only permission boundaries. Language: {lang}."
         )
-        user_prompt = f"Problem:\n{safe_problem}\n\nTranscript:\n{safe_transcript}".strip()
+        user_prompt = f"Slots: {json.dumps(slots, ensure_ascii=False)}\nProblem:\n{safe_problem}\n\nTranscript:\n{safe_transcript}".strip()
         try:
-            raw = _chat_completion_json(sys_prompt, user_prompt, base_url=base_url, api_key=api_key)
+            raw = _chat_completion_json(
+                sys_prompt,
+                user_prompt,
+                base_url=base_url,
+                auth_key=api_key,
+                json_schema=build_tutorial_json_schema(),
+            )
             if isinstance(raw, dict) and isinstance(raw.get("steps"), list) and raw["steps"]:
                 raw.setdefault("generator", "oqllm")
                 cand = Tutorial.from_dict(raw)
+                cand, _adjustments = enforce_secret_boundaries(cand)
                 from cotutorial.urirun_gate import evaluate_urirun_acceptance
                 if evaluate_urirun_acceptance(cand)["accepted"]:
                     return cand
@@ -331,10 +379,24 @@ def analyze_blocker(
 
 def poa_route(query: str, *, base_url: Optional[str] = None, api_key: Optional[str] = None, timeout: float = 10.0) -> Dict[str, Any]:
     url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/poa/route"
-    token = api_key if api_key is not None else resolve_oqllm_token()
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    credential = api_key if api_key is not None else resolve_oqllm_token()
+    headers = _oqllm_headers(credential)
     req = urllib.request.Request(url, data=json.dumps({"query": redact_secrets(query)}).encode("utf-8"), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def delegated_chat_completion(
+    prompt: str,
+    *,
+    permit: str,
+    base_url: Optional[str] = None,
+    timeout: float = 30.0,
+) -> Dict[str, Any]:
+    """Invoke OQLLM `POST /v1/delegated/chat` using a single-use TellMesh/Lockerless permit."""
+    url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/delegated/chat"
+    headers = _oqllm_headers(permit)
+    payload = {"prompt": redact_secrets(normalize_transcript(prompt))}
+    req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))

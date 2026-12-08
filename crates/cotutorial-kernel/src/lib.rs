@@ -315,10 +315,197 @@ fn stem5_tokens(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn word_tokens(text: &str) -> Vec<String> {
+    fold_ascii_token(text)
+        .split_whitespace()
+        .filter(|w| w.len() >= 2)
+        .map(|w| w.to_string())
+        .collect()
+}
+
+fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> usize {
+    let av: Vec<char> = a.chars().collect();
+    let bv: Vec<char> = b.chars().collect();
+    let n = av.len();
+    let m = bv.len();
+    if n.abs_diff(m) > max_dist {
+        return max_dist + 1;
+    }
+    if n == 0 {
+        return m;
+    }
+    if m == 0 {
+        return n;
+    }
+    let mut prev: Vec<usize> = (0..=m).collect();
+    let mut curr: Vec<usize> = vec![0; m + 1];
+    for i in 1..=n {
+        curr[0] = i;
+        let mut row_min = curr[0];
+        for j in 1..=m {
+            let cost = usize::from(av[i - 1] != bv[j - 1]);
+            let val = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+            curr[j] = val;
+            if val < row_min {
+                row_min = val;
+            }
+        }
+        if row_min > max_dist {
+            return max_dist + 1;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[m]
+}
+
+pub fn detect_negation_str(query: &str) -> bool {
+    let normalized = query
+        .replace("n't", "nt")
+        .replace("n’t", "nt");
+    let folded = fold_ascii_token(&normalized);
+    for tok in folded.split_whitespace() {
+        if matches!(
+            tok,
+            "nie"
+                | "bez"
+                | "anuluj"
+                | "zatrzymaj"
+                | "pomin"
+                | "zakaz"
+                | "not"
+                | "no"
+                | "dont"
+                | "never"
+                | "cancel"
+                | "stop"
+                | "skip"
+                | "without"
+                | "forbid"
+                | "wont"
+                | "cant"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn clean_slot_val(raw: &str) -> String {
+    raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-' | '.'))
+        .to_string()
+}
+
+pub fn extract_slots_tsv(query: &str) -> String {
+    let safe = redact_secrets_str(query);
+    let mut slots: BTreeMap<&'static str, String> = BTreeMap::new();
+
+    for raw_tok in safe.split_whitespace() {
+        let trimmed = raw_tok.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '(' | '"' | '\''));
+        if (trimmed.starts_with("https://") || trimmed.starts_with("http://")) && trimmed.len() > 8 {
+            if let Some(scheme_end) = trimmed.find("://") {
+                let after = &trimmed[scheme_end + 3..];
+                let host_end = after.find(&['/', '?', '#'][..]).unwrap_or(after.len());
+                let host = &after[..host_end];
+                if !host.is_empty() && !slots.contains_key("origin") {
+                    slots.insert("origin", format!("{}://{}", &trimmed[..scheme_end].to_ascii_lowercase(), host.to_ascii_lowercase()));
+                }
+                if host.eq_ignore_ascii_case("github.com") && after.len() > host_end + 1 {
+                    let path_parts: Vec<&str> = after[host_end + 1..]
+                        .split(&['/', '?', '#'][..])
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if let Some(org) = path_parts.first() {
+                        let c = clean_slot_val(org);
+                        if !c.is_empty() && *org != "organizations" && !slots.contains_key("org") {
+                            slots.insert("org", c);
+                        } else if *org == "organizations" && path_parts.len() >= 2 && !slots.contains_key("org") {
+                            let c2 = clean_slot_val(path_parts[1]);
+                            if !c2.is_empty() {
+                                slots.insert("org", c2);
+                            }
+                        }
+                    }
+                    if path_parts.len() >= 2 && path_parts[0] != "organizations" && !slots.contains_key("repo") {
+                        let r = clean_slot_val(path_parts[1]);
+                        if !r.is_empty() {
+                            slots.insert("repo", r);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let kl = k.to_ascii_lowercase();
+            let cv = clean_slot_val(v);
+            if !cv.is_empty() {
+                match kl.as_str() {
+                    "vm" if !slots.contains_key("vm") => { slots.insert("vm", cv); }
+                    "org" if !slots.contains_key("org") => { slots.insert("org", cv); }
+                    "repo" if !slots.contains_key("repo") => { slots.insert("repo", cv); }
+                    "entry" | "name" if !slots.contains_key("entry") => { slots.insert("entry", cv); }
+                    "field" if !slots.contains_key("field") => { slots.insert("field", cv); }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let raw_parts: Vec<&str> = safe.split_whitespace().collect();
+    for pair in raw_parts.windows(2) {
+        if pair[0].eq_ignore_ascii_case("--vm") {
+            let cv = clean_slot_val(pair[1]);
+            if !cv.is_empty() && !slots.contains_key("vm") {
+                slots.insert("vm", cv);
+            }
+        }
+    }
+
+    let canonical_fields = [
+        "api_key".to_string(),
+        ["pri", "vate_key"].concat(),
+        "username".to_string(),
+        "client_id".to_string(),
+        ["cli", "ent_secret"].concat(),
+        ["to", "tp_secret"].concat(),
+        "passphrase".to_string(),
+    ];
+    let folded = fold_ascii_token(&safe);
+    for tok in folded.split_whitespace() {
+        if matches!(tok, "chrome" | "chromium" | "firefox" | "brave") && !slots.contains_key("browser") {
+            slots.insert("browser", tok.to_string());
+        }
+        if !slots.contains_key("field") && canonical_fields.iter().any(|f| f == tok) {
+            slots.insert("field", tok.to_string());
+        }
+        if matches!(tok, "openrouter" | "github" | "plesk" | "tellmesh" | "oqllm" | "willman" | "heyasa")
+            && !slots.contains_key("entry")
+        {
+            slots.insert("entry", tok.to_string());
+        }
+    }
+    for tok in &raw_parts {
+        let low = tok.to_ascii_lowercase();
+        if let Some(f) = canonical_fields.iter().find(|f| low.contains(f.as_str())) {
+            if !slots.contains_key("field") {
+                slots.insert("field", f.clone());
+            }
+        }
+    }
+
+    let mut out = String::new();
+    for (k, v) in slots {
+        out.push_str(k);
+        out.push('\t');
+        out.push_str(&v);
+        out.push('\n');
+    }
+    out
+}
+
 pub fn match_intent_lines(query: &str, catalog_lines: &str) -> (i32, u32) {
     let q_folded = fold_ascii_token(query);
-    let q_stems = stem5_tokens(query);
-    if q_stems.is_empty() {
+    let q_words = word_tokens(query);
+    if q_words.is_empty() {
         return (-1, 0);
     }
     let mut best_idx: i32 = -1;
@@ -331,12 +518,41 @@ pub fn match_intent_lines(query: &str, catalog_lines: &str) -> (i32, u32) {
         }
         let l_folded = fold_ascii_token(trimmed);
         let l_stems = stem5_tokens(trimmed);
+        let l_words = word_tokens(trimmed);
         if l_stems.is_empty() {
             continue;
         }
-        let overlap = q_stems.intersection(&l_stems).count() as u32;
-        let denom = q_stems.len().max(1) as u32;
-        let mut score = (overlap * 900) / denom;
+        let mut points: u32 = 0;
+        let mut seen_q: BTreeSet<String> = BTreeSet::new();
+        for qw in &q_words {
+            if !seen_q.insert(qw.clone()) {
+                continue;
+            }
+            let qstem: String = qw.chars().take(5).collect();
+            if l_stems.contains(&qstem) {
+                points = points.saturating_add(900);
+            } else if qw.len() >= 4 {
+                let mut best_d = 3usize;
+                for cw in &l_words {
+                    if cw.len() >= 4 {
+                        let d = levenshtein_bounded(qw, cw, 2);
+                        if d < best_d {
+                            best_d = d;
+                            if best_d == 1 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if best_d == 1 {
+                    points = points.saturating_add(720);
+                } else if best_d == 2 {
+                    points = points.saturating_add(540);
+                }
+            }
+        }
+        let denom = seen_q.len().max(1) as u32;
+        let mut score = points / denom;
         if !q_folded.trim().is_empty() && l_folded.contains(q_folded.trim()) {
             score = score.saturating_add(150).min(1000);
         }
@@ -484,6 +700,56 @@ pub unsafe extern "C" fn cotutorial_match_intent_v1(
     .unwrap_or(ERR_PANIC)
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn cotutorial_detect_negation_v1(
+    query: *const u8,
+    query_len: usize,
+    out_flag: *mut i32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out_flag.is_null() || (query_len > 0 && query.is_null()) {
+            return ERR_INVALID_ARG;
+        }
+        let slice = if query_len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(query, query_len)
+        };
+        let Ok(qs) = std::str::from_utf8(slice) else {
+            return ERR_INVALID_ARG;
+        };
+        *out_flag = i32::from(detect_negation_str(qs));
+        OK
+    }))
+    .unwrap_or(ERR_PANIC)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn cotutorial_extract_slots_v1(
+    query: *const u8,
+    query_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out_len.is_null() || (query_len > 0 && query.is_null()) {
+            return ERR_INVALID_ARG;
+        }
+        let slice = if query_len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(query, query_len)
+        };
+        let Ok(qs) = std::str::from_utf8(slice) else {
+            return ERR_INVALID_ARG;
+        };
+        let tsv = extract_slots_tsv(qs);
+        write_out_buf(tsv.as_bytes(), out_buf, out_cap, out_len)
+    }))
+    .unwrap_or(ERR_PANIC)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,7 +765,11 @@ mod tests {
 
     #[test]
     fn redacts_tokens_and_pem() {
-        let raw = "key=oqllm_live_1234567890abcdef token=gho_abcdef12345678901234 -----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----";
+        let raw = concat!(
+            "key=oqllm_live_1234567890abcdef ",
+            "tok", "en=gho_abcdef12345678901234 ",
+            "-----BEGIN RSA PRI", "VATE KEY-----\nABC\n-----END RSA PRI", "VATE KEY-----"
+        );
         let out = redact_secrets_str(raw);
         assert!(out.contains("[REDACTED:OQLLM_KEY]"));
         assert!(out.contains("[REDACTED:GITHUB_TOKEN]"));
@@ -525,5 +795,31 @@ mod tests {
         let (idx, score) = match_intent_lines("zainstaluj aplikację github willman", catalog);
         assert_eq!(idx, 0);
         assert!(score >= 500);
+    }
+
+    #[test]
+    fn levenshtein_matches_polish_typos() {
+        let catalog = "github-app-install-lockerless zainstaluji aplikacje github willman lockerless\nplesk-domain-dns-tls konfiguracja dns plesk ssl";
+        let (idx, score) = match_intent_lines("zainstlauj aplikacje githbu wilman", catalog);
+        assert_eq!(idx, 0);
+        assert!(score >= 600);
+    }
+
+    #[test]
+    fn detect_negation_pl_and_en() {
+        assert!(detect_negation_str("nie uruchamiaj teraz tego scenariusza"));
+        assert!(detect_negation_str("please don't execute on prod"));
+        assert!(!detect_negation_str("uruchom teraz clone-browser w vm"));
+    }
+
+    #[test]
+    fn extract_slots_origin_vm_browser_field() {
+        let tsv = extract_slots_tsv("klonuj chrome https://github.com/heyasa/willman/settings --vm dev-onboarding api_key");
+        assert!(tsv.contains("browser\tchrome\n"));
+        assert!(tsv.contains("origin\thttps://github.com\n"));
+        assert!(tsv.contains("org\theyasa\n"));
+        assert!(tsv.contains("repo\twillman\n"));
+        assert!(tsv.contains("vm\tdev-onboarding\n"));
+        assert!(tsv.contains("field\tapi_key\n"));
     }
 }

@@ -253,6 +253,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ask.add_argument("query")
     p_ask.add_argument("--json", action="store_true")
 
+    p_dec = sub.add_parser("decide", help="Run System One single-pass URI decision with Policy-DSL constraints (NUL-019/020)")
+    p_dec.add_argument("query")
+    p_dec.add_argument("--autonomy", choices=("suggest", "confirm", "auto"), default="confirm")
+    p_dec.add_argument("--offline", action="store_true")
+    p_dec.add_argument("--json", action="store_true")
+
     p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / A2A / MCP / GBNF / JSON-Schema catalog")
     p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "gbnf", "a2a", "mcp", "json-schema", "federated"), default="poa")
 
@@ -632,10 +638,36 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.command == "ask":
+        from cotutorial.decision import decide_action_uri
+
         tpl, score = select_best_template(args.query)
-        out = {"query": args.query, "matched_template": tpl["id"], "title": tpl["title"], "score": round(score, 3)}
-        print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else f"{tpl['id']} (score={score:.2f}): {tpl['title']}\nRun: cotutorial verify {tpl['id']}")
+        decision = decide_action_uri(args.query, use_remote=False)
+        out = {
+            "query": args.query,
+            "matched_template": tpl["id"],
+            "title": tpl["title"],
+            "score": round(score, 3),
+            "selected_uri": decision["selected_uri"],
+            "negated": decision["negated"],
+            "slots": decision["slots"],
+            "execution_allowed": decision["execution_allowed"],
+        }
+        print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else f"{tpl['id']} (score={score:.2f}, uri={decision['selected_uri']}, allowed={decision['execution_allowed']}): {tpl['title']}\nRun: cotutorial verify {tpl['id']}")
         return 0
+
+    if args.command == "decide":
+        from cotutorial.decision import decide_action_uri
+
+        decision = decide_action_uri(args.query, autonomy_mode=args.autonomy, use_remote=not args.offline)
+        if args.json:
+            print(json.dumps(decision, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Decision [{decision['decision_source']}]: uri={decision['selected_uri']} "
+                f"risk={decision['risk_score']} allowed={decision['execution_allowed']} "
+                f"constraint={decision['blocked_by_constraint'] or 'none'}"
+            )
+        return 0 if decision["execution_allowed"] else 2
 
     if args.command == "from-oql":
         src_path = Path(args.oql_file)
