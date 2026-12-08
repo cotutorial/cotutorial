@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cotutorial import redact_secrets
 
-CONTRACT_VERSION = "0.7.0"
+CONTRACT_VERSION = "0.7.1"
 NL_API_SCHEMA = "wellmanifest.nl-api-llm/api-manifest/v1"
 API_REGISTRY_SCHEMA = "wellmanifest.api-registry/v1"
 
@@ -35,6 +35,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": False,
         "reveals": False,
         "summary": "List secret names, origins and field names (never values).",
+        "nl": {"pl": ["pokaz wpisy w lockerless", "lista sekretow", "pokaz sekrety", "pokaz hasla"], "en": ["list secrets", "show lockerless entries"]},
     },
     {
         "id": "secret.put",
@@ -53,6 +54,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": True,
         "reveals": False,
         "summary": "Store or update a secret bound to an HTTPS origin.",
+        "nl": {"pl": ["zapisz sekret w lockerless", "dodaj haslo do lockerless", "usun sekrety w lockerless", "usuwaj sekret"], "en": ["store secret in lockerless", "put secret"]},
     },
     {
         "id": "secret.get",
@@ -66,6 +68,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": False,
         "reveals": True,
         "summary": "Reveal one field to its owner (audited). Agents use lease.issue instead.",
+        "nl": {"pl": ["pokaz wartosc sekretu", "odslon sekret w lockerless"], "en": ["reveal secret"]},
     },
     {
         "id": "lease.issue",
@@ -84,6 +87,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": True,
         "reveals": True,
         "summary": "Issue an audited origin-bound credential-lease.v1 handle.",
+        "nl": {"pl": ["wydaj lease", "wydaj lease openrouter", "pobierz lease z lockerless"], "en": ["issue lease", "issue lease from lockerless"]},
     },
     {
         "id": "share.create",
@@ -97,6 +101,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": True,
         "reveals": False,
         "summary": "Create a one-time single-view share link (#fragment capability).",
+        "nl": {"pl": ["utworz jednorazowy link lockerless", "udostepnij sekret share"], "en": ["create one-time share link"]},
     },
     {
         "id": "share.open",
@@ -110,6 +115,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": True,
         "reveals": True,
         "summary": "Consume a one-time share token.",
+        "nl": {"pl": ["otworz link share lockerless"], "en": ["open share token"]},
     },
     {
         "id": "approval.request",
@@ -128,6 +134,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": True,
         "reveals": False,
         "summary": "Request owner approval for a scoped lease.",
+        "nl": {"pl": ["popros o zgode lockerless", "prosba o akceptacje"], "en": ["request lockerless approval"]},
     },
     {
         "id": "approval.decide",
@@ -144,6 +151,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": True,
         "reveals": False,
         "summary": "Approve or deny a pending Lockerless request (owner boundary).",
+        "nl": {"pl": ["zatwierdz prosbe lockerless", "odrzuc prosbe"], "en": ["decide lockerless approval"]},
     },
     {
         "id": "approval.list",
@@ -157,6 +165,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": False,
         "reveals": False,
         "summary": "List pending or decided approvals.",
+        "nl": {"pl": ["lista prosb lockerless", "pokaz akceptacje"], "en": ["list lockerless approvals"]},
     },
     {
         "id": "audit.list",
@@ -170,6 +179,7 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "mutates": False,
         "reveals": False,
         "summary": "Read secret-free Lockerless audit events.",
+        "nl": {"pl": ["pokaz audyt lockerless", "historia audytu lockerless"], "en": ["list lockerless audit"]},
     },
 ]
 
@@ -372,7 +382,10 @@ COTUTORIAL_OPERATIONS: List[Dict[str, Any]] = [
             {"name": "browser", "type": "string", "required": False, "default": "auto"},
             {"name": "vm", "type": "string", "required": False, "default": "cotutorial-vm"},
         ],
-        "nl": {"pl": ["^klonuj przegladarke$"], "en": ["^clone browser$"]},
+        "nl": {
+            "pl": ["^klonuj przegladarke$", "sklonuj chrome", "klonuj chrome", "sklonuj przegladarke"],
+            "en": ["^clone browser$", "clone chrome"],
+        },
     },
     {
         "id": "twinerd.service_share_plan",
@@ -535,11 +548,23 @@ def classify_secret_plane_policy(op: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _annotate_lockerless_ops(raw_ops: List[Dict[str, Any]], source: str) -> Dict[str, Any]:
+    builtin_nl = {str(b.get("id") or ""): b.get("nl") for b in _BUILTIN_LOCKERLESS_CORE_OPS if b.get("nl")}
     ops: List[Dict[str, Any]] = []
     for raw in raw_ops:
         op = dict(raw)
         op["service"] = "lockerless"
         op["secret_plane"] = classify_secret_plane_policy(op)
+        extra_nl = builtin_nl.get(str(op.get("id") or ""))
+        if isinstance(extra_nl, dict):
+            merged_nl = {
+                "pl": list((op.get("nl") or {}).get("pl") or []),
+                "en": list((op.get("nl") or {}).get("en") or []),
+            }
+            for lang in ("pl", "en"):
+                for item in extra_nl.get(lang) or []:
+                    if item not in merged_nl[lang]:
+                        merged_nl[lang].append(item)
+            op["nl"] = merged_nl
         ops.append(op)
     return {
         "service": "lockerless",
@@ -744,7 +769,7 @@ def build_gbnf_grammar(*, federated: bool = True) -> str:
     return (
         'root ::= cli-cmd | action-uri | dsl-call | resource-urn\n'
         'cli-cmd ::= "cotutorial " subcmd\n'
-        'subcmd ::= "generate " arg | "from-oql " arg | "plan " arg | "verify " arg | "run " arg | "runs" opt-arg | "analyze " arg | "ask " arg | "templates" | "catalog " catalog-fmt | "mcp" | "doctor" | "login" | "logout" | "whoami" | "twinerd " twcmd\n'
+        'subcmd ::= "generate " arg | "from-oql " arg | "plan " arg | "verify " arg | "run " arg | "runs" opt-arg | "analyze " arg | "ask " arg | "decide " arg | "templates" | "catalog " catalog-fmt | "mcp" | "doctor" | "login" | "logout" | "whoami" | "twinerd " twcmd\n'
         'catalog-fmt ::= "--format " ("json" | "poa" | "nl-api" | "gbnf" | "a2a" | "mcp" | "json-schema" | "federated")\n'
         'twcmd ::= "status" | "guide " arg | "demo " arg | "clone-browser" opt-arg | "secret-relay" opt-arg | "seal-clipboard" opt-arg | "share-service" opt-arg | "vm-inject" opt-arg | "workspace" opt-arg | "launch-browser" opt-arg\n'
         f'dsl-call ::= ({dsl_ops}) (" " [a-z_]+ "=" [^\\s\\n]+)*\n'

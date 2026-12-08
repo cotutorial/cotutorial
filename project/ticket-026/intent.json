@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-026",
+  "summary": "Fix System One decide options payload, Lockerless NL triggers, and v0.7.1 contract prep",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-026/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "crates/cotutorial-kernel/src/lib.rs",
+    "src/cotutorial/contracts.py",
+    "src/cotutorial/decision.py",
+    "src/cotutorial/models.py",
+    "tests/test_algorithmic_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

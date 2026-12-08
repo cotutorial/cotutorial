@@ -188,3 +188,59 @@ def test_cli_decide_and_enriched_ask(capsys) -> None:
     # Ensure generate_tutorial falls back cleanly offline and preserves pre-routed structure
     fallback = generate_tutorial("clone browser chrome --vm dev-onboarding", use_llm=False)
     assert fallback.steps
+
+
+def test_system_one_lockerless_ranking_and_noul_options_payload() -> None:
+    show_lk = decide_action_uri("pokaz wpisy w lockerless", use_remote=False)
+    assert show_lk["selected_uri"] == "proc://lockerless/secrets/list"
+    assert show_lk["execution_allowed"] is True
+
+    neg_lk = decide_action_uri("nie usuwaj sekretow w lockerless", use_remote=False)
+    assert neg_lk["selected_uri"].startswith("proc://lockerless/secrets/")
+    assert neg_lk["execution_allowed"] is False
+    assert neg_lk["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
+
+    lease_lk = decide_action_uri("wydaj lease openrouter", use_remote=False)
+    assert lease_lk["selected_uri"] == "proc://lockerless/leases/issue"
+
+    clone_vm = decide_action_uri("sklonuj chrome do --vm dev-onboarding", use_remote=False)
+    assert clone_vm["selected_uri"] == "proc://cotutorial/twinerd/clone-plan/v1"
+    assert clone_vm["slots"]["vm"] == "dev-onboarding"
+    assert clone_vm["slots"]["browser"] == "chrome"
+
+    captured: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+            self.headers = {"X-OQLLM-Receipt-Id": "oqdec_noul_opts"}
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    def _capture(req, timeout=10):
+        captured.append(json.loads(req.data.decode("utf-8")))
+        return _FakeResp({
+            "answers": {
+                "action_uri": "proc://lockerless/secrets/list",
+                "risk_score": "1",
+                "execution_allowed": "false",
+            },
+            "probabilities": {},
+        })
+
+    with patch("urllib.request.urlopen", side_effect=_capture):
+        out = decide_action_uri("pokaz wpisy w lockerless", base_url="http://127.0.0.1:11437", auth_key="tok", use_remote=True)
+
+    q_by_id = {q["id"]: q for q in captured[0]["questions"]}
+    assert q_by_id["execution_allowed"]["options"] == ["true", "false"]
+    assert out["selected_uri"] == "proc://lockerless/secrets/list"
+    assert out["execution_allowed"] is False
+    assert out["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
+
