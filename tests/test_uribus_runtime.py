@@ -241,3 +241,65 @@ def test_launch_vm_browser_resolves_display_novnc_and_cleans_singleton_locks(tmp
     assert cotutorial_cli_main(["twinerd", "launch-browser", "--vm", "vm-x", "--template", "github-app-install-lockerless", "--json"]) == 0
     out_tpl = json.loads(capsys.readouterr().out)
     assert "https://github.com/organizations/heyasa/settings/installations" in out_tpl["command"]
+
+
+def test_mirror_records_to_urtlog_cli_bridge_and_spool_fallback(tmp_path: Path, monkeypatch) -> None:
+    import types
+    from cotutorial.models import probe_version
+    from cotutorial.urirun_gate import mirror_records_to_urtlog
+
+    monkeypatch.setitem(sys.modules, "urtlog", None)  # type: ignore[arg-type]
+    records = [
+        build_uribus_record(kind="template", uri="proc://cotutorial/step/1", event_id="evt-t1"),
+        build_uribus_record(kind="sensor", uri="sensor://cotutorial/probe/1", event_id="evt-s1"),
+    ]
+
+    # Tier 2: urtlog CLI bridge when urtlog Python package is absent
+    cli_calls: list[list[str]] = []
+
+    class _FakeCompleted:
+        def __init__(self, stdout: str, returncode: int = 0) -> None:
+            self.stdout = stdout
+            self.stderr = ""
+            self.returncode = returncode
+
+    def _fake_subproc_run(cmd, **_kwargs):
+        cli_calls.append(list(cmd))
+        inserted = len(cli_calls) == 1
+        return _FakeCompleted(json.dumps({"inserted": inserted, "event_id": f"e{len(cli_calls)}"}))
+
+    monkeypatch.setattr("cotutorial.urirun_gate.shutil.which", lambda name: "/usr/local/bin/urtlog" if name == "urtlog" else None)
+    monkeypatch.setattr("cotutorial.urirun_gate.subprocess.run", _fake_subproc_run)
+
+    cli_state = tmp_path / "cli-state"
+    res_cli = mirror_records_to_urtlog(records, state_dir=cli_state)
+    assert res_cli["mode"] == "urtlog_cli_bridge"
+    assert res_cli["mirrored"] == 1
+    assert res_cli["skipped"] == 1
+    assert len(cli_calls) == 2
+    assert cli_calls[0][:4] == ["/usr/local/bin/urtlog", "--state", str(cli_state), "append-dsl"]
+
+    # Tier 3: zero-dependency JSONL spool fallback (must NOT write events.jsonl)
+    monkeypatch.setattr("cotutorial.urirun_gate.shutil.which", lambda _name: None)
+    spool_state = tmp_path / "spool-state"
+    res_spool1 = mirror_records_to_urtlog(records, state_dir=spool_state)
+    assert res_spool1["mode"] == "jsonl_spool_fallback"
+    assert res_spool1["mirrored"] == 2
+    assert res_spool1["skipped"] == 0
+    assert not (spool_state / "events.jsonl").exists()
+    spool_file = spool_state / "cotutorial-uribus-spool.jsonl"
+    assert spool_file.is_file()
+    assert len([ln for ln in spool_file.read_text(encoding="utf-8").splitlines() if ln.strip()]) == 2
+
+    res_spool2 = mirror_records_to_urtlog(records, state_dir=spool_state)
+    assert res_spool2["mode"] == "jsonl_spool_fallback"
+    assert res_spool2["mirrored"] == 0
+    assert res_spool2["skipped"] == 2
+
+    # Wheel version probe does not regress to "0.2.0" when VERSION is absent
+    fake_dist = types.SimpleNamespace(version="0.6.0", read_text=lambda _n: "{}")
+    monkeypatch.setattr("importlib.metadata.distribution", lambda _pkg: fake_dist)
+    monkeypatch.setattr("pathlib.Path.is_file", lambda p: False if p.name == "VERSION" else os.path.isfile(p))
+    vinfo = probe_version()
+    assert vinfo["installed_version"] == "0.6.0"
+    assert vinfo["source_version"] == "0.6.0"

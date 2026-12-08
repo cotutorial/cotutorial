@@ -142,3 +142,43 @@ def test_builtin_maskservice_template_and_cli_from_oql(tmp_path: Path, capsys) -
     demo = run_twinerd_demo(tut, dry_run=True, use_llm=False, mcp_client=FakeTwinerdMcp())  # type: ignore[arg-type]
     assert demo["status"] == "preview_ready"
     assert any(a["human_only"] for a in demo["planned_actions"])
+
+
+def test_parse_oql_blocks_preserves_domain_commands_when_core_omits_them(monkeypatch) -> None:
+    import sys
+    import types
+    from cotutorial.oql_bridge import parse_oql_blocks
+
+    class _Cmd:
+        def __init__(self, cmd: str, raw: str, args: dict, line: int) -> None:
+            self.cmd = cmd
+            self.raw = raw
+            self.args = args
+            self.line = line
+
+    class _Blk:
+        def __init__(self, cmds: list) -> None:
+            self.cmds = cmds
+
+    class _Doc:
+        oql_version = 6
+        meta = {"scenario": "Dräger FPS 7000 - Core"}
+        blocks = [_Blk([_Cmd("SET", "SET 'PUMP' 'off'", {"target": "PUMP", "value": "off"}, 9)])]
+
+    core_mod = types.ModuleType("oqlos.core.oql_parser")
+    core_mod.parse_oql = lambda _src, _fn="<cotutorial>": _Doc()  # type: ignore[attr-defined]
+    oqlos_core = types.ModuleType("oqlos.core")
+    oqlos_core.oql_parser = core_mod  # type: ignore[attr-defined]
+    oqlos_root = types.ModuleType("oqlos")
+    oqlos_root.core = oqlos_core  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "oqlos", oqlos_root)
+    monkeypatch.setitem(sys.modules, "oqlos.core", oqlos_core)
+    monkeypatch.setitem(sys.modules, "oqlos.core.oql_parser", core_mod)
+
+    parsed = parse_oql_blocks(SAMPLE_MASK_OQL)
+    all_cmds = [c["cmd"] for blk in parsed["blocks"] for c in blk["cmds"]]
+    assert "CALIBRATE_PRESSURE" in all_cmds
+    assert "PRESSURE" in all_cmds
+    assert "IF_DELTA_IN" in all_cmds
+    set_cmd = next(c for blk in parsed["blocks"] for c in blk["cmds"] if c["cmd"] == "SET" and c["line"] == 9)
+    assert set_cmd["args"] == {"target": "PUMP", "value": "off"}
