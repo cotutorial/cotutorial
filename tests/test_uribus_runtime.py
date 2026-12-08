@@ -13,6 +13,7 @@ from cotutorial.oqllm_bridge import generate_tutorial, get_template, load_builti
 from cotutorial.twinerd_bridge import launch_vm_browser_with_cdp
 from cotutorial.uribus_runtime import (
     URTLOG_RECORD_SCHEMA,
+    _execute_mutating_step,
     build_uribus_record,
     emit_tutorial_uribus_jsonl,
     execute_tutorial_uribus,
@@ -162,3 +163,81 @@ def test_cli_plan_emit_uribus_run_resume_and_twinerd_launch_browser(tmp_path: Pa
     assert cotutorial_cli_main(["twinerd", "launch-browser", "--vm", "default", "--cdp-port", "9222", "--json"]) == 0
     lb_out = json.loads(capsys.readouterr().out)
     assert "--remote-debugging-port=9222" in lb_out["command"]
+    assert "--no-sandbox" in lb_out["command"]
+
+
+def test_github_app_template_emits_all_5_modes_upcoming_grants_and_step4_dry_run(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setattr(
+        "cotutorial.uribus_runtime.discover_twinerd_targets",
+        lambda: {"available": True, "targets": [{"target_id": "default", "display": ":130", "novnc_url": "http://127.0.0.1:55455/vnc.html"}]},
+    )
+    monkeypatch.setattr(
+        "cotutorial.uribus_runtime.execute_read_probe",
+        lambda probe: {"status": "passed", "needs_human": True, "message": "Missing willman-integration in heyasa"},
+    )
+
+    urtlog_src = Path("/home/tom/github/uritime/urtlog/src")
+    state_dir = tmp_path / "urtlog-state" if urtlog_src.is_dir() else None
+    if urtlog_src.is_dir() and str(urtlog_src) not in sys.path:
+        sys.path.insert(0, str(urtlog_src))
+
+    tut = generate_tutorial("github-app-install-lockerless", template_id="github-app-install-lockerless", use_llm=False)
+    assert "https://github.com/organizations/heyasa/settings/apps/new" in tut.steps[1].bang_links
+
+    log_path = tmp_path / "gh.uribus.jsonl"
+    _t, run, summary = execute_tutorial_uribus(
+        tut,
+        uribus_path=log_path,
+        vm="default",
+        cdp_port=9222,
+        dry_run=True,
+        urtlog_state_dir=state_dir,
+    )
+    assert run.overall_status == "awaiting_human"
+    rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert {"template", "intent", "sensor", "trigger", "log"}.issubset({r["kind"] for r in rows})
+    assert any(g["step_id"] == "step-4-configure-repo-secrets" for g in summary["upcoming_grants"])
+    assert run.step_results["step-2-human-install-app"]["vm_novnc_url"] == "http://127.0.0.1:55455/vnc.html"
+    if state_dir is not None:
+        assert summary["urtlog_mirror"]["mirrored"] >= 5
+
+    step4_dry = _execute_mutating_step(tut.steps[3], dry_run=True, yes=False)
+    assert step4_dry["status"] == "passed"
+    assert any("lockerless exec" in c for c in step4_dry["planned_commands"])
+
+
+def test_launch_vm_browser_resolves_display_novnc_and_cleans_singleton_locks(tmp_path: Path, monkeypatch, capsys) -> None:
+    snap_dir = tmp_path / "chrome-snap"
+    snap_dir.mkdir(parents=True)
+    (snap_dir / "SingletonLock").write_text("stale", encoding="utf-8")
+    (snap_dir / "SingletonSocket").write_text("stale", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "cotutorial.twinerd_bridge.discover_twinerd_targets",
+        lambda: {"available": True, "targets": [{"target_id": "vm-x", "display": ":130", "novnc_url": "http://127.0.0.1:55455/vnc.html"}]},
+    )
+    monkeypatch.setattr("cotutorial.twinerd_bridge.find_twinerd_mcp_bin", lambda: "")
+
+    class _FakePopen:
+        def __init__(self, *args, **kwargs):
+            self.env = kwargs.get("env") or {}
+
+    monkeypatch.setattr("cotutorial.twinerd_bridge.subprocess.Popen", _FakePopen)
+    monkeypatch.setattr("cotutorial.twinerd_bridge.urllib.request.urlopen", lambda *a, **kw: (_ for _ in ()).throw(OSError("closed")))
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    monkeypatch.setattr("time.time", lambda _seq=iter([0.0, 1.0, 6.0]): next(_seq, 6.0))
+
+    res = launch_vm_browser_with_cdp(vm="vm-x", snapshot_dir=str(snap_dir), cdp_port=9222, execute=True)
+    assert res["display"] == ":130"
+    assert res["novnc_url"] == "http://127.0.0.1:55455/vnc.html"
+    assert not (snap_dir / "SingletonLock").exists()
+    assert not (snap_dir / "SingletonSocket").exists()
+    assert "cdp_diagnostics" in res
+    assert "--no-sandbox" in res["command"]
+
+    from cotutorial.cli import main as cotutorial_cli_main
+
+    assert cotutorial_cli_main(["twinerd", "launch-browser", "--vm", "vm-x", "--template", "github-app-install-lockerless", "--json"]) == 0
+    out_tpl = json.loads(capsys.readouterr().out)
+    assert "https://github.com/organizations/heyasa/settings/installations" in out_tpl["command"]

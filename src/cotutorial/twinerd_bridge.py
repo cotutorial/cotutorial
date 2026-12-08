@@ -576,6 +576,30 @@ def _resolve_vm_snapshot_dir(vm: str, snapshot_dir: Optional[str] = None) -> Pat
     return base
 
 
+def _resolve_vm_target_meta(vm: str, display: Optional[str]) -> tuple[str, str]:
+    resolved_display = display or ":101"
+    resolved_novnc_url = ""
+    try:
+        targets = discover_twinerd_targets().get("targets") or []
+    except Exception:
+        targets = []
+    chosen: Optional[Dict[str, Any]] = None
+    for t in targets:
+        if not isinstance(t, dict):
+            continue
+        if str(t.get("target_id") or "") == vm or (display and str(t.get("display") or "") == display):
+            chosen = t
+            break
+    if chosen is None and targets:
+        chosen = targets[0] if isinstance(targets[0], dict) else None
+    if chosen is not None:
+        if not display and chosen.get("display"):
+            resolved_display = str(chosen["display"])
+        if chosen.get("novnc_url"):
+            resolved_novnc_url = str(chosen["novnc_url"])
+    return resolved_display, resolved_novnc_url
+
+
 def launch_vm_browser_with_cdp(
     *,
     vm: str = "default",
@@ -590,12 +614,15 @@ def launch_vm_browser_with_cdp(
     import time
 
     snap = _resolve_vm_snapshot_dir(vm, snapshot_dir)
+    resolved_display, resolved_novnc_url = _resolve_vm_target_meta(vm, display)
     chrome_bin = _resolve_vm_chrome_binary()
     argv = [
         chrome_bin,
         f"--user-data-dir={snap}",
         f"--remote-debugging-port={int(cdp_port)}",
         "--remote-debugging-address=127.0.0.1",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
         "--no-first-run",
         "--no-default-browser-check",
         "--new-window",
@@ -610,29 +637,40 @@ def launch_vm_browser_with_cdp(
         "snapshot_dir": str(snap),
         "cdp_port": int(cdp_port),
         "cdp_url": cdp_url,
-        "display": display or ":101",
+        "display": resolved_display,
+        "novnc_url": resolved_novnc_url,
         "command": cmd_str,
     }
     if not execute:
         return out
 
     snap.mkdir(parents=True, exist_ok=True)
+    for lock_name in ("SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"):
+        try:
+            (snap / lock_name).unlink(missing_ok=True)
+        except Exception:
+            pass
+
     launched_via = "subprocess"
+    app_launch_error: Optional[str] = None
     if find_twinerd_mcp_bin():
         try:
             with TwinerdMcpClient() as client:
-                client.call_tool("app_launch", {"command": cmd_str, "target_id": vm})
-                launched_via = "twinerd-mcp"
-        except Exception:
-            launched_via = "subprocess"
+                launch_res = client.call_tool("app_launch", {"command": cmd_str, "target_id": vm})
+                if isinstance(launch_res, dict) and launch_res.get("isError"):
+                    app_launch_error = str(launch_res.get("text") or launch_res.get("data") or "app_launch returned isError=true")
+                else:
+                    launched_via = "twinerd-mcp"
+        except Exception as exc:
+            app_launch_error = str(exc)
 
     if launched_via == "subprocess":
         env = dict(os.environ)
-        env["DISPLAY"] = display or env.get("DISPLAY") or ":101"
+        env["DISPLAY"] = resolved_display
         subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     cdp_version: Any = None
-    deadline = time.time() + 4.0
+    deadline = time.time() + 5.0
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(f"{cdp_url}/json/version", timeout=0.6) as resp:
@@ -642,8 +680,25 @@ def launch_vm_browser_with_cdp(
         except Exception:
             time.sleep(0.25)
 
+    active_port_path = snap / "DevToolsActivePort"
+    devtools_active_port: Optional[str] = None
+    if active_port_path.is_file():
+        try:
+            devtools_active_port = active_port_path.read_text(encoding="utf-8", errors="ignore").strip().splitlines()[0]
+        except Exception:
+            devtools_active_port = "unreadable"
+
     out["launched_via"] = launched_via
     out["cdp_version"] = cdp_version
     out["status"] = "ready" if cdp_version else "launched_cdp_pending"
+    out["cdp_diagnostics"] = {
+        "devtools_active_port": devtools_active_port,
+        "app_launch_error": app_launch_error,
+        "fallback_hint": (
+            f"CDP ready on {cdp_url}"
+            if cdp_version
+            else f"CDP unreachable on {cdp_url}; use browser://kvm/* or open noVNC {resolved_novnc_url or resolved_display}"
+        ),
+    }
     return out
 

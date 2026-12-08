@@ -13,7 +13,9 @@
           "actor": "machine",
           "kind": "read",
           "description": "Checks gh api /orgs/{org}/installations, repo variables/secrets on {repo}, and Lockerless entry metadata for {app_slug}.",
-          "probe": {"type": "gh_org_installations", "org": "heyasa", "repo": "dockuri/dockuri", "expected_app_slug": "willman-integration", "expected_var": "WILLMAN_APP_ID", "lockerless_keywords": ["willman", "github"]}
+          "probe": {"type": "gh_org_installations", "org": "heyasa", "repo": "dockuri/dockuri", "expected_app_slug": "willman-integration", "expected_var": "WILLMAN_APP_ID", "lockerless_keywords": ["willman", "github"]},
+          "sensors": [{"uri": "sensor://github/org/heyasa/app-installations", "description": "GitHub org heyasa App installations & WILLMAN_APP_ID sensor"}],
+          "triggers": [{"uri": "trigger://cotutorial/github-app-missing", "on_uri_pattern": "sensor://github/org/heyasa/*", "on_statuses": ["alert", "critical"], "target_template_id": "github-app-install-lockerless"}]
         },
         {
           "id": "step-2-human-install-app",
@@ -23,7 +25,10 @@
           "depends_on": ["step-1-probe-org-apps"],
           "boundary_code": "github_app_no_pat_api",
           "description": "GitHub provides no PAT/API endpoint to create or install a GitHub App or mint its PEM private key, and a TellMesh merge grant covers PR merge only. Install/verify the App in the organization settings, then store app_id and private_key in Lockerless.",
-          "bang_links": ["https://github.com/organizations/heyasa/settings/installations"],
+          "bang_links": [
+            "https://github.com/organizations/heyasa/settings/installations",
+            "https://github.com/organizations/heyasa/settings/apps/new"
+          ],
           "bang_commands": [
             "lockerless put --name willman-integration --origin https://github.com --field app_id --value <APP_ID>",
             "lockerless put --name willman-integration --origin https://github.com --field private_key --value-stdin < /path/to/willman-integration.private-key.pem"
@@ -36,7 +41,8 @@
           "kind": "read",
           "depends_on": ["step-2-human-install-app"],
           "description": "Confirms willman-integration appears in org installations and Lockerless holds app_id + private_key metadata.",
-          "probe": {"type": "lockerless_entry_exists", "entry_name": "willman-integration", "required_fields": ["app_id", "private_key"]}
+          "probe": {"type": "lockerless_entry_exists", "entry_name": "willman-integration", "required_fields": ["app_id", "private_key"]},
+          "sensors": [{"uri": "sensor://lockerless/entry/willman-integration", "description": "Lockerless willman-integration app_id+private_key metadata sensor"}]
         },
         {
           "id": "step-4-configure-repo-secrets",
@@ -62,7 +68,8 @@
           "actor": "machine",
           "kind": "read",
           "description": "Checks dig +short A records for cotutorial.com, www, docs, api, user, get against Plesk IP 217.160.250.222.",
-          "probe": {"type": "dns_a", "hosts": ["cotutorial.com", "www.cotutorial.com", "docs.cotutorial.com", "api.cotutorial.com", "user.cotutorial.com", "get.cotutorial.com"], "expected_ip": "217.160.250.222"}
+          "probe": {"type": "dns_a", "hosts": ["cotutorial.com", "www.cotutorial.com", "docs.cotutorial.com", "api.cotutorial.com", "user.cotutorial.com", "get.cotutorial.com"], "expected_ip": "217.160.250.222"},
+          "sensors": [{"uri": "sensor://dns/cotutorial.com/a-records", "description": "Public DNS A record alignment sensor"}]
         },
         {
           "id": "step-2-probe-origin",
@@ -107,7 +114,8 @@
           "actor": "machine",
           "kind": "read",
           "description": "Fetches https://personauth.com/.well-known/openid-configuration and checks required grant types.",
-          "probe": {"type": "http_json", "url": "https://personauth.com/.well-known/openid-configuration", "required_keys": ["issuer", "authorization_endpoint", "token_endpoint", "device_authorization_endpoint"]}
+          "probe": {"type": "http_json", "url": "https://personauth.com/.well-known/openid-configuration", "required_keys": ["issuer", "authorization_endpoint", "token_endpoint", "device_authorization_endpoint"]},
+          "sensors": [{"uri": "sensor://personauth.com/oidc-discovery", "description": "PersonAuth OIDC & Device Grant endpoint health sensor"}]
         },
         {
           "id": "step-2-human-device-login",
@@ -218,6 +226,7 @@
           "kind": "read",
           "description": "Runs host password decryption via `lockerless import --from browser` and plans/creates a SQLite-consistent browser tab+cookie snapshot via `twinerd-browser-vault`.",
           "probe": {"type": "twinerd_vm_probe"},
+          "sensors": [{"uri": "sensor://twinerd/vm/dev-onboarding/health", "description": "Twinerd dev-onboarding VM & noVNC sensor"}],
           "bang_commands": [
             "cotutorial twinerd clone-browser --browser auto --vm dev-onboarding --domains openrouter.ai,github.com"
           ]

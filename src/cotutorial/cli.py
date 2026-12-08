@@ -24,6 +24,7 @@ from cotutorial.oql_bridge import oql_to_tutorial
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
+    get_template,
     load_builtin_templates,
     resolve_oqllm_base,
     resolve_oqllm_token,
@@ -103,6 +104,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
     p_run.add_argument("--executor", choices=("standard", "uribus"), default="standard")
     p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
+    p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
     p_run.add_argument("--cdp-port", type=int, default=9222)
     p_run.add_argument("--twinerd", action="store_true", help="Attach Twinerd VM noVNC guide/demo execution")
     p_run.add_argument("--twinerd-mode", choices=("guide", "demo"), default="guide")
@@ -204,6 +206,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_launch = tw_sub.add_parser("launch-browser", help="Launch cloned VM Chrome with --remote-debugging-port for CDP control")
     p_tw_launch.add_argument("--vm", default="default")
     p_tw_launch.add_argument("--snapshot", default=None)
+    p_tw_launch.add_argument("--template", default="", help="Optional template id to pre-select its first bang_links URL when --url is about:blank")
     p_tw_launch.add_argument("--url", default="about:blank")
     p_tw_launch.add_argument("--cdp-port", type=int, default=9222)
     p_tw_launch.add_argument("--display", default=None)
@@ -321,6 +324,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 grant_receipt=args.grant_receipt,
                 resume_run_id=args.resume_run_id,
                 mark_human_done=args.human_done,
+                urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
             )
             if args.json:
                 out_obj = {"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}
@@ -540,8 +544,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 srv.server_close()
             return 0
         if args.tw_command == "launch-browser":
+            launch_url = args.url
+            if launch_url == "about:blank" and args.template:
+                tpl_doc = get_template(args.template)
+                if tpl_doc:
+                    for st in tpl_doc.get("steps") or []:
+                        links = st.get("bang_links") or []
+                        if links:
+                            launch_url = str(links[0])
+                            break
             res = launch_vm_browser_with_cdp(
-                vm=args.vm, snapshot_dir=args.snapshot, url=args.url,
+                vm=args.vm, snapshot_dir=args.snapshot, url=launch_url,
                 cdp_port=args.cdp_port, display=args.display, execute=bool(args.execute),
             )
             print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"{res['status']}: {res['command']}")

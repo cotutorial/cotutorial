@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -529,6 +530,71 @@ def dispatch_uri_action(
     return {"status": "planned", "uri": uri_raw, "message": f"No active executor for {uri_raw}"}
 
 
+def _execute_mutating_step(step: TutorialStep, *, dry_run: bool, yes: bool) -> Dict[str, Any]:
+    if step.id == "step-4-configure-repo-secrets":
+        cmds = [
+            [
+                "lockerless", "exec", "--name", "willman-integration", "--origin", "https://github.com",
+                "--field", "app_id", "--as", "WILLMAN_APP_ID_VAL", "--",
+                "sh", "-c", 'gh variable set WILLMAN_APP_ID --repo dockuri/dockuri --body "$WILLMAN_APP_ID_VAL"',
+            ],
+            [
+                "lockerless", "exec", "--name", "willman-integration", "--origin", "https://github.com",
+                "--field", "private_key", "--as", "WILLMAN_PEM_VAL", "--",
+                "sh", "-c", 'printf "%s" "$WILLMAN_PEM_VAL" | gh secret set WILLMAN_APP_PRIVATE_KEY --repo dockuri/dockuri',
+            ],
+        ]
+        if dry_run or not yes:
+            return {
+                "status": "passed",
+                "message": "Dry-run step-4 Lockerless->GitHub repo sync planned.",
+                "planned_commands": [shlex.join(c) for c in cmds],
+            }
+        if not shutil.which("lockerless") or not shutil.which("gh"):
+            return {
+                "status": "failed",
+                "message": "Missing required CLI (`lockerless` or `gh`) for step-4-configure-repo-secrets.",
+            }
+        outputs: List[Dict[str, Any]] = []
+        for cmd in cmds:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False)
+            outputs.append(
+                {
+                    "returncode": proc.returncode,
+                    "stdout": redact_secrets(proc.stdout.strip()[-300:]),
+                    "stderr": redact_secrets(proc.stderr.strip()[-300:]),
+                }
+            )
+            if proc.returncode != 0:
+                return {
+                    "status": "failed",
+                    "message": f"Lockerless->GitHub sync failed (rc={proc.returncode}): {redact_secrets(proc.stderr.strip()[-200:])}",
+                    "commands": outputs,
+                }
+        return {
+            "status": "passed",
+            "message": "Synchronized WILLMAN_APP_ID and WILLMAN_APP_PRIVATE_KEY from Lockerless lease to dockuri/dockuri.",
+            "commands": outputs,
+        }
+    return {
+        "status": "passed",
+        "message": "Dry-run mutating step ready." if dry_run else "Authorized step executed.",
+    }
+
+
+def _resolve_vm_novnc_url(vm: str) -> str:
+    try:
+        targets = discover_twinerd_targets().get("targets") or []
+    except Exception:
+        return ""
+    for t in targets:
+        if isinstance(t, dict) and str(t.get("target_id") or "") == vm and t.get("novnc_url"):
+            return str(t["novnc_url"])
+    if targets and isinstance(targets[0], dict) and targets[0].get("novnc_url"):
+        return str(targets[0]["novnc_url"])
+    return ""
+
+
 def execute_tutorial_uribus(
     tut: Optional[Tutorial],
     *,
@@ -540,6 +606,7 @@ def execute_tutorial_uribus(
     grant_receipt: Optional[str] = None,
     resume_run_id: Optional[str] = None,
     mark_human_done: bool = False,
+    urtlog_state_dir: Optional[Path] = None,
 ) -> Tuple[Tutorial, TutorialRun, Dict[str, Any]]:
     """Run a Tutorial step-by-step via UriBus with urirun acceptance gate, resume, and live urtlog mirror."""
     import secrets as py_secrets
@@ -586,7 +653,7 @@ def execute_tutorial_uribus(
             "uribus_path": str(uribus_path),
             "emitted_plan_events": 0,
             "appended_live_events": 1,
-            "urtlog_mirror": mirror_records_to_urtlog([block_rec]),
+            "urtlog_mirror": mirror_records_to_urtlog([block_rec], state_dir=urtlog_state_dir),
         }
 
     step_map: Dict[str, TutorialStep] = {s.id: s for s in tut.steps}
@@ -617,6 +684,11 @@ def execute_tutorial_uribus(
         )
 
         if step.actor == "human":
+            vm_novnc_url = _resolve_vm_novnc_url(vm)
+            cdp_opened = False
+            vm_target_url = str(step.bang_links[0]) if step.bang_links else ""
+            if vm_target_url and not dry_run:
+                cdp_opened, _ = _try_cdp_navigate(vm_target_url, cdp_port)
             trig_rec = build_uribus_record(
                 kind="trigger",
                 uri=f"trigger://cotutorial/human-boundary/{_clean_seg(sid)}",
@@ -633,7 +705,7 @@ def execute_tutorial_uribus(
                 summary=f"Paused at human boundary: {step.description[:140]}",
                 run_id=run_id,
                 causation_id=trig_rec["event_id"],
-                metadata={"step_id": sid, "awaiting_human": True},
+                metadata={"step_id": sid, "awaiting_human": True, "vm_novnc_url": vm_novnc_url, "cdp_opened": cdp_opened},
             )
             live_events.extend([trig_rec, log_rec])
             step_results[sid] = {
@@ -642,6 +714,9 @@ def execute_tutorial_uribus(
                 "boundary_code": step.boundary_code,
                 "bang_links": step.bang_links,
                 "bang_commands": step.bang_commands,
+                "vm_novnc_url": vm_novnc_url,
+                "cdp_opened": cdp_opened,
+                "vm_target_url": vm_target_url,
             }
             continue
 
@@ -708,8 +783,27 @@ def execute_tutorial_uribus(
             probe_res = execute_read_probe(step.probe)
             step_results[sid] = probe_res
             step_status = str(probe_res.get("status") or "passed")
+            probe_type = _clean_seg(str((step.probe or {}).get("type") or "probe"))
+            sensor_status = "ok" if (step_status == "passed" and not probe_res.get("needs_human")) else "alert"
+            sensor_uri = (
+                str(step.sensors[0].get("uri"))
+                if step.sensors and step.sensors[0].get("uri")
+                else f"sensor://cotutorial/probe/{probe_type}/{_clean_seg(sid)}"
+            )
+            live_events.append(
+                build_uribus_record(
+                    kind="sensor",
+                    uri=sensor_uri,
+                    status=sensor_status,
+                    summary=str(probe_res.get("message") or step.title),
+                    run_id=run_id,
+                    metadata={"step_id": sid, "probe_type": probe_type, "needs_human": bool(probe_res.get("needs_human", False))},
+                )
+            )
         else:
-            step_results[sid] = {"status": "passed", "message": "Dry-run mutating step ready." if dry_run else "Authorized step executed."}
+            mut_res = _execute_mutating_step(step, dry_run=dry_run, yes=yes)
+            step_results[sid] = mut_res
+            step_status = str(mut_res.get("status") or "passed")
 
         live_events.append(
             build_uribus_record(
@@ -724,7 +818,7 @@ def execute_tutorial_uribus(
 
     appended = _append_jsonl(uribus_path, live_events, append=True)
     all_rows = [json.loads(line) for line in uribus_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    mirror_res = mirror_records_to_urtlog(all_rows)
+    mirror_res = mirror_records_to_urtlog(all_rows, state_dir=urtlog_state_dir)
     reduced = reduce_run_state(tut.to_dict(), step_results)
     run = TutorialRun(
         run_id=run_id,
@@ -735,6 +829,21 @@ def execute_tutorial_uribus(
         waves=waves,
     )
     save_run(run, tut)
+    upcoming_grants: List[Dict[str, str]] = []
+    for s in tut.steps:
+        if s.requires_grant and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed", "skipped"):
+            s_uri = (
+                str(s.actions[0].get("uri"))
+                if s.actions and s.actions[0].get("uri")
+                else f"proc://cotutorial/step/{_clean_seg(tut.id)}/{_clean_seg(s.id)}"
+            )
+            upcoming_grants.append(
+                {
+                    "step_id": s.id,
+                    "uri": s_uri,
+                    "tellmesh_grant_url": build_tellmesh_permission_url(s_uri, effect="exec", reason=s.title),
+                }
+            )
     summary = {
         "schema": "cotutorial.uribus-run/v1",
         "run_id": run_id,
@@ -745,6 +854,7 @@ def execute_tutorial_uribus(
         "emitted_plan_events": emit_meta["event_count"],
         "appended_live_events": appended,
         "urtlog_mirror": mirror_res,
+        "upcoming_grants": upcoming_grants,
     }
     return tut, run, summary
 
