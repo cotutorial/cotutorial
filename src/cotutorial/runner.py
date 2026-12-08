@@ -329,6 +329,10 @@ MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "vm": {"type": "string", "default": "default"}}, "required": ["target"]}},
     {"name": "cotutorial_twinerd_demo", "description": "Observe Twinerd VM frame, plan KVM actions via OQLLM Vision/POA, and run bounded AI KVM demo.",
      "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "vm": {"type": "string", "default": "default"}, "connector": {"type": "string", "default": "twinerd"}, "dry_run": {"type": "boolean", "default": True}}, "required": ["target"]}},
+    {"name": "cotutorial_twinerd_clone_plan", "description": "Plan non-secret browser tab/cookie cloning (twinerd-browser-vault) and Lockerless password import commands.",
+     "inputSchema": {"type": "object", "properties": {"browser": {"type": "string", "default": "auto"}, "vm": {"type": "string", "default": "cotutorial-vm"}}}},
+    {"name": "cotutorial_twinerd_share_plan", "description": "Plan TellMesh service sharing + Lockerless lease handoff (e.g. OQLLM to Codex) without exposing raw secrets.",
+     "inputSchema": {"type": "object", "properties": {"service": {"type": "string", "default": "oqllm"}, "target": {"type": "string", "default": "codex"}, "secret_name": {"type": "string", "default": "openrouter"}, "origin": {"type": "string", "default": "https://openrouter.ai"}}}},
 ]
 
 
@@ -372,6 +376,17 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
                 from cotutorial.twinerd_bridge import run_twinerd_demo
                 tut, _ = plan_tutorial(str(args.get("target") or ""))
                 payload = run_twinerd_demo(tut, target_id=str(args.get("vm") or "default"), connector=str(args.get("connector") or "twinerd"), dry_run=bool(args.get("dry_run", True)))
+            elif name == "cotutorial_twinerd_clone_plan":
+                from cotutorial.secret_relay import build_browser_clone_plan
+                payload = build_browser_clone_plan(browser=str(args.get("browser") or "auto"), vm_name=str(args.get("vm") or "cotutorial-vm"))
+            elif name == "cotutorial_twinerd_share_plan":
+                from cotutorial.secret_relay import build_service_share_plan
+                payload = build_service_share_plan(
+                    service=str(args.get("service") or "oqllm"),
+                    target_agent=str(args.get("target") or "codex"),
+                    secret_name=str(args.get("secret_name") or "openrouter"),
+                    origin=str(args.get("origin") or "https://openrouter.ai"),
+                )
             else:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
             return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}}

@@ -29,6 +29,14 @@ from cotutorial.oqllm_bridge import (
     select_best_template,
 )
 from cotutorial.runner import format_run_report, plan_tutorial, run_tutorial, serve_stdio, verify_tutorial
+from cotutorial.secret_relay import (
+    build_browser_clone_plan,
+    build_seal_clipboard_plan,
+    build_service_share_plan,
+    create_ephemeral_secret_relay,
+    execute_browser_clone_snapshot,
+    read_secret_from_stdin_or_prompt,
+)
 from cotutorial.twinerd_bridge import discover_twinerd_targets, run_twinerd_demo, run_twinerd_guide
 
 
@@ -99,6 +107,41 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_demo.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
     p_tw_demo.add_argument("--no-llm", action="store_true")
     p_tw_demo.add_argument("--json", action="store_true")
+
+    p_tw_clone = tw_sub.add_parser("clone-browser", help="Clone PC browser tabs/cookies to Twinerd VM + import passwords to Lockerless")
+    p_tw_clone.add_argument("--browser", default="auto", choices=("auto", "firefox", "chrome", "chromium", "brave"))
+    p_tw_clone.add_argument("--vm", default="cotutorial-vm")
+    p_tw_clone.add_argument("--domains", default="", help="Comma-separated domains for --only filter")
+    p_tw_clone.add_argument("--no-import-passwords", action="store_true")
+    p_tw_clone.add_argument("--execute", action="store_true", help="Execute twinerd-browser-vault snapshot step")
+    p_tw_clone.add_argument("--json", action="store_true")
+
+    p_tw_relay = tw_sub.add_parser("secret-relay", help="Relay phone 2FA/OTP or extra password strictly via Lockerless single-use share (stdin/TTY only)")
+    p_tw_relay.add_argument("--vm", default="default")
+    p_tw_relay.add_argument("--kind", default="otp", choices=("otp", "password", "totp_secret", "api_key", "other"))
+    p_tw_relay.add_argument("--origin", default="", help="Target origin URL (https://...)")
+    p_tw_relay.add_argument("--ttl", type=int, default=90, help="Share TTL in seconds (15-300)")
+    p_tw_relay.add_argument("--inject", default="cdp_then_clipboard", choices=("cdp_then_clipboard", "clipboard_only", "cdp_only"))
+    p_tw_relay.add_argument("--from-stdin", action="store_true", help="Read secret from stdin instead of TTY prompt")
+    p_tw_relay.add_argument("--dry-run", action="store_true")
+    p_tw_relay.add_argument("--json", action="store_true")
+
+    p_tw_seal = tw_sub.add_parser("seal-clipboard", help="Print zero-exposure VM command to seal X11 clipboard API key into Lockerless & wipe")
+    p_tw_seal.add_argument("--vm", default="default")
+    p_tw_seal.add_argument("--name", required=True, help="Vault entry name (e.g. openrouter)")
+    p_tw_seal.add_argument("--origin", required=True, help="Target origin URL (https://...)")
+    p_tw_seal.add_argument("--field", default="api_key", choices=("api_key", "token", "password", "client_secret", "private_key", "totp_secret"))
+    p_tw_seal.add_argument("--display", default=":101")
+    p_tw_seal.add_argument("--json", action="store_true")
+
+    p_tw_share = tw_sub.add_parser("share-service", help="Share OQLLM service via TellMesh to Codex/agents backed by Lockerless lease")
+    p_tw_share.add_argument("--service", default="oqllm")
+    p_tw_share.add_argument("--target", default="codex", help="Target AI tool (codex, opencode, aider, claude, shell)")
+    p_tw_share.add_argument("--secret-name", default="openrouter")
+    p_tw_share.add_argument("--origin", default="https://openrouter.ai")
+    p_tw_share.add_argument("--vm", default="default")
+    p_tw_share.add_argument("--device-id", default="")
+    p_tw_share.add_argument("--json", action="store_true")
 
     p_ana = sub.add_parser("analyze", help="Analyze a failing step or blocker via oqllm.com")
     p_ana.add_argument("target")
@@ -223,7 +266,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                         print(f"!{t['novnc_url']}")
                 print(f"!{st['tellmesh_connect_url']}")
             return 0
-        tut, _ = plan_tutorial(args.target)
+        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service"):
+            tut = None
+        else:
+            tut, _ = plan_tutorial(args.target)
         if args.tw_command == "guide":
             res = run_twinerd_guide(tut, target_id=args.vm, open_browser=not args.no_browser, use_kasm=args.kasm, educational=args.educational)
             if args.json:
@@ -251,6 +297,62 @@ def main(argv: Optional[List[str]] = None) -> int:
                 for c in res["bang_commands"]:
                     print(f"!{c}")
             return 0 if res["status"] in ("completed", "preview_ready") else 2
+        if args.tw_command == "clone-browser":
+            doms = [d.strip() for d in str(args.domains or "").split(",") if d.strip()]
+            plan = build_browser_clone_plan(
+                browser=args.browser, vm_name=args.vm, domains=doms, import_passwords=not args.no_import_passwords,
+            )
+            if args.execute:
+                plan["execution"] = execute_browser_clone_snapshot(plan["selected_browser"], plan["vm_name"])
+            if args.json:
+                print(json.dumps(plan, indent=2, ensure_ascii=False))
+            else:
+                print(f"Browser Clone Plan: browser={plan['selected_browser']} vm={plan['vm_name']}")
+                for w in plan["warnings"]:
+                    print(f"  WARN: {w}")
+                for st in plan["steps"]:
+                    print(f"  [{st['plane']}] {st['title']}\n!{st['command']}")
+            return 0
+        if args.tw_command == "secret-relay":
+            secret_val = read_secret_from_stdin_or_prompt(
+                from_stdin=bool(args.from_stdin), prompt=f"Lockerless {args.kind} secret (hidden, never logged): ",
+            )
+            res = create_ephemeral_secret_relay(
+                secret_val, kind=args.kind, origin=args.origin, ttl=args.ttl,
+                target_vm=args.vm, inject_mode=args.inject, dry_run=bool(args.dry_run),
+            )
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(f"Lockerless Secret Relay [{res['status']}]: relay_id={res['relay_id']} ttl={res['ttl']}s inject={args.inject}")
+                print(f"Open endpoint: {res['vm_inject_recipe']['lockerless_open_endpoint']} (single-use, auto-wipe={res['vm_inject_recipe']['clipboard_wipe_seconds']}s)")
+            return 0
+        if args.tw_command == "seal-clipboard":
+            res = build_seal_clipboard_plan(
+                vault_name=args.name, origin=args.origin, field=args.field, vm_name=args.vm, display=args.display,
+            )
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(f"Seal VM Clipboard -> Lockerless ({res['vault_name']} @ {res['origin']}):")
+                print(f"!{res['seal_command']}")
+                print(f"!{res['verify_command']}")
+            return 0
+        if args.tw_command == "share-service":
+            res = build_service_share_plan(
+                service=args.service, target_agent=args.target, secret_name=args.secret_name,
+                origin=args.origin, vm_name=args.vm, device_id=args.device_id,
+            )
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(f"Share Service Plan: {res['service']} -> {res['target_agent']} (Lockerless + TellMesh)")
+                print(f"  [Secret Plane / Lockerless] !{res['secret_plane']['lease_command']}")
+                print(f"  [Infra Plane / TellMesh]    !{res['infrastructure_plane']['oqllm_connect_url']}")
+                print(f"  [Infra Plane / Bootstrap]   !{res['infrastructure_plane']['bootstrap_llm_command']}")
+                for cmd in res["agent_binding"]["commands"]:
+                    print(f"  [Agent Binding]             !{cmd}")
+            return 0
 
     if args.command == "analyze":
         tut, run = verify_tutorial(args.target)
