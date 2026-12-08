@@ -31,7 +31,15 @@ from cotutorial.oqllm_bridge import (
     resolve_oqllm_token,
     select_best_template,
 )
-from cotutorial.portal_sync import DEFAULT_API_BASE, execute_browser_scenario_cdp, list_local_runs, list_portal_executed_runs, save_executed_run_to_portal
+from cotutorial.portal_sync import (
+    DEFAULT_API_BASE,
+    execute_browser_scenario_cdp,
+    list_local_runs,
+    list_portal_executed_runs,
+    list_user_registry_tutorials,
+    save_executed_run_to_portal,
+    save_user_registry_tutorial,
+)
 from cotutorial.runner import format_run_report, load_run, plan_tutorial, run_tutorial, serve_stdio, verify_tutorial
 from cotutorial.secret_relay import (
     build_browser_clone_plan,
@@ -263,6 +271,34 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / A2A / MCP / GBNF / JSON-Schema catalog")
     p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "gbnf", "a2a", "mcp", "json-schema", "federated"), default="poa")
+
+    p_reg = sub.add_parser("registry", help="List, save, or run tutorials from PersonAuth user registry")
+    reg_sub = p_reg.add_subparsers(dest="reg_command", required=True)
+    p_reg_list = reg_sub.add_parser("list", help="List private/shared user registry tutorials")
+    p_reg_list.add_argument("--visibility", choices=("all", "private", "shared"), default="all")
+    p_reg_list.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p_reg_list.add_argument("--json", action="store_true")
+
+    p_reg_run = reg_sub.add_parser("run", help="Run a registry tutorial by id or URL")
+    p_reg_run.add_argument("target")
+    p_reg_run.add_argument("--yes", action="store_true")
+    p_reg_run.add_argument("--dry-run", action="store_true")
+    p_reg_run.add_argument("--human-done", action="store_true")
+    p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
+    p_reg_run.add_argument("--save-portal", action="store_true")
+    p_reg_run.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p_reg_run.add_argument("--json", action="store_true")
+
+    p_reg_save = reg_sub.add_parser("save", help="Save a tutorial into PersonAuth user registry")
+    p_reg_save.add_argument("--id", required=True)
+    p_reg_save.add_argument("--title", required=True)
+    p_reg_save.add_argument("--summary", default="")
+    p_reg_save.add_argument("--cmd", action="append", default=[], help="Repeatable shell/URL step command")
+    p_reg_save.add_argument("--visibility", choices=("private", "shared"), default="private")
+    p_reg_save.add_argument("--scope", default="")
+    p_reg_save.add_argument("--category", default="custom")
+    p_reg_save.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p_reg_save.add_argument("--json", action="store_true")
 
     sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
 
@@ -739,6 +775,40 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             print(json.dumps({"operations": get_poa_operations()}, indent=2, ensure_ascii=False))
         return 0
+
+    if args.command == "registry":
+        if args.reg_command == "list":
+            data = list_user_registry_tutorials(visibility=args.visibility, api_base=args.api_base)
+            if args.json:
+                print(json.dumps(data, indent=2, ensure_ascii=False))
+            else:
+                for t in data.get("tutorials", []):
+                    tid = t.get("id", "")
+                    print(f"[{t.get('visibility', 'private')}] {tid} — {t.get('title', '')}")
+                    print(f"  !cotutorial run {tid}")
+                    print(f"  curl -fsSL \"{args.api_base.rstrip('/')}/v1/user/tutorials/{tid}?format=shell\"")
+            return 0
+        if args.reg_command == "run":
+            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done)
+            if args.save_portal:
+                save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
+            print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
+            return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+        if args.reg_command == "save":
+            steps = [{"id": f"step-{i + 1}", "title": f"Step {i + 1}", "command": c} for i, c in enumerate(args.cmd or ["cotutorial doctor --json"])]
+            saved = save_user_registry_tutorial(
+                {"id": args.id, "title": args.title, "summary": args.summary or args.title, "steps": steps},
+                visibility=args.visibility,
+                scope=args.scope,
+                category=args.category,
+                api_base=args.api_base,
+            )
+            if args.json:
+                print(json.dumps(saved, indent=2, ensure_ascii=False))
+            else:
+                print(f"Saved registry tutorial: {args.id} ({args.visibility})")
+                print(f"!cotutorial run {args.id}")
+            return 0
 
     if args.command == "mcp":
         return serve_stdio()

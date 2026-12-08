@@ -67,3 +67,60 @@ def test_user_registry_tutorial_sync_attaches_personauth_bearer_and_redacts(tmp_
         assert all(item["auth"] == f"Bearer {fake_bearer}" for item in captured)
     finally:
         srv.shutdown()
+
+
+def test_runner_and_cli_resolve_private_user_registry_by_id_or_url(tmp_path: Path, monkeypatch) -> None:
+    from cotutorial.cli import main as cli_main
+    from cotutorial.runner import plan_tutorial, run_tutorial
+
+    fake_bearer = "pa_" + "at_test_runner_123456"
+    cred_file = tmp_path / "creds.json"
+    cred_file.write_text(json.dumps({"access_token": fake_bearer, "email": "u@example.com"}), encoding="utf-8")
+    monkeypatch.setenv("COTUTORIAL_CREDENTIALS_PATH", str(cred_file))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+
+    tut_payload = {
+        "schema": "cotutorial.plan/v1",
+        "id": "my-priv-flow",
+        "title": "My Private Flow",
+        "summary": "Verify and open portal URL",
+        "visibility": "private",
+        "steps": [
+            {"id": "step-check", "title": "Check host", "command": "cotutorial doctor --json"},
+            {"id": "step-open", "title": "Approve URL", "command": "open 'https://tellmesh.com/login/connect.html?portal=user-oqllm-com'"},
+        ],
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.headers.get("Authorization") == f"Bearer {fake_bearer}"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if self.path.startswith("/v1/user/tutorials/my-priv-flow"):
+                self.wfile.write(json.dumps(tut_payload).encode("utf-8"))
+            else:
+                self.wfile.write(json.dumps({"tutorials": [tut_payload]}).encode("utf-8"))
+
+        def log_message(self, format, *args):
+            return
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        monkeypatch.setenv("COTUTORIAL_API_BASE", base)
+
+        tut, waves = plan_tutorial("my-priv-flow")
+        assert tut.id == "my-priv-flow" and len(waves) == 2
+
+        tut_u, run_u = run_tutorial(f"{base}/v1/user/tutorials/my-priv-flow", dry_run=True, yes=False)
+        assert tut_u.id == "my-priv-flow"
+        assert run_u.overall_status == "ready"
+
+        assert cli_main(["registry", "list", "--api-base", base]) == 0
+        assert cli_main(["run", "https://user.cotutorial.com/?tab=registry&template=my-priv-flow#registry", "--yes"]) == 2
+    finally:
+        srv.shutdown()

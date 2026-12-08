@@ -260,7 +260,7 @@ def _is_builtin_id(target: str) -> bool:
 
 
 def _resolve_target_from_url(target: str) -> str:
-    """Resolve `https://user.cotutorial.com/?tab=plan&template=<id>` or `https://api.cotutorial.com/v1/plans/<id>`."""
+    """Resolve portal/API tutorial URLs (`/v1/plans/<id>`, `/v1/user/tutorials/<id>`, `?template=<id>`, `?run=<id>`)."""
     raw = (target or "").strip()
     if not raw.startswith(("http://", "https://")):
         return raw
@@ -270,18 +270,31 @@ def _resolve_target_from_url(target: str) -> str:
     qs = _up.parse_qs(parsed.query)
     if qs.get("template"):
         return str(qs["template"][0]).strip()
-    if parsed.path.startswith("/v1/plans/"):
-        seg = parsed.path[len("/v1/plans/") :].strip("/")
-        if seg:
-            return seg
+    for prefix in ("/v1/plans/", "/v1/user/tutorials/"):
+        if parsed.path.startswith(prefix):
+            seg = parsed.path[len(prefix) :].strip("/")
+            if seg:
+                return seg
     if qs.get("run"):
         return str(qs["run"][0]).strip()
     return raw
 
 
-def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tutorial, List[Dict[str, Any]]]:
+def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm: bool = True) -> Tutorial:
     resolved = _resolve_target_from_url(target)
-    tut = generate_tutorial(resolved, template_id=template_id or (resolved if _is_builtin_id(resolved) else None), use_llm=False)
+    if template_id or _is_builtin_id(resolved):
+        return generate_tutorial(resolved, template_id=template_id or resolved, use_llm=False)
+
+    from cotutorial.portal_sync import get_user_registry_tutorial, tutorial_from_registry_doc
+
+    reg_doc = get_user_registry_tutorial(target if target.startswith(("http://", "https://")) else resolved)
+    if reg_doc is not None:
+        return Tutorial.from_dict(tutorial_from_registry_doc(reg_doc))
+    return generate_tutorial(resolved, template_id=template_id, use_llm=use_llm)
+
+
+def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tutorial, List[Dict[str, Any]]]:
+    tut = _resolve_tutorial(target, template_id=template_id, use_llm=False)
     return tut, tut.validate()
 
 
@@ -305,8 +318,7 @@ def run_tutorial(
         step_results = dict(existing_run.step_results)
         run_id = existing_run.run_id
     else:
-        tid = template_id or (target if _is_builtin_id(target) else None)
-        tut = generate_tutorial(target, template_id=tid, use_llm=use_llm)
+        tut = _resolve_tutorial(target, template_id=template_id, use_llm=use_llm)
         step_results, run_id = {}, f"run_{tut.id}_{secrets.token_hex(4)}"
 
     waves = tut.validate()
