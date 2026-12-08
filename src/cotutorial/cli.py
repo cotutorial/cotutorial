@@ -253,8 +253,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ask.add_argument("query")
     p_ask.add_argument("--json", action="store_true")
 
-    p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / GBNF catalog")
-    p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "gbnf"), default="poa")
+    p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / A2A / MCP / GBNF / JSON-Schema catalog")
+    p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "gbnf", "a2a", "mcp", "json-schema", "federated"), default="poa")
 
     sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
 
@@ -682,10 +682,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         return handle_config_nl(args)
 
     if args.command == "catalog":
+        from cotutorial.contracts import (
+            build_a2a_agent_card,
+            build_api_registry,
+            build_mcp_tools,
+            build_tutorial_json_schema,
+        )
+
         if args.format == "gbnf":
             print(get_gbnf_grammar(), end="")
         elif args.format == "nl-api":
             print(json.dumps(get_api_registry(), indent=2, ensure_ascii=False))
+        elif args.format == "federated":
+            print(json.dumps(build_api_registry(federated=True), indent=2, ensure_ascii=False))
+        elif args.format == "a2a":
+            print(json.dumps(build_a2a_agent_card(), indent=2, ensure_ascii=False))
+        elif args.format == "mcp":
+            print(json.dumps({"tools": build_mcp_tools(include_lockerless=True)}, indent=2, ensure_ascii=False))
+        elif args.format == "json-schema":
+            print(json.dumps(build_tutorial_json_schema(), indent=2, ensure_ascii=False))
         else:
             print(json.dumps({"operations": get_poa_operations()}, indent=2, ensure_ascii=False))
         return 0

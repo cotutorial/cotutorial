@@ -373,30 +373,11 @@ def format_run_report(tut: Tutorial, run: TutorialRun) -> str:
     return "\n".join(lines)
 
 
+from cotutorial.contracts import CONTRACT_VERSION, COTUTORIAL_OPERATIONS, build_api_registry, build_mcp_tools
+
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-MCP_TOOLS = [
-    {"name": "cotutorial_generate", "description": "Generate a validated hybrid human+AI tutorial DAG via oqllm with secret redaction.",
-     "inputSchema": {"type": "object", "properties": {"problem": {"type": "string"}, "template_id": {"type": "string"}, "lang": {"type": "string", "default": "pl"}}, "required": ["problem"]}},
-    {"name": "cotutorial_plan", "description": "Compute topological execution waves separating machine steps and human boundaries.",
-     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]}},
-    {"name": "cotutorial_verify", "description": "Run read-only probes for a tutorial and pause cleanly at any human-required boundary.",
-     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]}},
-    {"name": "cotutorial_analyze", "description": "Analyze a failing step or blocker observation through oqllm.com.",
-     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "step_id": {"type": "string"}}, "required": ["target", "step_id"]}},
-    {"name": "cotutorial_templates", "description": "List built-in cotutorial templates.", "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "cotutorial_ask", "description": "Match a PL/EN query to a cotutorial template via Rust .so.",
-     "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
-    {"name": "cotutorial_twinerd_status", "description": "Discover active Twinerd VMs, noVNC URLs, TellMesh links, and KVM connectors.",
-     "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "cotutorial_twinerd_guide", "description": "Open tutorial HTML guide in Twinerd VM noVNC embedded browser with OSD coaching.",
-     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "vm": {"type": "string", "default": "default"}}, "required": ["target"]}},
-    {"name": "cotutorial_twinerd_demo", "description": "Observe Twinerd VM frame, plan KVM actions via OQLLM Vision/POA, and run bounded AI KVM demo.",
-     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "vm": {"type": "string", "default": "default"}, "connector": {"type": "string", "default": "twinerd"}, "dry_run": {"type": "boolean", "default": True}}, "required": ["target"]}},
-    {"name": "cotutorial_twinerd_clone_plan", "description": "Plan non-secret browser tab/cookie cloning (twinerd-browser-vault) and Lockerless password import commands.",
-     "inputSchema": {"type": "object", "properties": {"browser": {"type": "string", "default": "auto"}, "vm": {"type": "string", "default": "cotutorial-vm"}}}},
-    {"name": "cotutorial_twinerd_share_plan", "description": "Plan TellMesh service sharing + Lockerless lease handoff (e.g. OQLLM to Codex) without exposing raw secrets.",
-     "inputSchema": {"type": "object", "properties": {"service": {"type": "string", "default": "oqllm"}, "target": {"type": "string", "default": "codex"}, "secret_name": {"type": "string", "default": "openrouter"}, "origin": {"type": "string", "default": "https://openrouter.ai"}}}},
-]
+MCP_TOOLS = build_mcp_tools(include_lockerless=False)
+_MCP_OP_META = {str(op["mcp"]): op for op in COTUTORIAL_OPERATIONS if op.get("mcp")}
 
 
 def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
@@ -406,7 +387,7 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
     if method == "initialize":
         cver = str(params.get("protocolVersion") or SUPPORTED_PROTOCOL_VERSIONS[0])
         proto = cver if cver in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "cotutorial", "version": "0.2.0"}}}
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "cotutorial", "version": CONTRACT_VERSION}}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS}}
     if method == "tools/call":
@@ -419,8 +400,8 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
                 payload = {"template_id": tpl["id"], "title": tpl["title"], "score": score}
             elif name == "cotutorial_generate":
                 payload = generate_tutorial(str(args.get("problem") or ""), template_id=args.get("template_id"), lang=str(args.get("lang") or "pl")).to_dict()
-            elif name == "cotutorial_plan":
-                tut, waves = plan_tutorial(str(args.get("target") or ""))
+            elif name in ("cotutorial_plan", "cotutorial_plan_get"):
+                tut, waves = plan_tutorial(str(args.get("target") or args.get("id") or ""))
                 payload = {"tutorial": tut.to_dict(), "waves": waves}
             elif name == "cotutorial_verify":
                 tut, run = verify_tutorial(str(args.get("target") or ""))
@@ -450,9 +431,27 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
                     secret_name=str(args.get("secret_name") or "openrouter"),
                     origin=str(args.get("origin") or "https://openrouter.ai"),
                 )
+            elif name == "cotutorial_twinerd_secret_relay_plan":
+                from cotutorial.secret_relay import create_ephemeral_secret_relay
+                payload = create_ephemeral_secret_relay(
+                    "",
+                    kind=str(args.get("kind") or "otp"),
+                    origin=str(args.get("origin") or "https://github.com"),
+                    ttl=int(args.get("ttl") or 20),
+                    target_vm=str(args.get("vm") or "default"),
+                    dry_run=True,
+                )
+            elif name == "cotutorial_federated_catalog":
+                payload = build_api_registry(federated=True)
+            elif name == "cotutorial_lockerless_metadata":
+                payload = list_lockerless_metadata()
             else:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}}
+            op_meta = _MCP_OP_META.get(name) or {}
+            res_obj: Dict[str, Any] = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
+            if op_meta:
+                res_obj["_meta"] = {"uri": op_meta.get("uri"), "urn": op_meta.get("urn"), "operation_id": op_meta.get("id")}
+            return {"jsonrpc": "2.0", "id": req_id, "result": res_obj}
         except Exception as exc:
             return {"jsonrpc": "2.0", "id": req_id, "result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]}}
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}

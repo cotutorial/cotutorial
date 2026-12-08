@@ -267,43 +267,147 @@ def build_tellmesh_twinerd_connect_url(*, portal: str = "user-cotutorial-com", t
     return f"https://tellmesh.com/login/connect.html?{params}"
 
 
+def _normalize_lockerless_entries(data: Any, *, source: str) -> Dict[str, Any]:
+    items = (
+        (data.get("secrets") or data.get("entries") or [])
+        if isinstance(data, dict)
+        else (data if isinstance(data, list) else [])
+    )
+    entries = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        origins = list(item.get("origins") or ([] if not item.get("origin") else [item.get("origin")]))
+        entries.append(
+            {
+                "name": str(item.get("name", "")),
+                "fields": list(item.get("fields") or []),
+                "origins": origins,
+            }
+        )
+    return {"available": True, "source": source, "entries": entries}
+
+
+def _resolve_lockerless_auth() -> tuple[str, Optional[str]]:
+    env_tok = os.environ.get("LOCKERLESS_TOKEN", "").strip() or None
+    env_base = (os.environ.get("LOCKERLESS_BASE_URL") or os.environ.get("LOCKERLESS_URL") or "https://lockerless.com").rstrip("/")
+    creds_path = Path.home() / ".config" / "lockerless" / "credentials.json"
+    if creds_path.is_file():
+        try:
+            creds = json.loads(creds_path.read_text(encoding="utf-8"))
+            base = str(creds.get("base") or env_base).rstrip("/")
+            tok = str(creds.get("token") or env_tok or "").strip() or None
+            return base, tok
+        except Exception:
+            pass
+    return env_base, env_tok
+
+
 def list_lockerless_metadata() -> Dict[str, Any]:
     """List Lockerless secret entry names/fields/origins without reading secret values."""
+    base, tok = _resolve_lockerless_auth()
     creds_path = Path.home() / ".config" / "lockerless" / "credentials.json"
-    if not creds_path.is_file():
+    if not tok and not creds_path.is_file():
         return {"available": False, "reason": "lockerless_not_configured", "entries": []}
-    try:
-        res = subprocess.run(["lockerless", "list", "--json"], capture_output=True, text=True, timeout=10, check=False)
-        if res.returncode == 0 and res.stdout.strip():
-            data = json.loads(res.stdout)
-            items = data.get("secrets") or data.get("entries") or (data if isinstance(data, list) else [])
-            return {
-                "available": True,
-                "entries": [
-                    {"name": str(e.get("name", "")), "fields": list(e.get("fields") or []), "origins": list(e.get("origins") or [])}
-                    for e in items if isinstance(e, dict)
-                ],
-            }
-    except Exception:
-        pass
-    try:
-        creds = json.loads(creds_path.read_text(encoding="utf-8"))
-        base = (creds.get("base") or "https://lockerless.com").rstrip("/")
-        tok = creds.get("token")
-        if tok:
+
+    if tok:
+        try:
+            from lockerless.client import Client  # type: ignore
+
+            client = Client(base, tok)
+            data = client.call("secret.list")
+            return _normalize_lockerless_entries(data, source="lockerless-py")
+        except ImportError:
+            pass
+        except Exception:
+            pass
+
+    if creds_path.is_file():
+        try:
+            res = subprocess.run(["lockerless", "list", "--json"], capture_output=True, text=True, timeout=10, check=False)
+            if res.returncode == 0 and res.stdout.strip():
+                return _normalize_lockerless_entries(json.loads(res.stdout), source="lockerless-cli")
+        except Exception:
+            pass
+
+    if tok:
+        try:
             req = urllib.request.Request(
-                f"{base}/api/secrets", headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"}, method="GET",
+                f"{base}/api/v1/secrets",
+                headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+                method="GET",
             )
             with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            items = data.get("secrets") or data.get("entries") or []
-            return {
-                "available": True,
-                "entries": [
-                    {"name": str(e.get("name", "")), "fields": list(e.get("fields") or []), "origins": list(e.get("origins") or [])}
-                    for e in items if isinstance(e, dict)
-                ],
-            }
-    except Exception as exc:
-        return {"available": False, "reason": str(exc), "entries": []}
+            return _normalize_lockerless_entries(data, source="lockerless-rest")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "entries": []}
     return {"available": False, "reason": "lockerless_unreachable", "entries": []}
+
+
+def call_lockerless_operation(
+    op_id: str,
+    arguments: Optional[Dict[str, Any]] = None,
+    *,
+    via: str = "auto",
+) -> Dict[str, Any]:
+    """Invoke a Lockerless contract operation safely across lockerless-py, A2A, or CLI with CONF-11 guards."""
+    from cotutorial.contracts import classify_secret_plane_policy, load_lockerless_contract
+
+    args = dict(arguments or {})
+    lk = load_lockerless_contract()
+    op = next((row for row in lk["operations"] if row.get("id") == op_id), None)
+    if op is None:
+        return {"ok": False, "error": "unknown_operation", "status": 404, "operation": op_id}
+
+    policy = classify_secret_plane_policy(op)
+    if via == "uribus" and policy["bus_policy"] == "refuse_ephemeral_guard":
+        return {
+            "ok": False,
+            "error": "not_on_bus",
+            "status": 405,
+            "operation": op_id,
+            "uri": op.get("uri"),
+            "secret_plane": policy,
+        }
+
+    base, tok = _resolve_lockerless_auth()
+    if via in ("a2a", "auto") and via == "a2a":
+        from lockerless import a2a as lk_a2a  # type: ignore
+        from lockerless.client import Client  # type: ignore
+
+        client = Client(base, tok)
+        return {"ok": True, "source": "lockerless-a2a", "secret_plane": policy, "result": lk_a2a.send(client, operation=op_id, arguments=args)}
+
+    if via in ("client", "auto", "uribus"):
+        try:
+            from lockerless.client import Client  # type: ignore
+
+            client = Client(base, tok)
+            res = client.call(op_id, **args)
+            return {"ok": True, "source": "lockerless-py", "secret_plane": policy, "result": res}
+        except ImportError:
+            if via == "client":
+                return {"ok": False, "error": "lockerless_py_not_installed", "status": 500}
+        except Exception as exc:
+            if via == "client":
+                return {"ok": False, "error": "lockerless_client_error", "message": str(exc), "status": 502}
+
+    uri = str(op.get("uri") or "")
+    if not uri:
+        return {"ok": False, "error": "missing_operation_uri", "status": 500}
+    cmd = ["lockerless", "uri", uri, "--json"]
+    for k, v in args.items():
+        if v is not None:
+            cmd.extend([f"--{k.replace('_', '-')}", str(v)])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+    except Exception as exc:
+        return {"ok": False, "error": "lockerless_cli_unavailable", "message": str(exc), "status": 502}
+    if proc.returncode != 0:
+        return {"ok": False, "error": "lockerless_cli_error", "message": (proc.stderr or proc.stdout).strip()[:200], "status": 502}
+    try:
+        parsed = json.loads(proc.stdout)
+    except ValueError:
+        parsed = {"raw": proc.stdout.strip()}
+    return {"ok": True, "source": "lockerless-cli", "secret_plane": policy, "result": parsed}
