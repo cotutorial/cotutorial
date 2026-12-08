@@ -9,3 +9,13 @@ dist/
 target/
 .pytest_cache/
 .ruff_cache/
+
+# Repository-local worktrees and operational state
+/.subactor/leases/
+/.subactor/sessions/
+/.subactor/recovery/
+/.subactor/receipts/
+/.subactor/cache/
+/.subactor/snapshots/
+crates/*/target/
+src/*.egg-info/
