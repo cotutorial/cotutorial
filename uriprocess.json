@@ -1,7 +1,7 @@
 {
   "schema": "uriprocess.rust-package/v1",
   "name": "cotutorial",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "crate": "cotutorial-kernel",
   "transports": ["cdylib"],
   "fallback_chain": ["cotutorial"],
