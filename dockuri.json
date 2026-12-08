@@ -1,7 +1,7 @@
 {
   "schema": "wellmanifest.dockuri/v1",
   "app": "cotutorial",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "processes": [
     {
       "uri": "proc://cotutorial/tutorial/generate/v1",
@@ -50,6 +50,18 @@
       "kind": "command",
       "effects": ["auth:device"],
       "desc": "Sign in to cotutorial via PersonAuth RFC 8628 Device Grant"
+    },
+    {
+      "uri": "proc://cotutorial/twinerd/clone_plan/v1",
+      "kind": "query",
+      "effects": ["fs:read"],
+      "desc": "Plan PC browser tab/cookie cloning (twinerd-browser-vault) and Lockerless password import"
+    },
+    {
+      "uri": "proc://cotutorial/twinerd/share_plan/v1",
+      "kind": "query",
+      "effects": ["llm:read"],
+      "desc": "Plan TellMesh service sharing + Lockerless lease handoff (OQLLM to Codex)"
     }
   ]
 }
