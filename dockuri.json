@@ -1,7 +1,7 @@
 {
   "schema": "wellmanifest.dockuri/v1",
   "app": "cotutorial",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "processes": [
     {
       "uri": "proc://cotutorial/tutorial/generate/v1",
@@ -74,6 +74,18 @@
       "kind": "command",
       "effects": ["ui:serve"],
       "desc": "Serve loopback-only split-screen Monitor + Redacted Chat + Host Lockerless Relay workspace"
+    },
+    {
+      "uri": "proc://cotutorial/uribus/run/v1",
+      "kind": "command",
+      "effects": ["ui:serve", "fs:write"],
+      "desc": "Execute 5-mode UriBus workflow through urirun decision-loop acceptance gate with UrtLogStore live mirror"
+    },
+    {
+      "uri": "proc://cotutorial/twinerd/launch_browser/v1",
+      "kind": "command",
+      "effects": ["ui:input", "browser:open"],
+      "desc": "Launch cloned Twinerd VM Chrome with --remote-debugging-port and target display/noVNC diagnostics"
     }
   ]
 }
