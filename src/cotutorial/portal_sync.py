@@ -35,6 +35,27 @@ def _redact_obj(val: Any) -> Any:
     return val
 
 
+def _load_personauth_bearer() -> str:
+    cred_path = Path(os.environ.get("COTUTORIAL_CREDENTIALS_PATH") or (Path.home() / ".config" / "cotutorial" / "credentials.json"))
+    if not cred_path.is_file():
+        return ""
+    try:
+        data = json.loads(cred_path.read_text(encoding="utf-8"))
+        return str(data.get("access_token") or data.get("token") or "").strip()
+    except Exception:
+        return ""
+
+
+def _auth_headers(bearer_token: Optional[str] = None, *, content_type: bool = False) -> Dict[str, str]:
+    headers: Dict[str, str] = {"Accept": "application/json", "User-Agent": "cotutorial-cli/0.6"}
+    if content_type:
+        headers["Content-Type"] = "application/json"
+    tok = (bearer_token if bearer_token is not None else _load_personauth_bearer()).strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    return headers
+
+
 def list_local_runs(*, limit: int = 50, base: Optional[Path] = None) -> List[Dict[str, Any]]:
     """List saved `cotutorial.run-state/v1` scenario runs sorted newest first."""
     rdir = runs_directory(base)
@@ -111,7 +132,7 @@ def save_executed_run_to_portal(
     req = urllib.request.Request(
         f"{base}/v1/runs",
         data=json.dumps(_redact_obj(payload), ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "cotutorial-cli/0.6"},
+        headers=_auth_headers(content_type=True),
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -132,7 +153,62 @@ def list_portal_executed_runs(
     if reusable is not None:
         params["reusable"] = "1" if reusable else "0"
     url = f"{base}/v1/runs?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "cotutorial-cli/0.6"})
+    req = urllib.request.Request(url, headers=_auth_headers())
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def save_user_registry_tutorial(
+    tutorial: Dict[str, Any],
+    *,
+    visibility: str = "private",
+    scope: str = "",
+    category: str = "custom",
+    api_base: Optional[str] = None,
+    bearer_token: Optional[str] = None,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """Persist a private or WellManifest-shared tutorial in the user's PersonAuth registry."""
+    base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    tok = (bearer_token if bearer_token is not None else _load_personauth_bearer()).strip()
+    if not tok:
+        raise RuntimeError("PersonAuth credentials required (~/.config/cotutorial/credentials.json) to save user tutorial.")
+    vis = "shared" if str(visibility).strip().lower() == "shared" else "private"
+    tid = str(tutorial.get("id") or "custom-tutorial").strip()
+    payload: Dict[str, Any] = {
+        "id": tid,
+        "title": str(tutorial.get("title") or tid),
+        "summary": str(tutorial.get("summary") or tutorial.get("goal_text") or tutorial.get("title") or tid),
+        "visibility": vis,
+        "scope": scope.strip() if vis == "shared" else f"local/private/{tid}",
+        "category": str(tutorial.get("category") or category),
+        "category_label": str(tutorial.get("category_label") or category),
+        "portals": list(tutorial.get("portals") or ["personauth.com", "user.cotutorial.com"]),
+        "steps": _redact_obj(list(tutorial.get("steps") or [])),
+        "source": str(tutorial.get("source") or "cotutorial-cli"),
+    }
+    req = urllib.request.Request(
+        f"{base}/v1/user/tutorials",
+        data=json.dumps(_redact_obj(payload), ensure_ascii=False).encode("utf-8"),
+        headers=_auth_headers(tok, content_type=True),
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def list_user_registry_tutorials(
+    *,
+    visibility: str = "all",
+    api_base: Optional[str] = None,
+    bearer_token: Optional[str] = None,
+    limit: int = 100,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """List private/shared user tutorials from `api.cotutorial.com/v1/user/tutorials`."""
+    base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    params = urllib.parse.urlencode({"visibility": visibility, "limit": str(limit)})
+    req = urllib.request.Request(f"{base}/v1/user/tutorials?{params}", headers=_auth_headers(bearer_token))
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
