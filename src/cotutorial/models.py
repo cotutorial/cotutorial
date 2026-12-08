@@ -168,21 +168,9 @@ class KvmDemoAction:
 
 
 def get_api_registry() -> Dict[str, Any]:
-    return {
-        "schema": "wellmanifest.api-registry/v1",
-        "service": "api.cotutorial.com",
-        "version": "0.2.0",
-        "operations": [
-            {"id": "health", "method": "GET", "path": "/health", "mutating": False, "summary": "Service health"},
-            {"id": "templates.list", "method": "GET", "path": "/v1/templates", "mutating": False, "summary": "List templates"},
-            {"id": "tutorials.generate", "method": "POST", "path": "/v1/tutorials/generate", "mutating": True, "summary": "Generate tutorial via OQLLM"},
-            {"id": "tutorials.verify", "method": "POST", "path": "/v1/tutorials/verify", "mutating": False, "summary": "Verify machine probes"},
-            {"id": "tutorials.analyze", "method": "POST", "path": "/v1/tutorials/analyze", "mutating": False, "summary": "Analyze blocker via OQLLM"},
-            {"id": "twinerd.connect", "method": "GET", "path": "/v1/twinerd/connect", "mutating": False, "summary": "TellMesh group=twinerd & KVM routes"},
-            {"id": "twinerd.guide_plan", "method": "POST", "path": "/v1/twinerd/guide-plan", "mutating": False, "summary": "Plan VM noVNC guide & KVM demo"},
-            {"id": "auth.device.start", "method": "POST", "path": "/v1/auth/device", "mutating": True, "summary": "PersonAuth CLI device grant"},
-        ],
-    }
+    from cotutorial.contracts import build_api_registry
+
+    return build_api_registry(federated=False)
 
 
 def get_poa_operations() -> List[Dict[str, Any]]:
@@ -263,12 +251,9 @@ def get_poa_operations() -> List[Dict[str, Any]]:
 
 
 def get_gbnf_grammar() -> str:
-    return (
-        'root ::= "cotutorial " subcmd\n'
-        'subcmd ::= "generate " arg | "plan " arg | "verify " arg | "run " arg | "analyze " arg | "ask " arg | "twinerd " twcmd | "doctor" | "login"\n'
-        'twcmd ::= "status" | "guide " arg | "demo " arg\n'
-        'arg ::= [^\\n]+\n'
-    )
+    from cotutorial.contracts import build_gbnf_grammar
+
+    return build_gbnf_grammar(federated=True)
 
 
 def get_registry_spec() -> Dict[str, Any]:
