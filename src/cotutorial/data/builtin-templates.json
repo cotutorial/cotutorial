@@ -281,6 +281,81 @@
           ]
         }
       ]
+    },
+    {
+      "id": "maskservice-oql-live-vm-test",
+      "title": "Test OQL v6 Mask Scenario (Dräger FPS 7000) Live in Connect-Scenario & Twinerd VM",
+      "summary": "Probes live oql-store for CALIBRATE_PRESSURE / PRESSURE / IF_DELTA_IN on localhost:8100, discovers Twinerd VM noVNC, opens connect-scenario editor in VM browser with human-readable OQL explanations, yields to human for mask visual PROMPT, and dry-runs/verifies hardware control.",
+      "tags": ["oql", "maskservice", "c2004", "connect-scenario", "drager", "calibrate_pressure", "pressure", "if_delta_in", "twinerd", "vm"],
+      "steps": [
+        {
+          "id": "step-1-probe-oql-store",
+          "title": "Probe local oql-store for dragerfps7000-pelnytestmaski & OQL v6 pressure commands",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Verifies http://localhost:8100/api/v3/scenarios-store/dragerfps7000-pelnytestmaski serves CALIBRATE_PRESSURE, PRESSURE, and IF_DELTA_IN without syntax blockers.",
+          "probe": {
+            "type": "oql_scenario_store",
+            "url": "http://localhost:8100/api/v3/scenarios-store/dragerfps7000-pelnytestmaski",
+            "required_commands": ["CALIBRATE_PRESSURE", "PRESSURE", "IF_DELTA_IN"]
+          },
+          "bang_commands": [
+            "curl -sf http://localhost:8100/api/v3/scenarios-store/dragerfps7000-pelnytestmaski | head -c 300"
+          ]
+        },
+        {
+          "id": "step-2-probe-twinerd-vm",
+          "title": "Discover active Twinerd VM noVNC & KVM connector",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-1-probe-oql-store"],
+          "description": "Confirms Twinerd noVNC desktop target and KVM/twinerd-mcp tooling are reachable on this VM host.",
+          "probe": {"type": "twinerd_vm_probe"},
+          "bang_commands": ["cotutorial twinerd status"]
+        },
+        {
+          "id": "step-3-open-connect-scenario-vm",
+          "title": "Open connect-scenario OQL editor & guide inside Twinerd VM browser",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": false,
+          "depends_on": ["step-2-probe-twinerd-vm"],
+          "description": "Opens the live Dräger FPS 7000 OQL v6 scenario in http://localhost:8100/connect-scenario inside Twinerd VM alongside Co-Tutorial step guidance.",
+          "bang_links": [
+            "http://localhost:8100/connect-scenario?font=default&theme=dark&role=system&lang=en&size=100&hw=auto&view=edit&scenario=dragerfps7000-pelnytestmaski&test=dragerfps7000-pelnytestmaski.oql"
+          ],
+          "bang_commands": [
+            "cotutorial twinerd demo maskservice-oql-live-vm-test --dry-run"
+          ]
+        },
+        {
+          "id": "step-4-human-visual-mask-prompt",
+          "title": "Human mounts mask and completes visual PROMPT check",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-3-open-connect-scenario-vm"],
+          "boundary_code": "operator_oql_prompt",
+          "description": "Mount Dräger FPS 7000 onto the pneumatic test head, verify clean seal, and confirm the OQL visual inspection PROMPT (OK/NOK) in the UI before hardware actuation.",
+          "bang_links": [
+            "http://localhost:8100/connect-scenario?font=default&theme=dark&role=system&lang=en&size=100&hw=auto&view=edit&scenario=dragerfps7000-pelnytestmaski&test=dragerfps7000-pelnytestmaski.oql"
+          ],
+          "bang_commands": [
+            "cotutorial verify maskservice-oql-live-vm-test"
+          ]
+        },
+        {
+          "id": "step-5-verify-pressure-control-run",
+          "title": "Execute & verify CALIBRATE_PRESSURE, PRESSURE and IF_DELTA_IN sequence",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": ["step-4-human-visual-mask-prompt"],
+          "description": "Observes the VM connect-scenario UI and oqlctl run for zero OQL parser errors across CALIBRATE_PRESSURE 'PI1', PRESSURE -10.0/-10.25 mbar, IF_DELTA_IN < 1.0 mbar in 10 s, and safe pump shutoff.",
+          "bang_commands": [
+            "cotutorial from-oql /home/tom/github/oqlos/oql-scenario/dragerfps7000-pelnytestmaski.oql --connect-url \"http://localhost:8100/connect-scenario?font=default&theme=dark&role=system&lang=en&size=100&hw=auto&view=edit&scenario=dragerfps7000-pelnytestmaski&test=dragerfps7000-pelnytestmaski.oql\" --twinerd-demo --dry-run"
+          ]
+        }
+      ]
     }
   ]
 }

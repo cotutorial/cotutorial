@@ -20,6 +20,7 @@ from cotutorial.auth import (
     verify_userinfo,
 )
 from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
+from cotutorial.oql_bridge import oql_to_tutorial
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
@@ -66,6 +67,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--lang", default="pl")
     p_gen.add_argument("--format", choices=("markdown", "json"), default="markdown")
     p_gen.add_argument("--no-llm", action="store_true")
+
+    p_oql = sub.add_parser("from-oql", help="Compile an OQL v6 scenario file into a human-readable Co-Tutorial (optionally with OQLLM & Twinerd VM)")
+    p_oql.add_argument("oql_file", help="Path to .oql scenario file")
+    p_oql.add_argument("--connect-url", default="", help="Target connect-scenario UI URL")
+    p_oql.add_argument("--scenario-id", default="", help="Override scenario slug/id")
+    p_oql.add_argument("--lang", default="pl", help="Human description language (pl/en)")
+    p_oql.add_argument("--explain", action="store_true", help="Enrich descriptions via OQLLM /v1/chat/completions")
+    p_oql.add_argument("--no-vm-probe", action="store_true", help="Omit pre-flight Twinerd VM probe step")
+    p_oql.add_argument("--twinerd-guide", action="store_true", help="Launch compiled tutorial inside Twinerd VM embedded browser guide")
+    p_oql.add_argument("--twinerd-demo", action="store_true", help="Plan/run KVM demo inside Twinerd VM via desktop_observe")
+    p_oql.add_argument("--vm", default="default", help="Twinerd VM target id")
+    p_oql.add_argument("--dry-run", action="store_true", help="Preview Twinerd demo without executing input actions")
+    p_oql.add_argument("--output", default="", help="Optional output path for JSON tutorial")
+    p_oql.add_argument("--json", action="store_true")
 
     p_plan = sub.add_parser("plan", help="Compute topological waves for a tutorial")
     p_plan.add_argument("target")
@@ -446,6 +461,36 @@ def main(argv: Optional[List[str]] = None) -> int:
         tpl, score = select_best_template(args.query)
         out = {"query": args.query, "matched_template": tpl["id"], "title": tpl["title"], "score": round(score, 3)}
         print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else f"{tpl['id']} (score={score:.2f}): {tpl['title']}\nRun: cotutorial verify {tpl['id']}")
+        return 0
+
+    if args.command == "from-oql":
+        src_path = Path(args.oql_file)
+        if not src_path.is_file():
+            print(f"OQL file not found: {src_path}", file=sys.stderr)
+            return 2
+        tut = oql_to_tutorial(
+            src_path.read_text(encoding="utf-8"),
+            scenario_id=args.scenario_id or None,
+            source_path=str(src_path),
+            connect_url=args.connect_url or None,
+            lang=args.lang,
+            explain_via_oqllm=bool(args.explain),
+            include_twinerd_probe=not args.no_vm_probe,
+        )
+        if args.output:
+            Path(args.output).write_text(json.dumps(tut.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tw_res = None
+        if args.twinerd_demo:
+            tw_res = run_twinerd_demo(tut, target_id=args.vm, dry_run=bool(args.dry_run), use_llm=bool(args.explain))
+        elif args.twinerd_guide:
+            tw_res = run_twinerd_guide(tut, target_id=args.vm)
+        if args.json:
+            payload = tut.to_dict() if tw_res is None else {"tutorial": tut.to_dict(), "twinerd": tw_res}
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            print(render_tutorial_markdown(tut.to_dict()))
+            if tw_res is not None:
+                print(f"Twinerd [{tw_res.get('status')}] planned_actions={len(tw_res.get('planned_actions') or [])} frame_b64={tw_res.get('captured_frame_bytes', 0)}")
         return 0
 
     if args.command == "catalog":
