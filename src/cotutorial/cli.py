@@ -237,6 +237,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_launch.add_argument("--template", default="", help="Optional template id to pre-select its first bang_links URL when --url is about:blank")
     p_tw_launch.add_argument("--url", default="about:blank")
     p_tw_launch.add_argument("--cdp-port", type=int, default=9222)
+    p_tw_launch.add_argument("--cdp-host", default=None)
+    p_tw_launch.add_argument("--cdp-proxy-url", default=None)
     p_tw_launch.add_argument("--display", default=None)
     p_tw_launch.add_argument("--execute", action="store_true")
     p_tw_launch.add_argument("--json", action="store_true")
@@ -609,7 +611,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                             break
             res = launch_vm_browser_with_cdp(
                 vm=args.vm, snapshot_dir=args.snapshot, url=launch_url,
-                cdp_port=args.cdp_port, display=args.display, execute=bool(args.execute),
+                cdp_port=args.cdp_port, cdp_host=args.cdp_host, cdp_proxy_url=args.cdp_proxy_url,
+                display=args.display, execute=bool(args.execute),
             )
             print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"{res['status']}: {res['command']}")
             return 0

@@ -303,3 +303,48 @@ def test_mirror_records_to_urtlog_cli_bridge_and_spool_fallback(tmp_path: Path, 
     vinfo = probe_version()
     assert vinfo["installed_version"] == "0.6.0"
     assert vinfo["source_version"] == "0.6.0"
+
+
+def test_launch_vm_browser_cdp_proxy_and_tunnel_diagnostics(tmp_path: Path, monkeypatch) -> None:
+    snap_dir = tmp_path / "chrome-snap-proxy"
+    snap_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(
+        "cotutorial.twinerd_bridge.discover_twinerd_targets",
+        lambda: {"available": True, "targets": [{"target_id": "vm-p", "display": ":131", "novnc_url": "http://127.0.0.1:55455/vnc.html"}]},
+    )
+    monkeypatch.setattr("cotutorial.twinerd_bridge.find_twinerd_mcp_bin", lambda: "")
+
+    class _FakePopen:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    class _FakeResp:
+        status = 200
+
+        def read(self) -> bytes:
+            return json.dumps({"Browser": "Chrome/132"}).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    monkeypatch.setattr("cotutorial.twinerd_bridge.subprocess.Popen", _FakePopen)
+    monkeypatch.setattr("cotutorial.twinerd_bridge.urllib.request.urlopen", lambda url, timeout=0.6: _FakeResp() if "19222" in str(url) else (_ for _ in ()).throw(OSError("closed")))
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+    ready = launch_vm_browser_with_cdp(
+        vm="vm-p", snapshot_dir=str(snap_dir), cdp_port=9222, cdp_proxy_url="http://127.0.0.1:19222", execute=True,
+    )
+    assert ready["status"] == "ready"
+    assert ready["cdp_url"] == "http://127.0.0.1:19222"
+    assert ready["cdp_diagnostics"]["fallback_uri"] == "browser://kvm/page/command/navigate"
+
+    monkeypatch.setattr("cotutorial.twinerd_bridge.urllib.request.urlopen", lambda *a, **kw: (_ for _ in ()).throw(OSError("closed")))
+    monkeypatch.setattr("time.time", lambda _seq=iter([0.0, 1.0, 6.0]): next(_seq, 6.0))
+    pending = launch_vm_browser_with_cdp(vm="vm-p", snapshot_dir=str(snap_dir), cdp_port=9222, execute=True)
+    assert pending["status"] == "launched_cdp_pending"
+    assert "ssh -N -L 9222:127.0.0.1:9222" in pending["cdp_diagnostics"]["cdp_proxy_tunnel_cmd"]
+    assert pending["cdp_diagnostics"]["probed_urls"] == ["http://127.0.0.1:9222"]

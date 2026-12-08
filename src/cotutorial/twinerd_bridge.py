@@ -576,9 +576,10 @@ def _resolve_vm_snapshot_dir(vm: str, snapshot_dir: Optional[str] = None) -> Pat
     return base
 
 
-def _resolve_vm_target_meta(vm: str, display: Optional[str]) -> tuple[str, str]:
+def _resolve_vm_target_meta(vm: str, display: Optional[str]) -> tuple[str, str, str]:
     resolved_display = display or ":101"
     resolved_novnc_url = ""
+    resolved_cdp_url = ""
     try:
         targets = discover_twinerd_targets().get("targets") or []
     except Exception:
@@ -597,7 +598,35 @@ def _resolve_vm_target_meta(vm: str, display: Optional[str]) -> tuple[str, str]:
             resolved_display = str(chosen["display"])
         if chosen.get("novnc_url"):
             resolved_novnc_url = str(chosen["novnc_url"])
-    return resolved_display, resolved_novnc_url
+        if chosen.get("cdp_url"):
+            resolved_cdp_url = str(chosen["cdp_url"]).rstrip("/")
+    return resolved_display, resolved_novnc_url, resolved_cdp_url
+
+
+def _resolve_vm_cdp_candidates(
+    host: str,
+    cdp_port: int,
+    *,
+    proxy_url: str = "",
+    target_cdp_url: str = "",
+    snap: Optional[Path] = None,
+) -> List[str]:
+    candidates: List[str] = []
+    for raw in (proxy_url.rstrip("/"), target_cdp_url.rstrip("/"), f"http://{host}:{int(cdp_port)}"):
+        if raw and raw not in candidates:
+            candidates.append(raw)
+    if snap is not None:
+        active_port_path = snap / "DevToolsActivePort"
+        if active_port_path.is_file():
+            try:
+                first = active_port_path.read_text(encoding="utf-8", errors="ignore").strip().splitlines()[0].strip()
+                if first.isdigit():
+                    alt = f"http://{host}:{int(first)}"
+                    if alt not in candidates:
+                        candidates.append(alt)
+            except Exception:
+                pass
+    return candidates
 
 
 def launch_vm_browser_with_cdp(
@@ -606,6 +635,8 @@ def launch_vm_browser_with_cdp(
     snapshot_dir: Optional[str] = None,
     url: str = "about:blank",
     cdp_port: int = 9222,
+    cdp_host: Optional[str] = None,
+    cdp_proxy_url: Optional[str] = None,
     display: Optional[str] = None,
     execute: bool = False,
 ) -> Dict[str, Any]:
@@ -614,13 +645,15 @@ def launch_vm_browser_with_cdp(
     import time
 
     snap = _resolve_vm_snapshot_dir(vm, snapshot_dir)
-    resolved_display, resolved_novnc_url = _resolve_vm_target_meta(vm, display)
+    resolved_display, resolved_novnc_url, target_cdp_url = _resolve_vm_target_meta(vm, display)
+    eff_host = (cdp_host or os.environ.get("COTUTORIAL_CDP_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+    eff_proxy = (cdp_proxy_url or os.environ.get("TWINERD_CDP_PROXY_URL") or "").strip().rstrip("/")
     chrome_bin = _resolve_vm_chrome_binary()
     argv = [
         chrome_bin,
         f"--user-data-dir={snap}",
         f"--remote-debugging-port={int(cdp_port)}",
-        "--remote-debugging-address=127.0.0.1",
+        f"--remote-debugging-address={eff_host}",
         "--no-sandbox",
         "--disable-dev-shm-usage",
         "--no-first-run",
@@ -629,7 +662,7 @@ def launch_vm_browser_with_cdp(
         url,
     ]
     cmd_str = shlex.join(argv)
-    cdp_url = f"http://127.0.0.1:{int(cdp_port)}"
+    cdp_url = eff_proxy or target_cdp_url or f"http://{eff_host}:{int(cdp_port)}"
     out: Dict[str, Any] = {
         "schema": "cotutorial.vm-browser-cdp/v1",
         "status": "planned",
@@ -670,14 +703,21 @@ def launch_vm_browser_with_cdp(
         subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     cdp_version: Any = None
+    probed_urls: List[str] = []
     deadline = time.time() + 5.0
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(f"{cdp_url}/json/version", timeout=0.6) as resp:
-                if int(getattr(resp, "status", 200)) == 200:
-                    cdp_version = json.loads(resp.read().decode("utf-8"))
-                    break
-        except Exception:
+    while time.time() < deadline and cdp_version is None:
+        for cand_url in _resolve_vm_cdp_candidates(eff_host, cdp_port, proxy_url=eff_proxy, target_cdp_url=target_cdp_url, snap=snap):
+            if cand_url not in probed_urls:
+                probed_urls.append(cand_url)
+            try:
+                with urllib.request.urlopen(f"{cand_url}/json/version", timeout=0.6) as resp:
+                    if int(getattr(resp, "status", 200)) == 200:
+                        cdp_version = json.loads(resp.read().decode("utf-8"))
+                        cdp_url = cand_url
+                        break
+            except Exception:
+                continue
+        if cdp_version is None:
             time.sleep(0.25)
 
     active_port_path = snap / "DevToolsActivePort"
@@ -688,12 +728,16 @@ def launch_vm_browser_with_cdp(
         except Exception:
             devtools_active_port = "unreadable"
 
+    out["cdp_url"] = cdp_url
     out["launched_via"] = launched_via
     out["cdp_version"] = cdp_version
     out["status"] = "ready" if cdp_version else "launched_cdp_pending"
     out["cdp_diagnostics"] = {
+        "probed_urls": probed_urls,
         "devtools_active_port": devtools_active_port,
         "app_launch_error": app_launch_error,
+        "cdp_proxy_tunnel_cmd": f"ssh -N -L {int(cdp_port)}:127.0.0.1:{int(cdp_port)} <vm-host>",
+        "fallback_uri": "browser://kvm/page/command/navigate",
         "fallback_hint": (
             f"CDP ready on {cdp_url}"
             if cdp_version
