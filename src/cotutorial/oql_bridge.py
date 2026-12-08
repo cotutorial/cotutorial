@@ -88,7 +88,7 @@ def _parse_oql_fallback(source: str) -> Dict[str, Any]:
         args = toks[1:]
         if cmd == "NAME" and args and not current["name"]:
             current["name"] = args[0]
-        current["cmds"].append({"cmd": cmd, "raw": stripped, "tokens": args, "line": lineno})
+        current["cmds"].append({"cmd": cmd, "raw": stripped, "args": {}, "tokens": args, "line": lineno})
 
     return {
         "version": int(meta.get("version") or 6) if str(meta.get("version") or "6").isdigit() else 6,
@@ -98,31 +98,51 @@ def _parse_oql_fallback(source: str) -> Dict[str, Any]:
 
 
 def parse_oql_blocks(source: str, filename: str = "<cotutorial>") -> Dict[str, Any]:
-    """Parse OQL via `oqlos.core.oql_parser` when installed, or deterministic v6 fallback."""
+    """Parse OQL via fallback AST enriched by `oqlos.core.oql_parser` when installed.
+
+    `oqlos.core.oql_parser.parse_oql` rejects domain-specific OQL commands (e.g.
+    `CALIBRATE_PRESSURE`, `PRESSURE`, `IF_DELTA_IN`) and omits them from `blk.cmds`.
+    Keeping `_parse_oql_fallback(source)` as the structural baseline preserves all
+    domain commands while attaching structured `args` and metadata parsed by core.
+    """
+    fallback = _parse_oql_fallback(source)
     try:
         from oqlos.core.oql_parser import parse_oql as _core_parse_oql  # type: ignore
     except ImportError:
-        return _parse_oql_fallback(source)
+        return fallback
 
-    doc = _core_parse_oql(source, filename)
-    blocks: List[Dict[str, Any]] = []
-    for blk in doc.blocks:
-        btype = str(getattr(blk, "source_type", None) or blk.type).upper()
-        cmds = []
-        for c in getattr(blk, "cmds", []) or []:
-            cmds.append({
-                "cmd": str(c.cmd).upper(),
-                "raw": str(c.raw),
-                "args": dict(c.args or {}),
-                "tokens": _split_oql_tokens(str(c.raw))[1:],
-                "line": int(getattr(c, "line", 0) or 0),
-            })
-        blocks.append({"type": btype, "name": blk.name or "", "line": int(getattr(blk, "line", 0) or 0), "cmds": cmds})
-    return {
-        "version": int(getattr(doc, "oql_version", 6) or 6),
-        "meta": {str(k).lower(): str(v) for k, v in (getattr(doc, "meta", {}) or {}).items()},
-        "blocks": blocks,
-    }
+    try:
+        doc = _core_parse_oql(source, filename)
+    except Exception:
+        return fallback
+
+    core_cmds_by_line: Dict[int, Dict[str, Any]] = {}
+    for blk in getattr(doc, "blocks", []) or []:
+        for c in getattr(blk, "cmds", None) or []:
+            lineno = int(getattr(c, "line", 0) or 0)
+            if lineno > 0:
+                core_cmds_by_line[lineno] = {
+                    "cmd": str(getattr(c, "cmd", "")).upper(),
+                    "raw": str(getattr(c, "raw", "")),
+                    "args": dict(getattr(c, "args", None) or {}),
+                }
+
+    for blk in fallback["blocks"]:
+        for cmd in blk["cmds"]:
+            core_match = core_cmds_by_line.get(int(cmd.get("line") or 0))
+            if core_match and core_match["cmd"] == cmd["cmd"]:
+                cmd["args"] = core_match["args"]
+            else:
+                cmd.setdefault("args", {})
+
+    merged_meta = {str(k).lower(): str(v) for k, v in (getattr(doc, "meta", None) or {}).items()}
+    for k, v in fallback["meta"].items():
+        merged_meta.setdefault(k, v)
+    fallback["meta"] = merged_meta
+    raw_ver = getattr(doc, "oql_version", None)
+    if isinstance(raw_ver, int) and raw_ver > 0:
+        fallback["version"] = raw_ver
+    return fallback
 
 
 def _describe_block_human(block: Dict[str, Any], lang: str = "pl") -> Dict[str, Any]:

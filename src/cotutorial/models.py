@@ -284,16 +284,6 @@ def get_registry_spec() -> Dict[str, Any]:
 
 def probe_version() -> Dict[str, Any]:
     pkg_dir = Path(__file__).resolve().parent
-    source_version = "0.2.0"
-    git_head = "unknown"
-    repo_root = pkg_dir.parent.parent
-    if (repo_root / "VERSION").is_file():
-        source_version = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
-    if (repo_root / ".git").exists():
-        res = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
-        if res.returncode == 0:
-            git_head = res.stdout.strip()
-
     installed_version = "not-installed"
     install_mode = "unknown"
     try:
@@ -303,6 +293,16 @@ def probe_version() -> Dict[str, Any]:
         install_mode = "editable" if '"editable": true' in direct_url else "wheel"
     except importlib.metadata.PackageNotFoundError:
         pass
+
+    source_version = installed_version if installed_version != "not-installed" else "0.6.0"
+    git_head = "unknown"
+    repo_root = pkg_dir.parent.parent
+    if (repo_root / "VERSION").is_file():
+        source_version = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
+    if (repo_root / ".git").exists():
+        res = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+        if res.returncode == 0:
+            git_head = res.stdout.strip()
 
     wheel_parity = "no-local-dist-wheel"
     for whl_dir in (repo_root / ".subactor" / "recovery" / "dist", repo_root / "dist"):
