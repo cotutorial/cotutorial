@@ -105,3 +105,52 @@ def test_portal_sync_and_workspace_runs_endpoints(tmp_path: Path, monkeypatch) -
     st = create_workspace_server(port=0).workspace_state
     code, _, raw = dispatch_workspace_request(st, "GET", "/local/runs")
     assert code == 200 and json.loads(raw.decode("utf-8"))["runs"][0]["run_id"] == "run_demo_1"
+
+
+def test_execute_browser_scenario_cdp_cleans_up_nonempty_profile(tmp_path: Path, monkeypatch) -> None:
+    import types
+    from cotutorial.portal_sync import execute_browser_scenario_cdp
+
+    seen = {}
+
+    class _FakeResp:
+        def __init__(self, body):
+            self._b = json.dumps(body).encode("utf-8")
+
+        def read(self):
+            return self._b
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _FakeProc:
+        def __init__(self, cmd, **kw):
+            self.pid = 999999
+            prof = [arg.split("=", 1)[1] for arg in cmd if arg.startswith("--user-data-dir=")][0]
+            sub = Path(prof) / "Default"
+            sub.mkdir(parents=True, exist_ok=True)
+            (sub / "lockfile").write_text("locked", encoding="utf-8")
+            seen["prof"] = prof
+
+        def terminate(self):
+            return None
+
+        def wait(self, timeout=3):
+            return 0
+
+        def kill(self):
+            return None
+
+    fake_bin = tmp_path / "fake-chrome"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr("cotutorial.portal_sync.subprocess.Popen", _FakeProc)
+    monkeypatch.setattr("cotutorial.portal_sync.urllib.request.urlopen", lambda *a, **k: _FakeResp([{"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:9/devtools/page/1"}]))
+    monkeypatch.setattr("cotutorial.portal_sync._cdp_session_eval", lambda ws, cmds, timeout=15.0: [{"id": "open-url", "action": "navigate", "status": "passed", "result": {"title": "Portal"}}])
+    monkeypatch.setattr("cotutorial.portal_sync.os.killpg", lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError()))
+
+    res = execute_browser_scenario_cdp("https://user.cotutorial.com", browser_bin=str(fake_bin), headless=True, save_portal=False)
+    assert res["ok"] is True and res["overall_status"] == "completed"
+    assert not Path(seen["prof"]).exists()

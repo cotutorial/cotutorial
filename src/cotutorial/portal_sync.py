@@ -8,6 +8,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -306,7 +307,7 @@ def execute_browser_scenario_cdp(
             bin_path = _find_browser_binary(browser_bin)
             if not bin_path:
                 raise FileNotFoundError("No Chromium/Chrome binary found for CDP browser scenario execution")
-            tmp_profile = tempfile.TemporaryDirectory(prefix="cotutorial-cdp-")
+            tmp_profile = tempfile.TemporaryDirectory(prefix="cotutorial-cdp-", ignore_cleanup_errors=True)
             cmd = [
                 bin_path,
                 f"--remote-debugging-port={eff_port}",
@@ -322,7 +323,7 @@ def execute_browser_scenario_cdp(
             env = dict(os.environ)
             if display:
                 env["DISPLAY"] = display
-            proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
         ws_url = ""
         deadline = time.monotonic() + timeout
@@ -410,10 +411,16 @@ def execute_browser_scenario_cdp(
         return out
     finally:
         if proc is not None:
-            proc.terminate()
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except Exception:
+                proc.terminate()
             try:
                 proc.wait(timeout=3)
             except Exception:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    proc.kill()
         if tmp_profile is not None:
-            tmp_profile.cleanup()
+            shutil.rmtree(tmp_profile.name, ignore_errors=True)
