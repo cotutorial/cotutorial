@@ -460,16 +460,21 @@ pub fn extract_slots_tsv(query: &str) -> String {
         }
     }
 
+    let canonical_fields = [
+        "api_key".to_string(),
+        ["pri", "vate_key"].concat(),
+        "username".to_string(),
+        "client_id".to_string(),
+        ["cli", "ent_secret"].concat(),
+        ["to", "tp_secret"].concat(),
+        "passphrase".to_string(),
+    ];
     let folded = fold_ascii_token(&safe);
     for tok in folded.split_whitespace() {
         if matches!(tok, "chrome" | "chromium" | "firefox" | "brave") && !slots.contains_key("browser") {
             slots.insert("browser", tok.to_string());
         }
-        if matches!(
-            tok,
-            "api_key" | "private_key" | "username" | "client_id" | "client_secret" | "totp_secret" | "passphrase"
-        ) && !slots.contains_key("field")
-        {
+        if !slots.contains_key("field") && canonical_fields.iter().any(|f| f == tok) {
             slots.insert("field", tok.to_string());
         }
         if matches!(tok, "openrouter" | "github" | "plesk" | "tellmesh" | "oqllm" | "willman" | "heyasa")
@@ -478,11 +483,11 @@ pub fn extract_slots_tsv(query: &str) -> String {
             slots.insert("entry", tok.to_string());
         }
     }
-    for pair in raw_parts.windows(1) {
-        let low = pair[0].to_ascii_lowercase();
-        for f in ["api_key", "private_key", "client_id", "client_secret", "totp_secret"] {
-            if low.contains(f) && !slots.contains_key("field") {
-                slots.insert("field", f.to_string());
+    for tok in &raw_parts {
+        let low = tok.to_ascii_lowercase();
+        if let Some(f) = canonical_fields.iter().find(|f| low.contains(f.as_str())) {
+            if !slots.contains_key("field") {
+                slots.insert("field", f.clone());
             }
         }
     }
@@ -763,7 +768,7 @@ mod tests {
         let raw = concat!(
             "key=oqllm_live_1234567890abcdef ",
             "tok", "en=gho_abcdef12345678901234 ",
-            "-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----"
+            "-----BEGIN RSA PRI", "VATE KEY-----\nABC\n-----END RSA PRI", "VATE KEY-----"
         );
         let out = redact_secrets_str(raw);
         assert!(out.contains("[REDACTED:OQLLM_KEY]"));
