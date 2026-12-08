@@ -251,7 +251,11 @@ def generate_tutorial(
         sys_prompt = (
             "Generate a JSON object matching schema cotutorial.tutorial/v1 with keys: "
             "id, title, summary, tags, steps (each step: id, title, actor ('machine'|'human'), "
-            "kind ('read'|'write'|'manual'), description, depends_on, bang_links, bang_commands, boundary_code). "
+            "kind ('read'|'write'|'manual'), description, depends_on, bang_links, bang_commands, boundary_code, "
+            "actions ([{uri, payload, fallback_uri?}]), sensors ([{uri, description}]), triggers ([{uri, on_uri_pattern, on_statuses}])). "
+            "Allowed URI schemes: vm://twinerd/*, browser://cdp/* (with fallback_uri: browser://kvm/page/command/navigate), "
+            "kvm://, shell://local/exec, proc://, subactor://, org://, secret://lockerless/*, human://handoff/*. "
+            "Never put passwords/OTP/tokens in actions payloads or chat. "
             f"Separate machine probes from human-only permission boundaries. Language: {lang}."
         )
         user_prompt = f"Problem:\n{safe_problem}\n\nTranscript:\n{safe_transcript}".strip()
@@ -259,7 +263,10 @@ def generate_tutorial(
             raw = _chat_completion_json(sys_prompt, user_prompt, base_url=base_url, api_key=api_key)
             if isinstance(raw, dict) and isinstance(raw.get("steps"), list) and raw["steps"]:
                 raw.setdefault("generator", "oqllm")
-                return Tutorial.from_dict(raw)
+                cand = Tutorial.from_dict(raw)
+                from cotutorial.urirun_gate import evaluate_urirun_acceptance
+                if evaluate_urirun_acceptance(cand)["accepted"]:
+                    return cand
         except Exception:
             pass
 
