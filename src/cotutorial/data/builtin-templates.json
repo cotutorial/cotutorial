@@ -204,6 +204,83 @@
           "bang_commands": ["cotutorial twinerd status"]
         }
       ]
+    },
+    {
+      "id": "vm-browser-clone-api-key-to-codex",
+      "title": "Clone PC Browser to Twinerd VM, Generate API Key with Lockerless 2FA Relay & Share OQLLM to Codex via TellMesh",
+      "summary": "Clones PC Chrome/Firefox tabs & cookies into Twinerd VM via twinerd-browser-vault while importing passwords into Lockerless (avoiding Chrome v11 keyring breakage), relays live 2FA/OTP from the Security Data panel strictly through Lockerless single-use shares, seals the generated API key from VM clipboard into Lockerless, and exposes OQLLM to Codex via TellMesh.",
+      "tags": ["clone", "browser", "chrome", "firefox", "lockerless", "2fa", "otp", "clipboard", "oqllm", "codex", "tellmesh", "twinerd", "klucz", "api"],
+      "steps": [
+        {
+          "id": "step-1-clone-browser-and-import",
+          "title": "Clone PC browser tabs/cookies and import passwords into Lockerless",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Runs host password decryption via `lockerless import --from browser` and plans/creates a SQLite-consistent browser tab+cookie snapshot via `twinerd-browser-vault`.",
+          "probe": {"type": "twinerd_vm_probe"},
+          "bang_commands": [
+            "cotutorial twinerd clone-browser --browser auto --vm dev-onboarding --domains openrouter.ai,github.com"
+          ]
+        },
+        {
+          "id": "step-2-connect-vm-splitscreen",
+          "title": "Connect Twinerd VM via TellMesh & open Split-Screen Co-Execution portal",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": false,
+          "depends_on": ["step-1-clone-browser-and-import"],
+          "description": "Opens Twinerd noVNC workspace with live Chat (redacted) and Lockerless Security Data drawer underneath.",
+          "bang_links": [
+            "https://tellmesh.com/login/connect.html?portal=user-cotutorial-com&scope=resources&ttl=7d&group=twinerd",
+            "https://user.cotutorial.com/#twinerd"
+          ],
+          "bang_commands": [
+            "cotutorial twinerd guide vm-browser-clone-api-key-to-codex"
+          ]
+        },
+        {
+          "id": "step-3-human-login-and-2fa-relay",
+          "title": "Enter extra password / phone 2FA OTP via Lockerless Security Data drawer",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-2-connect-vm-splitscreen"],
+          "boundary_code": "lockerless_ephemeral_2fa_relay",
+          "security_input_kind": "otp",
+          "description": "NEVER type phone 2FA/OTP codes or passwords in AI Chat. Enter them in the Security Data box under the monitor (direct WebCrypto share to Lockerless, TTL=90s, 1-use) or pipe via `cotutorial twinerd secret-relay --from-stdin`.",
+          "bang_links": ["https://user.cotutorial.com/#security-drawer"],
+          "bang_commands": [
+            "cotutorial twinerd secret-relay --vm dev-onboarding --kind otp --origin https://openrouter.ai --ttl 90"
+          ]
+        },
+        {
+          "id": "step-4-seal-generated-api-key",
+          "title": "Generate API key in VM browser & seal VM clipboard into Lockerless",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-3-human-login-and-2fa-relay"],
+          "boundary_code": "lockerless_clipboard_seal",
+          "security_input_kind": "api_key",
+          "description": "Copy the newly created provider API key inside the VM browser, then click Seal VM Clipboard -> Lockerless (pipes `xclip -o` into `lockerless put --value-stdin` and wipes X11 clipboard).",
+          "bang_commands": [
+            "cotutorial twinerd seal-clipboard --vm dev-onboarding --name openrouter --origin https://openrouter.ai"
+          ]
+        },
+        {
+          "id": "step-5-share-oqllm-to-codex",
+          "title": "Share OQLLM service via TellMesh & bind Codex without exposing upstream API key",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": ["step-4-seal-generated-api-key"],
+          "description": "Leases the sealed key inside OQLLM via `proc://lockerless/leases/issue`, exposes the model endpoint over TellMesh (`group=oqllm`), and binds Codex with `oqllm setup codex` + `oqllm shares create`.",
+          "bang_links": [
+            "https://tellmesh.com/login/connect.html?portal=user-cotutorial-com&scope=resources&ttl=7d&group=oqllm"
+          ],
+          "bang_commands": [
+            "cotutorial twinerd share-service --service oqllm --target codex --secret-name openrouter --vm dev-onboarding"
+          ]
+        }
+      ]
     }
   ]
 }
