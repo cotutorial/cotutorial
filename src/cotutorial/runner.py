@@ -1,0 +1,398 @@
+"""Hybrid human+AI tutorial runner, read-only probe engine, and stdio MCP server."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from cotutorial import redact_secrets
+from cotutorial._compiled import reduce_run_state, render_terminal_view
+from cotutorial.auth import (
+    DEFAULT_CLIENT_ID,
+    DEFAULT_ISSUER,
+    build_tellmesh_permission_url,
+    list_lockerless_metadata,
+    load_credentials,
+    verify_grant_receipt,
+    verify_userinfo,
+)
+from cotutorial.models import Tutorial, TutorialRun
+from cotutorial.oqllm_bridge import (
+    analyze_blocker,
+    generate_tutorial,
+    load_builtin_templates,
+    resolve_oqllm_base,
+    resolve_oqllm_token,
+    select_best_template,
+)
+
+
+def _find_repo_root(start: Optional[Path] = None) -> Optional[Path]:
+    cur = (start or Path.cwd()).resolve()
+    for candidate in (cur, *cur.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def runs_directory(base: Optional[Path] = None) -> Path:
+    custom = os.environ.get("COTUTORIAL_RUNS_DIR")
+    if custom:
+        return Path(custom).expanduser()
+    repo_root = _find_repo_root(base)
+    if repo_root is not None:
+        return repo_root / ".subactor" / "recovery" / "cotutorial" / "runs"
+    return Path.home() / ".config" / "cotutorial" / "runs"
+
+
+def save_run(run: TutorialRun, tutorial: Tutorial, base: Optional[Path] = None) -> Path:
+    rdir = runs_directory(base)
+    rdir.mkdir(parents=True, exist_ok=True)
+    path = rdir / f"{run.run_id}.json"
+    payload = {"schema": "cotutorial.run-state/v1", "saved_at": int(time.time()), "tutorial": tutorial.to_dict(), "run": run.to_dict()}
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def load_run(run_id: str, base: Optional[Path] = None) -> tuple[Tutorial, TutorialRun]:
+    path = runs_directory(base) / f"{run_id}.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"Run state not found: {run_id}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    tut = Tutorial.from_dict(data["tutorial"])
+    rdata = data["run"]
+    return tut, TutorialRun(
+        run_id=rdata["run_id"], tutorial_id=rdata["tutorial_id"], plan_hash=rdata["plan_hash"],
+        overall_status=rdata["overall_status"], step_results=rdata["step_results"],
+        waves=rdata["waves"], oqllm_analysis=rdata.get("oqllm_analysis"),
+    )
+
+
+def _probe_gh_org_installations(probe: Dict[str, Any]) -> Dict[str, Any]:
+    org, repo = str(probe.get("org") or "heyasa"), str(probe.get("repo") or "")
+    expected_slug = str(probe.get("expected_app_slug") or "willman-integration")
+    expected_var = str(probe.get("expected_var") or "WILLMAN_APP_ID")
+    if not shutil.which("gh"):
+        return {"status": "failed", "needs_human": False, "message": "gh CLI is not installed"}
+    installs_res = subprocess.run(["gh", "api", f"/orgs/{org}/installations", "--jq", ".installations[] | {app_id,app_slug}"],
+                                  capture_output=True, text=True, timeout=15, check=False)
+    installed_slugs: List[str] = []
+    if installs_res.returncode == 0:
+        for line in installs_res.stdout.splitlines():
+            if line.strip():
+                try:
+                    installed_slugs.append(str(json.loads(line).get("app_slug", "")))
+                except Exception:
+                    pass
+    vars_out = subprocess.run(["gh", "variable", "list", "--repo", repo], capture_output=True, text=True, timeout=15, check=False).stdout.strip() if repo else ""
+    vault = list_lockerless_metadata()
+    matched_vault = [e["name"] for e in vault.get("entries", []) if expected_slug in e["name"].lower() or "willman" in e["name"].lower()]
+    has_app, has_var = expected_slug in installed_slugs, expected_var in vars_out
+    if has_app and has_var:
+        return {"status": "passed", "message": f"App {expected_slug} installed in {org}; {expected_var} present in {repo}.", "installed_apps": installed_slugs}
+    return {
+        "status": "passed" if installs_res.returncode == 0 else "failed",
+        "needs_human": not has_app,
+        "installed_apps": installed_slugs,
+        "has_expected_app": has_app,
+        "has_expected_var": has_var,
+        "lockerless_matches": matched_vault,
+        "message": f"Observed org '{org}' installations={installed_slugs or 'none'}; missing '{expected_slug}' (PAT cannot create/install GitHub Apps or PEM). Repo var {expected_var} present={has_var}; Lockerless matches={matched_vault or 'none'}.",
+    }
+
+
+def _probe_lockerless_entry(probe: Dict[str, Any]) -> Dict[str, Any]:
+    entry_name, req_fields = str(probe.get("entry_name") or ""), set(probe.get("required_fields") or [])
+    vault = list_lockerless_metadata()
+    if not vault.get("available"):
+        return {"status": "failed", "needs_human": True, "message": f"Lockerless unavailable: {vault.get('reason')}"}
+    for item in vault.get("entries", []):
+        if item["name"] == entry_name:
+            missing = sorted(req_fields - set(item.get("fields") or []))
+            if not missing:
+                return {"status": "passed", "message": f"Lockerless entry '{entry_name}' has required fields {sorted(req_fields)}."}
+            return {"status": "failed", "needs_human": True, "message": f"Lockerless entry '{entry_name}' missing fields: {missing}"}
+    return {"status": "failed", "needs_human": True, "message": f"Lockerless entry '{entry_name}' not found (metadata-only check)."}
+
+
+def _probe_dns_a(probe: Dict[str, Any]) -> Dict[str, Any]:
+    hosts, expected_ip = [str(h) for h in (probe.get("hosts") or [])], str(probe.get("expected_ip") or "")
+    results, mismatches = {}, []
+    for host in hosts:
+        res = subprocess.run(["dig", "+short", host, "A"], capture_output=True, text=True, timeout=10, check=False)
+        ips = [line.strip() for line in res.stdout.splitlines() if line.strip() and not line.strip().endswith(".")]
+        results[host] = ips
+        if expected_ip and expected_ip not in ips:
+            mismatches.append(f"{host}={ips or ['NXDOMAIN']}")
+    if not mismatches:
+        return {"status": "passed", "message": f"All hosts resolve to {expected_ip}.", "records": results}
+    return {"status": "failed", "needs_human": True, "records": results, "message": f"DNS A mismatch vs {expected_ip}: {', '.join(mismatches)}"}
+
+
+def _probe_http_origin(probe: Dict[str, Any]) -> Dict[str, Any]:
+    url, origin_ip = str(probe.get("url") or ""), str(probe.get("origin_ip") or "")
+    host = urllib.request.urlparse(url).hostname or ""
+    if origin_ip and shutil.which("curl"):
+        res = subprocess.run(["curl", "-skf", "--max-time", "10", "--resolve", f"{host}:443:{origin_ip}", url],
+                             capture_output=True, text=True, timeout=15, check=False)
+        if res.returncode == 0:
+            return {"status": "passed", "message": f"Origin {origin_ip} {url} responded OK ({len(res.stdout)} B)."}
+        return {"status": "failed", "message": f"Origin {origin_ip} {url} failed (rc={res.returncode}): {redact_secrets(res.stderr.strip()[:200])}"}
+    return _probe_http_json({"url": url})
+
+
+def _probe_http_json(probe: Dict[str, Any]) -> Dict[str, Any]:
+    url, req_keys = str(probe.get("url") or ""), [str(k) for k in (probe.get("required_keys") or [])]
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        missing = [k for k in req_keys if k not in data]
+        return {"status": "failed", "message": f"{url} missing JSON keys: {missing}"} if missing else {"status": "passed", "message": f"GET {url} returned valid JSON."}
+    except Exception as exc:
+        return {"status": "failed", "message": f"GET {url} failed: {type(exc).__name__}"}
+
+
+def _probe_personauth_device(probe: Dict[str, Any]) -> Dict[str, Any]:
+    creds = load_credentials()
+    issuer, client_id = str(probe.get("issuer") or DEFAULT_ISSUER), str(probe.get("client_id") or DEFAULT_CLIENT_ID)
+    if creds and creds.get("access_token"):
+        try:
+            info = verify_userinfo(str(creds["access_token"]), issuer=issuer, expected_client_id=client_id)
+            return {"status": "passed", "message": f"PersonAuth signed in as {info.get('email')} ({info.get('principal')})."}
+        except Exception as exc:
+            return {"status": "failed", "needs_human": True, "message": f"Stored PersonAuth token invalid: {exc}"}
+    return {"status": "failed", "needs_human": True, "message": "Not signed in to PersonAuth yet; run `cotutorial login`."}
+
+
+def _probe_oqllm_ready(_probe: Dict[str, Any]) -> Dict[str, Any]:
+    return {"status": "passed", "message": f"OQLLM base={resolve_oqllm_base()}, token_configured={bool(resolve_oqllm_token())}."}
+
+
+def _probe_twinerd_vm(_probe: Dict[str, Any]) -> Dict[str, Any]:
+    from cotutorial.twinerd_bridge import discover_twinerd_targets
+    status = discover_twinerd_targets()
+    if status.get("available"):
+        first = status["targets"][0]
+        return {
+            "status": "passed",
+            "message": f"Twinerd VM target={first.get('target_id')} novnc={first.get('novnc_url')} kvm_connector={status.get('kvm_connector_available')}.",
+            "twinerd": status,
+        }
+    return {
+        "status": "failed",
+        "needs_human": True,
+        "message": "No active Twinerd VM/noVNC target detected; connect via TellMesh group=twinerd.",
+        "twinerd": status,
+    }
+
+
+def execute_read_probe(probe: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not probe or not isinstance(probe, dict):
+        return {"status": "passed", "message": "No automated probe configured."}
+    handlers = {
+        "gh_org_installations": _probe_gh_org_installations,
+        "lockerless_entry_exists": _probe_lockerless_entry,
+        "dns_a": _probe_dns_a,
+        "http_origin": _probe_http_origin,
+        "http_json": _probe_http_json,
+        "personauth_device_probe": _probe_personauth_device,
+        "oqllm_ready": _probe_oqllm_ready,
+        "twinerd_vm_probe": _probe_twinerd_vm,
+    }
+    fn = handlers.get(str(probe.get("type") or ""))
+    return fn(probe) if fn is not None else {"status": "failed", "message": f"Unsupported read probe type: {probe.get('type')}"}
+
+
+def _is_builtin_id(target: str) -> bool:
+    from cotutorial.oqllm_bridge import get_template
+    return get_template(target) is not None
+
+
+def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tutorial, List[Dict[str, Any]]]:
+    tut = generate_tutorial(target, template_id=template_id or (target if _is_builtin_id(target) else None), use_llm=False)
+    return tut, tut.validate()
+
+
+def verify_tutorial(target: str, *, template_id: Optional[str] = None, use_llm: bool = False) -> tuple[Tutorial, TutorialRun]:
+    return run_tutorial(target, template_id=template_id, dry_run=True, yes=False, use_llm=use_llm)
+
+
+def run_tutorial(
+    target: str,
+    *,
+    template_id: Optional[str] = None,
+    dry_run: bool = False,
+    yes: bool = False,
+    grant_receipt: Optional[str] = None,
+    resume_run_id: Optional[str] = None,
+    mark_human_done: bool = False,
+    use_llm: bool = True,
+) -> tuple[Tutorial, TutorialRun]:
+    if resume_run_id:
+        tut, existing_run = load_run(resume_run_id)
+        step_results = dict(existing_run.step_results)
+        run_id = existing_run.run_id
+    else:
+        tid = template_id or (target if _is_builtin_id(target) else None)
+        tut = generate_tutorial(target, template_id=tid, use_llm=use_llm)
+        step_results, run_id = {}, f"run_{tut.id}_{secrets.token_hex(4)}"
+
+    waves = tut.validate()
+    step_map = {s.id: s for s in tut.steps}
+    if mark_human_done:
+        for s in tut.steps:
+            if s.actor == "human":
+                deps_ok = all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in s.depends_on)
+                if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
+                    step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
+
+    for item in waves:
+        sid = item["id"]
+        step = step_map[sid]
+        if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
+            continue
+        if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
+            continue
+        if step.actor == "human":
+            step_results[sid] = {
+                "status": "awaiting_human", "message": step.description, "boundary_code": step.boundary_code,
+                "bang_links": step.bang_links, "bang_commands": step.bang_commands,
+            }
+            continue
+        if step.kind == "read":
+            step_results[sid] = execute_read_probe(step.probe)
+            continue
+        if dry_run or not yes:
+            links = list(step.bang_links)
+            msg = "Mutating step paused (pass --yes to authorize execution)."
+            if step.requires_grant and not grant_receipt:
+                links.append(build_tellmesh_permission_url(f"proc://cotutorial/step/{tut.id}/{step.id}/v1", effect="exec", reason=step.title))
+                msg = "Mutating step requires --yes and TellMesh grant receipt."
+            step_results[sid] = {"status": "awaiting_human", "message": msg, "bang_links": links, "bang_commands": step.bang_commands}
+            continue
+        if step.requires_grant:
+            if not grant_receipt:
+                uri = f"proc://cotutorial/step/{tut.id}/{step.id}/v1"
+                step_results[sid] = {
+                    "status": "awaiting_human", "message": "Missing TellMesh tmrcpt1. grant receipt for mutating step.",
+                    "bang_links": [build_tellmesh_permission_url(uri, effect="exec", reason=step.title)],
+                }
+                continue
+            verify_grant_receipt(grant_receipt, required_effect="exec")
+        step_results[sid] = {"status": "passed", "message": "Authorized mutating step plan ready."}
+
+    reduced = reduce_run_state(tut.to_dict(), step_results)
+    analysis = analyze_blocker(tut, reduced["failed_steps"][0], step_results.get(reduced["failed_steps"][0]) or {}) if reduced["failed_steps"] else None
+    run = TutorialRun(
+        run_id=run_id, tutorial_id=tut.id, plan_hash=tut.plan_hash, overall_status=reduced["overall_status"],
+        step_results=step_results, waves=waves, oqllm_analysis=analysis,
+    )
+    save_run(run, tut)
+    return tut, run
+
+
+def format_run_report(tut: Tutorial, run: TutorialRun) -> str:
+    text = render_terminal_view(tut.to_dict(), run.step_results)
+    lines = [text, f"Run ID: {run.run_id} | Plan SHA-256: {run.plan_hash}"]
+    if run.overall_status == "awaiting_human":
+        lines.append(f"Resume after human step: !cotutorial run --resume {run.run_id} --human-done")
+    if run.oqllm_analysis:
+        lines.append(f"OQLLM Blocker Analysis ({run.oqllm_analysis.get('source')}): {run.oqllm_analysis.get('root_cause')}")
+    return "\n".join(lines)
+
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+MCP_TOOLS = [
+    {"name": "cotutorial_generate", "description": "Generate a validated hybrid human+AI tutorial DAG via oqllm with secret redaction.",
+     "inputSchema": {"type": "object", "properties": {"problem": {"type": "string"}, "template_id": {"type": "string"}, "lang": {"type": "string", "default": "pl"}}, "required": ["problem"]}},
+    {"name": "cotutorial_plan", "description": "Compute topological execution waves separating machine steps and human boundaries.",
+     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]}},
+    {"name": "cotutorial_verify", "description": "Run read-only probes for a tutorial and pause cleanly at any human-required boundary.",
+     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]}},
+    {"name": "cotutorial_analyze", "description": "Analyze a failing step or blocker observation through oqllm.com.",
+     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "step_id": {"type": "string"}}, "required": ["target", "step_id"]}},
+    {"name": "cotutorial_templates", "description": "List built-in cotutorial templates.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "cotutorial_ask", "description": "Match a PL/EN query to a cotutorial template via Rust .so.",
+     "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
+    {"name": "cotutorial_twinerd_status", "description": "Discover active Twinerd VMs, noVNC URLs, TellMesh links, and KVM connectors.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "cotutorial_twinerd_guide", "description": "Open tutorial HTML guide in Twinerd VM noVNC embedded browser with OSD coaching.",
+     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "vm": {"type": "string", "default": "default"}}, "required": ["target"]}},
+    {"name": "cotutorial_twinerd_demo", "description": "Observe Twinerd VM frame, plan KVM actions via OQLLM Vision/POA, and run bounded AI KVM demo.",
+     "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}, "vm": {"type": "string", "default": "default"}, "connector": {"type": "string", "default": "twinerd"}, "dry_run": {"type": "boolean", "default": True}}, "required": ["target"]}},
+]
+
+
+def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
+    req_id, method, params = req.get("id"), req.get("method"), req.get("params") or {}
+    if method == "notifications/initialized":
+        return None
+    if method == "initialize":
+        cver = str(params.get("protocolVersion") or SUPPORTED_PROTOCOL_VERSIONS[0])
+        proto = cver if cver in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "cotutorial", "version": "0.2.0"}}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS}}
+    if method == "tools/call":
+        name, args = str(params.get("name") or ""), params.get("arguments") or {}
+        try:
+            if name == "cotutorial_templates":
+                payload: Any = {"templates": [{"id": t["id"], "title": t["title"]} for t in load_builtin_templates()]}
+            elif name == "cotutorial_ask":
+                tpl, score = select_best_template(str(args.get("query") or ""))
+                payload = {"template_id": tpl["id"], "title": tpl["title"], "score": score}
+            elif name == "cotutorial_generate":
+                payload = generate_tutorial(str(args.get("problem") or ""), template_id=args.get("template_id"), lang=str(args.get("lang") or "pl")).to_dict()
+            elif name == "cotutorial_plan":
+                tut, waves = plan_tutorial(str(args.get("target") or ""))
+                payload = {"tutorial": tut.to_dict(), "waves": waves}
+            elif name == "cotutorial_verify":
+                tut, run = verify_tutorial(str(args.get("target") or ""))
+                payload = {"tutorial": tut.to_dict(), "run": run.to_dict()}
+            elif name == "cotutorial_analyze":
+                tut = generate_tutorial(str(args.get("target") or ""), use_llm=False)
+                payload = analyze_blocker(tut, str(args.get("step_id") or ""), args.get("observation") or {})
+            elif name == "cotutorial_twinerd_status":
+                from cotutorial.twinerd_bridge import discover_twinerd_targets
+                payload = discover_twinerd_targets()
+            elif name == "cotutorial_twinerd_guide":
+                from cotutorial.twinerd_bridge import run_twinerd_guide
+                tut, _ = plan_tutorial(str(args.get("target") or ""))
+                payload = run_twinerd_guide(tut, target_id=str(args.get("vm") or "default"))
+            elif name == "cotutorial_twinerd_demo":
+                from cotutorial.twinerd_bridge import run_twinerd_demo
+                tut, _ = plan_tutorial(str(args.get("target") or ""))
+                payload = run_twinerd_demo(tut, target_id=str(args.get("vm") or "default"), connector=str(args.get("connector") or "twinerd"), dry_run=bool(args.get("dry_run", True)))
+            else:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}}
+        except Exception as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]}}
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+def serve_stdio() -> int:
+    for line in sys.stdin:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            req = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}) + "\n")
+            sys.stdout.flush()
+            continue
+        resp = handle_jsonrpc(req)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    return 0

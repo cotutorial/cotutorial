@@ -1,0 +1,22 @@
+{
+  "schema": "wellmanifest.scope/binding/v1",
+  "scope": "scope://cotutorial.com/cotutorial/cotutorial",
+  "service": "service://cotutorial.com/cotutorial/cotutorial/cli",
+  "identity": {
+    "provider": "https://personauth.com",
+    "client_id": "cotutorial-cli",
+    "portal_client_id": "cotutorial-com"
+  },
+  "ecosystem": {
+    "heyasa": true,
+    "tellmesh": "https://tellmesh.com",
+    "oqllm": "https://api.oqllm.com",
+    "twinerd": {
+      "tellmesh_group": "twinerd",
+      "mcp_server": "twinerd-mcp",
+      "kvm_connector": "urirun-connector-kvm",
+      "human_preemption": true,
+      "forbidden_automation": ["passwords", "2fa", "captcha", "owner_app_approval"]
+    }
+  }
+}

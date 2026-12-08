@@ -1,0 +1,323 @@
+"""OQLLM integration bridge (api.oqllm.com + local 127.0.0.1:11437 + Vision + KVM planning)."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from cotutorial import match_intent, redact_secrets
+from cotutorial._compiled import normalize_transcript
+from cotutorial.models import KvmDemoAction, Tutorial, TutorialStep
+
+DEFAULT_OQLLM_API = "https://api.oqllm.com"
+DEFAULT_LOCAL_OQLLM = "http://127.0.0.1:11437"
+
+
+def resolve_oqllm_token() -> Optional[str]:
+    env_key = os.environ.get("OQLLM_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    cfg_dir = Path(os.environ.get("OQLLM_CONFIG_DIR") or (Path.home() / ".config" / "oqllm"))
+    creds_file = cfg_dir / "credentials.json"
+    if creds_file.is_file() and not creds_file.is_symlink():
+        try:
+            data = json.loads(creds_file.read_text(encoding="utf-8"))
+            tok = str(data.get("api_key") or data.get("token") or "").strip()
+            if tok:
+                return tok
+        except Exception:
+            pass
+    return None
+
+
+def resolve_oqllm_base() -> str:
+    return (os.environ.get("OQLLM_API") or DEFAULT_OQLLM_API).rstrip("/")
+
+
+def load_builtin_templates() -> list[Dict[str, Any]]:
+    data_path = Path(__file__).resolve().parent / "data" / "builtin-templates.json"
+    doc = json.loads(data_path.read_text(encoding="utf-8"))
+    return list(doc.get("templates") or [])
+
+
+def get_template(template_id: str) -> Optional[Dict[str, Any]]:
+    for item in load_builtin_templates():
+        if item.get("id") == template_id:
+            return item
+    return None
+
+
+def select_best_template(query: str) -> tuple[Dict[str, Any], float]:
+    templates = load_builtin_templates()
+    entries = [f"{t['id']} {t['title']} {' '.join(t.get('tags') or [])} {t.get('summary', '')}" for t in templates]
+    idx, score = match_intent(query, entries)
+    if idx < 0 or idx >= len(templates):
+        return templates[0], 0.0
+    return templates[idx], score
+
+
+def _chat_completion_json(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    model: Optional[str] = None,
+    timeout: float = 30.0,
+) -> Dict[str, Any]:
+    url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/chat/completions"
+    token = api_key if api_key is not None else resolve_oqllm_token()
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    payload = {
+        "model": model or os.environ.get("OQLLM_MODEL") or "oqlos/system-one-router",
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": redact_secrets(normalize_transcript(user_prompt))},
+        ],
+    }
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    content = data["choices"][0]["message"]["content"]
+    return json.loads(content)
+
+
+def analyze_screen_vision(
+    image_b64: str,
+    prompt: str,
+    *,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    media_type: str = "image/png",
+    timeout: float = 25.0,
+) -> Dict[str, Any]:
+    """Send a captured Twinerd/noVNC desktop frame + redacted prompt to OQLLM /v1/vision/analyze."""
+    url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/vision/analyze"
+    token = api_key if api_key is not None else resolve_oqllm_token()
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    payload = {
+        "image_base64": f"data:{media_type};base64,{image_b64}" if not image_b64.startswith("data:") else image_b64,
+        "prompt": redact_secrets(normalize_transcript(prompt, max_chars=2000)),
+    }
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _is_human_sensitive_step(step: TutorialStep) -> bool:
+    hay = f"{step.id} {step.boundary_code or ''} {step.title} {step.description}".lower()
+    if step.actor == "human":
+        return True
+    return any(tok in hay for tok in ("password", "haslo", "2fa", "totp", "captcha", "turnstile", "lockerless put", "pem", "oauth"))
+
+
+def plan_kvm_demo_actions(
+    step: TutorialStep,
+    *,
+    screenshot_b64: Optional[str] = None,
+    novnc_url: str = "",
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    use_llm: bool = True,
+) -> List[KvmDemoAction]:
+    """Plan bounded KVM connector actions (`kvm://` + `twinerd-mcp`) via OQLLM Vision/POA or deterministic fallback."""
+    if _is_human_sensitive_step(step):
+        links = ", ".join(step.bang_links[:2])
+        msg = f"Human boundary: {step.title}" + (f" ({links})" if links else "")
+        return [
+            KvmDemoAction(
+                step_id=step.id,
+                description=f"Notify human inside noVNC and yield control: {msg}",
+                kvm_uri="kvm://host/screen/query/capture",
+                mcp_tool="desktop_notify",
+                parameters={"title": "cotutorial: Twoja kolej", "message": redact_secrets(msg[:180]), "urgency": "normal"},
+                human_only=True,
+                rationale="Human-only / credential / 2FA / owner approval boundary — AI pauses and releases control.",
+            )
+        ]
+
+    if use_llm and (api_key or resolve_oqllm_token() or base_url):
+        prompt = (
+            f"Given cotutorial step '{step.id}' ({step.title}): {redact_secrets(step.description)}. "
+            "Return JSON {actions:[{description,kvm_uri,mcp_tool,parameters,human_only,rationale}]}. "
+            "Allowed mcp_tool: app_launch,desktop_notify,desktop_observe,desktop_guarded_action,desktop_click,text_insert,keyboard_press. "
+            "Allowed kvm_uri: app://host/desktop/command/launch, kvm://host/cdp/page/command/navigate, "
+            "kvm://host/input/command/click, kvm://host/input/command/type, kvm://host/input/command/key, kvm://host/screen/query/capture. "
+            "Never automate passwords/2FA/CAPTCHA."
+        )
+        try:
+            raw: Dict[str, Any]
+            if screenshot_b64:
+                vis = analyze_screen_vision(screenshot_b64, prompt, base_url=base_url, api_key=api_key)
+                txt = vis.get("analysis") or vis.get("text") or ""
+                raw = vis if isinstance(vis.get("actions"), list) else (json.loads(txt) if isinstance(txt, str) and txt.strip().startswith("{") else {})
+            else:
+                raw = _chat_completion_json("Plan bounded VM KVM demonstration actions as strict JSON.", prompt, base_url=base_url, api_key=api_key)
+            if isinstance(raw.get("actions"), list) and raw["actions"]:
+                return [
+                    KvmDemoAction(
+                        step_id=step.id,
+                        description=str(a.get("description") or step.title),
+                        kvm_uri=str(a.get("kvm_uri") or "kvm://host/screen/query/capture"),
+                        mcp_tool=str(a.get("mcp_tool") or "desktop_observe"),
+                        parameters=dict(a.get("parameters") or {}),
+                        human_only=bool(a.get("human_only", False)),
+                        rationale=str(a.get("rationale") or "oqllm-vision-poa"),
+                    )
+                    for a in raw["actions"][:5]
+                ]
+        except Exception:
+            pass
+
+    actions: List[KvmDemoAction] = [
+        KvmDemoAction(
+            step_id=step.id,
+            description=f"Announce step in noVNC OSD: {step.title}",
+            kvm_uri="kvm://host/screen/query/capture",
+            mcp_tool="desktop_notify",
+            parameters={"title": f"cotutorial: {step.id}", "message": redact_secrets(step.title[:160]), "urgency": "normal"},
+            human_only=False,
+            rationale="OSD guidance in Twinerd VM before KVM action",
+        )
+    ]
+    url = next((u for u in step.bang_links if u.startswith(("https://", "http://", "file://"))), "")
+    if url:
+        actions.append(
+            KvmDemoAction(
+                step_id=step.id,
+                description=f"Open {url} in Twinerd VM embedded browser",
+                kvm_uri="kvm://host/cdp/page/command/navigate",
+                mcp_tool="app_launch",
+                parameters={"command": f"xdg-open {url}"},
+                human_only=False,
+                rationale="Show exact target page inside VM embedded browser",
+            )
+        )
+    else:
+        actions.append(
+            KvmDemoAction(
+                step_id=step.id,
+                description=f"Capture Twinerd VM desktop frame after {step.title}",
+                kvm_uri="kvm://host/screen/query/capture",
+                mcp_tool="desktop_observe",
+                parameters={},
+                human_only=False,
+                rationale="Verify visual VM state via desktop_observe",
+            )
+        )
+    return actions
+
+
+def generate_tutorial(
+    problem: str,
+    *,
+    template_id: Optional[str] = None,
+    transcript: str = "",
+    lang: str = "pl",
+    use_llm: bool = True,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Tutorial:
+    """Generate a validated cotutorial.tutorial/v1 DAG from template or OQLLM."""
+    if template_id:
+        tpl = get_template(template_id)
+        if tpl is None:
+            raise ValueError(f"Unknown tutorial template: {template_id}")
+        return Tutorial.from_dict({**tpl, "generator": "builtin-template"})
+
+    safe_problem = redact_secrets(normalize_transcript(problem, max_chars=4000))
+    safe_transcript = redact_secrets(normalize_transcript(transcript, max_chars=8000)) if transcript else ""
+
+    if use_llm and (api_key or resolve_oqllm_token() or base_url):
+        sys_prompt = (
+            "Generate a JSON object matching schema cotutorial.tutorial/v1 with keys: "
+            "id, title, summary, tags, steps (each step: id, title, actor ('machine'|'human'), "
+            "kind ('read'|'write'|'manual'), description, depends_on, bang_links, bang_commands, boundary_code). "
+            f"Separate machine probes from human-only permission boundaries. Language: {lang}."
+        )
+        user_prompt = f"Problem:\n{safe_problem}\n\nTranscript:\n{safe_transcript}".strip()
+        try:
+            raw = _chat_completion_json(sys_prompt, user_prompt, base_url=base_url, api_key=api_key)
+            if isinstance(raw, dict) and isinstance(raw.get("steps"), list) and raw["steps"]:
+                raw.setdefault("generator", "oqllm")
+                return Tutorial.from_dict(raw)
+        except Exception:
+            pass
+
+    best, score = select_best_template(safe_problem + "\n" + safe_transcript)
+    data = dict(best)
+    if score < 0.25:
+        data = {
+            "id": "custom-operational-triage",
+            "title": f"Operational Runbook: {safe_problem[:72]}",
+            "summary": "Hybrid machine-probe + human-boundary tutorial synthesized from deterministic fallback.",
+            "tags": ["operational", "triage"],
+            "generator": "deterministic-fallback",
+            "steps": [
+                {"id": "step-1-machine-context", "title": "Collect environment & auth readiness", "actor": "machine", "kind": "read",
+                 "description": f"Verify local CLI, PersonAuth, OQLLM and Lockerless status for: {safe_problem}", "probe": {"type": "oqllm_ready"}},
+                {"id": "step-2-human-action", "title": "Perform owner-only permission or configuration action", "actor": "human", "kind": "manual",
+                 "depends_on": ["step-1-machine-context"], "boundary_code": "owner_action_required", "description": safe_problem, "bang_commands": ["cotutorial doctor"]},
+                {"id": "step-3-verify-outcome", "title": "Re-verify operational state after owner action", "actor": "machine", "kind": "read",
+                 "depends_on": ["step-2-human-action"], "description": "Confirm target service and permissions are active.", "probe": {"type": "oqllm_ready"}},
+            ],
+        }
+    else:
+        data["generator"] = f"template-matched(score={score:.2f})"
+    return Tutorial.from_dict(data)
+
+
+def analyze_blocker(
+    tutorial: Tutorial,
+    step_id: str,
+    probe_output: Dict[str, Any],
+    *,
+    lang: str = "pl",
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Analyze a failed probe or human boundary via OQLLM with deterministic fallback."""
+    safe_obs = redact_secrets(json.dumps(probe_output, ensure_ascii=False))
+    step = next((s for s in tutorial.steps if s.id == step_id), None)
+    if api_key or resolve_oqllm_token() or base_url:
+        try:
+            sys_prompt = (
+                "Analyze an operational blocker. Return JSON with keys: "
+                f"root_cause, next_actor ('human'|'machine'), action_summary, bang_links, bang_commands. Language: {lang}."
+            )
+            user_prompt = f"Tutorial: {tutorial.id}\nStep: {step_id}\nObservation: {safe_obs}"
+            res = _chat_completion_json(sys_prompt, user_prompt, base_url=base_url, api_key=api_key)
+            res["source"] = "oqllm"
+            return res
+        except Exception:
+            pass
+
+    return {
+        "source": "deterministic-fallback",
+        "step_id": step_id,
+        "next_actor": "human" if (step and step.actor == "human") or probe_output.get("needs_human") else "machine",
+        "root_cause": probe_output.get("message") or "Step requires prerequisite state or owner authorization.",
+        "action_summary": step.description if step else "Review observation and execute ! commands.",
+        "bang_links": step.bang_links if step else [],
+        "bang_commands": step.bang_commands if step else ["cotutorial doctor"],
+    }
+
+
+def poa_route(query: str, *, base_url: Optional[str] = None, api_key: Optional[str] = None, timeout: float = 10.0) -> Dict[str, Any]:
+    url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/poa/route"
+    token = api_key if api_key is not None else resolve_oqllm_token()
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=json.dumps({"query": redact_secrets(query)}).encode("utf-8"), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))

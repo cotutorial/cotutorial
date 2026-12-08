@@ -1,0 +1,319 @@
+"""Cotutorial CLI — Heyasa ecosystem hybrid human+AI + Twinerd noVNC/KVM tutorial runner."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from cotutorial._compiled import render_tutorial_markdown
+from cotutorial.auth import (
+    DEFAULT_CLIENT_ID,
+    DEFAULT_ISSUER,
+    list_lockerless_metadata,
+    load_credentials,
+    logout,
+    poll_device_token,
+    start_device_flow,
+    verify_userinfo,
+)
+from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
+from cotutorial.oqllm_bridge import (
+    analyze_blocker,
+    generate_tutorial,
+    load_builtin_templates,
+    resolve_oqllm_base,
+    resolve_oqllm_token,
+    select_best_template,
+)
+from cotutorial.runner import format_run_report, plan_tutorial, run_tutorial, serve_stdio, verify_tutorial
+from cotutorial.twinerd_bridge import discover_twinerd_targets, run_twinerd_demo, run_twinerd_guide
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="cotutorial",
+        description="Cotutorial — hybrid human + AI operational tutorial & Twinerd VM noVNC/KVM CLI",
+    )
+    parser.add_argument("--version", "-v", action="store_true", help="Show 3-fact version and native .so verification")
+    sub = parser.add_subparsers(dest="command")
+
+    p_login = sub.add_parser("login", help="Sign in via PersonAuth RFC 8628 Device Grant")
+    p_login.add_argument("--issuer", default=DEFAULT_ISSUER)
+    p_login.add_argument("--client-id", default=DEFAULT_CLIENT_ID)
+    p_login.add_argument("--no-poll", action="store_true", help="Start device flow and print code without polling")
+
+    sub.add_parser("logout", help="Revoke and delete stored PersonAuth credentials")
+    sub.add_parser("whoami", help="Verify and display current PersonAuth identity")
+
+    p_gen = sub.add_parser("generate", help="Generate a hybrid human+AI tutorial via oqllm or template")
+    p_gen.add_argument("problem", nargs="?", default="", help="Operational problem description")
+    p_gen.add_argument("--template", help="Explicit built-in template id")
+    p_gen.add_argument("--transcript-file", help="Path to terminal log/transcript to analyze")
+    p_gen.add_argument("--lang", default="pl")
+    p_gen.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    p_gen.add_argument("--no-llm", action="store_true")
+
+    p_plan = sub.add_parser("plan", help="Compute topological waves for a tutorial")
+    p_plan.add_argument("target")
+    p_plan.add_argument("--json", action="store_true")
+
+    p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
+    p_verify.add_argument("target")
+    p_verify.add_argument("--json", action="store_true")
+
+    p_run = sub.add_parser("run", help="Execute hybrid machine+human tutorial (optionally inside Twinerd VM)")
+    p_run.add_argument("target", nargs="?", default="")
+    p_run.add_argument("--resume", dest="resume_run_id", help="Resume an existing run id")
+    p_run.add_argument("--human-done", action="store_true", help="Mark pending human boundary step completed")
+    p_run.add_argument("--yes", action="store_true", help="Authorize mutating machine steps")
+    p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
+    p_run.add_argument("--twinerd", action="store_true", help="Attach Twinerd VM noVNC guide/demo execution")
+    p_run.add_argument("--twinerd-mode", choices=("guide", "demo"), default="guide")
+    p_run.add_argument("--vm", default="default")
+    p_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
+    p_run.add_argument("--json", action="store_true")
+
+    p_tw = sub.add_parser("twinerd", help="Drive Twinerd VM noVNC embedded browser guides & AI KVM demos")
+    tw_sub = p_tw.add_subparsers(dest="tw_command", required=True)
+    p_tw_status = tw_sub.add_parser("status", help="Discover Twinerd VMs, noVNC URLs, TellMesh & KVM readiness")
+    p_tw_status.add_argument("--json", action="store_true")
+
+    p_tw_guide = tw_sub.add_parser("guide", help="Open tutorial step guide in Twinerd VM embedded browser + OSD")
+    p_tw_guide.add_argument("target")
+    p_tw_guide.add_argument("--vm", default="default")
+    p_tw_guide.add_argument("--no-browser", action="store_true")
+    p_tw_guide.add_argument("--kasm", action="store_true")
+    p_tw_guide.add_argument("--educational", action="store_true")
+    p_tw_guide.add_argument("--json", action="store_true")
+
+    p_tw_demo = tw_sub.add_parser("demo", help="Observe VM, plan KVM actions via OQLLM Vision/POA, and run bounded AI KVM demo")
+    p_tw_demo.add_argument("target")
+    p_tw_demo.add_argument("--vm", default="default")
+    p_tw_demo.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
+    p_tw_demo.add_argument("--yes", action="store_true", help="Authorize guarded input control_acquire in VM")
+    p_tw_demo.add_argument("--dry-run", action="store_true")
+    p_tw_demo.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
+    p_tw_demo.add_argument("--no-llm", action="store_true")
+    p_tw_demo.add_argument("--json", action="store_true")
+
+    p_ana = sub.add_parser("analyze", help="Analyze a failing step or blocker via oqllm.com")
+    p_ana.add_argument("target")
+    p_ana.add_argument("--step", default="")
+    p_ana.add_argument("--json", action="store_true")
+
+    p_tpl = sub.add_parser("templates", help="List built-in operational tutorial templates")
+    p_tpl.add_argument("--json", action="store_true")
+
+    p_ask = sub.add_parser("ask", help="Match a PL/EN request to a tutorial template or API operation")
+    p_ask.add_argument("query")
+    p_ask.add_argument("--json", action="store_true")
+
+    p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / GBNF catalog")
+    p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "gbnf"), default="poa")
+
+    sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
+
+    p_doc = sub.add_parser("doctor", help="Check native .so artifacts, PersonAuth, OQLLM, Lockerless, and Twinerd readiness")
+    p_doc.add_argument("--json", action="store_true")
+
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.version:
+        print(format_version_output())
+        return 0
+    if not args.command:
+        parser.print_help()
+        return 0
+
+    if args.command == "login":
+        flow = start_device_flow(issuer=args.issuer, client_id=args.client_id)
+        print(f"Code: {flow.get('user_code')}")
+        print(f"!{flow.get('verification_uri_complete') or flow.get('verification_uri')}")
+        if args.no_poll:
+            print(json.dumps(flow, indent=2))
+            return 0
+        info = poll_device_token(
+            str(flow["device_code"]), issuer=args.issuer, client_id=args.client_id,
+            interval=int(flow.get("interval") or 5), expires_in=int(flow.get("expires_in") or 600),
+        )
+        print(f"Signed in as {info.get('email')} ({info.get('principal')})")
+        return 0
+
+    if args.command == "logout":
+        print("Logged out." if logout() else "No stored credentials found.")
+        return 0
+
+    if args.command == "whoami":
+        creds = load_credentials()
+        if not creds or not creds.get("access_token"):
+            print("Not signed in. Run: cotutorial login", file=sys.stderr)
+            return 1
+        info = verify_userinfo(str(creds["access_token"]), issuer=str(creds.get("issuer") or DEFAULT_ISSUER), expected_client_id=str(creds.get("client_id") or DEFAULT_CLIENT_ID))
+        print(json.dumps(info, indent=2))
+        return 0
+
+    if args.command == "generate":
+        transcript = Path(args.transcript_file).read_text(encoding="utf-8") if args.transcript_file else ""
+        problem = args.problem or ("Analyze transcript" if transcript else "")
+        if not problem and not args.template:
+            print("Provide a problem string or --template", file=sys.stderr)
+            return 2
+        tut = generate_tutorial(problem, template_id=args.template, transcript=transcript, lang=args.lang, use_llm=not args.no_llm)
+        print(json.dumps(tut.to_dict(), indent=2, ensure_ascii=False) if args.format == "json" else render_tutorial_markdown(tut.to_dict()), end="")
+        return 0
+
+    if args.command == "plan":
+        tut, waves = plan_tutorial(args.target)
+        if args.json:
+            print(json.dumps({"tutorial": tut.to_dict(), "waves": waves}, indent=2, ensure_ascii=False))
+        else:
+            print(f"Tutorial: {tut.id} (plan_hash=sha256:{tut.plan_hash})")
+            for w in waves:
+                print(f"  wave {w['wave']}: [{w['actor']:<7}] {w['id']} -> {w['next_state']}")
+        return 0
+
+    if args.command == "verify":
+        tut, run = verify_tutorial(args.target)
+        print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
+        return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+
+    if args.command == "run":
+        if not args.target and not args.resume_run_id:
+            print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
+            return 2
+        tut, run = run_tutorial(
+            args.target or "", dry_run=args.dry_run, yes=args.yes,
+            grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
+        )
+        tw_res = None
+        if args.twinerd:
+            tw_res = (
+                run_twinerd_demo(tut, target_id=args.vm, connector=args.connector, grant_receipt=args.grant_receipt,
+                                 authorize_input=bool(args.yes and not args.dry_run), dry_run=bool(args.dry_run or not args.yes))
+                if args.twinerd_mode == "demo"
+                else run_twinerd_guide(tut, target_id=args.vm)
+            )
+        if args.json:
+            print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "twinerd": tw_res}, indent=2, ensure_ascii=False))
+        else:
+            print(format_run_report(tut, run))
+            if tw_res:
+                print(f"Twinerd VM noVNC: !{tw_res.get('novnc_url') or tw_res.get('tellmesh_connect_url')}")
+        return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+
+    if args.command == "twinerd":
+        if args.tw_command == "status":
+            st = discover_twinerd_targets()
+            if args.json:
+                print(json.dumps(st, indent=2, ensure_ascii=False))
+            else:
+                print(f"Twinerd available={st['available']} mcp_bin={st['twinerd_mcp_bin']} kvm_connector={st['kvm_connector_available']}")
+                for t in st["targets"]:
+                    print(f"  - target={t['target_id']} source={t['source']} display={t['display']} resolution={t['resolution']}")
+                    if t.get("novnc_url"):
+                        print(f"!{t['novnc_url']}")
+                print(f"!{st['tellmesh_connect_url']}")
+            return 0
+        tut, _ = plan_tutorial(args.target)
+        if args.tw_command == "guide":
+            res = run_twinerd_guide(tut, target_id=args.vm, open_browser=not args.no_browser, use_kasm=args.kasm, educational=args.educational)
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(f"Twinerd Guide ready: tutorial={res['tutorial_id']} osd_sent={res['osd_sent']} browser_launched={res['browser_launched']}")
+                print(f"Guide HTML: {res['guide_html_path']}")
+                for u in res["bang_links"]:
+                    print(f"!{u}")
+            return 0
+        if args.tw_command == "demo":
+            res = run_twinerd_demo(
+                tut, target_id=args.vm, connector=args.connector, grant_receipt=args.grant_receipt,
+                authorize_input=bool(args.yes and not args.dry_run), dry_run=bool(args.dry_run or not args.yes), use_llm=not args.no_llm,
+            )
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(f"Twinerd KVM Demo [{res['status']}] connector={res['connector']} frame_b64={res['captured_frame_bytes']} chars")
+                for i, act in enumerate(res["planned_actions"], 1):
+                    mark = "HUMAN" if act["human_only"] else "KVM  "
+                    print(f"  {i}. [{mark}] {act['kvm_uri']} ({act['mcp_tool']}) -> {act['description']}")
+                for u in res["bang_links"]:
+                    print(f"!{u}")
+                for c in res["bang_commands"]:
+                    print(f"!{c}")
+            return 0 if res["status"] in ("completed", "preview_ready") else 2
+
+    if args.command == "analyze":
+        tut, run = verify_tutorial(args.target)
+        step_id = args.step or next((k for k, v in run.step_results.items() if v.get("status") != "passed"), tut.steps[0].id)
+        res = analyze_blocker(tut, step_id, run.step_results.get(step_id) or {})
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"[{res.get('source')}] next_actor={res.get('next_actor')}: {res.get('root_cause')}")
+            for lnk in res.get("bang_links") or []:
+                print(f"!{lnk}")
+            for cmd in res.get("bang_commands") or []:
+                print(f"!{cmd}")
+        return 0
+
+    if args.command == "templates":
+        tpls = load_builtin_templates()
+        if args.json:
+            print(json.dumps({"templates": tpls}, indent=2, ensure_ascii=False))
+        else:
+            for t in tpls:
+                print(f"  {t['id']:<34} {t['title']}")
+        return 0
+
+    if args.command == "ask":
+        tpl, score = select_best_template(args.query)
+        out = {"query": args.query, "matched_template": tpl["id"], "title": tpl["title"], "score": round(score, 3)}
+        print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else f"{tpl['id']} (score={score:.2f}): {tpl['title']}\nRun: cotutorial verify {tpl['id']}")
+        return 0
+
+    if args.command == "catalog":
+        if args.format == "gbnf":
+            print(get_gbnf_grammar(), end="")
+        elif args.format == "nl-api":
+            print(json.dumps(get_api_registry(), indent=2, ensure_ascii=False))
+        else:
+            print(json.dumps({"operations": get_poa_operations()}, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "mcp":
+        return serve_stdio()
+
+    if args.command == "doctor":
+        vinfo, creds, lockerless, tw = probe_version(), load_credentials(), list_lockerless_metadata(), discover_twinerd_targets()
+        report = {
+            "version": vinfo,
+            "personauth": {"logged_in": bool(creds and creds.get("access_token")), "email": (creds or {}).get("email")},
+            "oqllm": {"base": resolve_oqllm_base(), "token_configured": bool(resolve_oqllm_token())},
+            "lockerless": {"available": lockerless.get("available"), "entry_count": len(lockerless.get("entries", []))},
+            "twinerd": {"available": tw.get("available"), "targets": len(tw.get("targets", [])), "kvm_connector": tw.get("kvm_connector_available")},
+        }
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(format_version_output())
+            print(f"PersonAuth: logged_in={report['personauth']['logged_in']} email={report['personauth']['email']}")
+            print(f"OQLLM: base={report['oqllm']['base']} token_configured={report['oqllm']['token_configured']}")
+            print(f"Lockerless: available={report['lockerless']['available']} entries={report['lockerless']['entry_count']}")
+            print(f"Twinerd: available={report['twinerd']['available']} targets={report['twinerd']['targets']} kvm_connector={report['twinerd']['kvm_connector']}")
+        return 0 if vinfo["native"].get("mode") != "error" else 1
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
