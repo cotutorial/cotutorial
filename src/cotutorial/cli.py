@@ -36,6 +36,7 @@ from cotutorial.secret_relay import (
     build_browser_clone_plan,
     build_seal_clipboard_plan,
     build_service_share_plan,
+    build_tellmesh_zero_token_connect_plan,
     create_ephemeral_secret_relay,
     execute_browser_clone_snapshot,
     execute_seal_clipboard,
@@ -184,6 +185,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_share.add_argument("--vm", default="default")
     p_tw_share.add_argument("--device-id", default="")
     p_tw_share.add_argument("--json", action="store_true")
+
+    p_tw_zt = tw_sub.add_parser("zero-token-connect", help="Generate TellMesh -> Lockerless -> OQLLM zero-token URL & probe readiness")
+    p_tw_zt.add_argument("--device-id", default="linux-711b")
+    p_tw_zt.add_argument("--entry", default="tellmesh-oqllm-cli")
+    p_tw_zt.add_argument("--group", default="twinerd")
+    p_tw_zt.add_argument("--check", action="store_true", help="Probe PersonAuth, Lockerless metadata, and OQLLM Vault/models readiness")
+    p_tw_zt.add_argument("--json", action="store_true")
 
     p_tw_inject = tw_sub.add_parser("vm-inject", help="Inside VM: open single-use Lockerless share from stdin & inject via CDP or auto-wiping clipboard")
     p_tw_inject.add_argument("--from-stdin", action="store_true", help="Read Lockerless share token from stdin")
@@ -413,7 +421,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         print(f"!{t['novnc_url']}")
                 print(f"!{st['tellmesh_connect_url']}")
             return 0
-        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service", "vm-inject", "workspace", "launch-browser"):
+        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
             tut = None
         else:
             tut, _ = plan_tutorial(args.target)
@@ -507,6 +515,26 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"  [Infra Plane / Bootstrap]   !{res['infrastructure_plane']['bootstrap_llm_command']}")
                 for cmd in res["agent_binding"]["commands"]:
                     print(f"  [Agent Binding]             !{cmd}")
+            return 0
+        if args.tw_command == "zero-token-connect":
+            res = build_tellmesh_zero_token_connect_plan(
+                device_id=args.device_id,
+                entry_name=args.entry,
+                group=args.group,
+                check=bool(args.check),
+            )
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(f"TellMesh -> Lockerless -> OQLLM Zero-Token Connect (device={res['device_id']}, entry={res['entry_name']}):")
+                print(f"!{res['connect_url']}")
+                print(f"!{res['pregrant_url']}")
+                print(f"!{res['verify_command']}")
+                if res.get("probes", {}).get("checked"):
+                    lk = res["probes"].get("lockerless", {})
+                    oq = res["probes"].get("oqllm", {})
+                    print(f"  [Lockerless] available={lk.get('available')} entry_present={lk.get('entry_present')} fields={lk.get('entry_fields')}")
+                    print(f"  [OQLLM]      vault_api={oq.get('vault_endpoint_available')} private_bound={oq.get('private_tellmesh_bound')} global_mode={oq.get('global_tellmesh_mode')} twinerd_agy={oq.get('twinerd_agy_model_visible')}")
             return 0
         if args.tw_command == "vm-inject":
             share_tok = read_secret_from_stdin_or_prompt(

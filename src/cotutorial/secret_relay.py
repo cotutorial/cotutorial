@@ -631,6 +631,14 @@ def build_service_share_plan(
         ]
         agent_note = f"Injects scoped OQLLM token & OPENAI_BASE_URL into {agent} without revealing upstream provider keys."
 
+    zt_plan = build_tellmesh_zero_token_connect_plan(
+        device_id=dev_id,
+        entry_name="tellmesh-oqllm-cli",
+        group="twinerd",
+        lockerless_base=DEFAULT_LOCKERLESS_BASE,
+        tellmesh_base=DEFAULT_TELLMESH_BASE,
+        check=False,
+    )
     return {
         "schema": "cotutorial.service-share-plan/v1",
         "service": service,
@@ -648,6 +656,7 @@ def build_service_share_plan(
             "provider": "tellmesh",
             "twinerd_connect_url": f"{DEFAULT_TELLMESH_BASE}/login/connect.html?portal=user-cotutorial-com&scope=resources&ttl=7d&group=twinerd",
             "oqllm_connect_url": f"{DEFAULT_TELLMESH_BASE}/login/connect.html?portal=user-cotutorial-com&scope=resources&ttl=7d&group=oqllm",
+            "zero_token_connect_url": zt_plan["connect_url"],
             "bootstrap_llm_command": f"lockerless ssh bootstrap-llm {dev_id} --device-id {dev_id}",
         },
         "agent_binding": {
@@ -655,6 +664,110 @@ def build_service_share_plan(
             "commands": agent_commands,
             "note": agent_note,
         },
+    }
+
+
+def _http_get_json_safe(url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 6.0) -> Optional[Dict[str, Any]]:
+    req = urllib.request.Request(url, headers={"Accept": "application/json", **(headers or {})}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if 200 <= resp.status < 300:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+    return None
+
+
+def build_tellmesh_zero_token_connect_plan(
+    *,
+    device_id: str = "linux-711b",
+    entry_name: str = "tellmesh-oqllm-cli",
+    group: str = "twinerd",
+    scope: str = "update",
+    ttl: str = "30d",
+    tellmesh_base: str = DEFAULT_TELLMESH_BASE,
+    lockerless_base: str = DEFAULT_LOCKERLESS_BASE,
+    oqllm_portal: str = "https://user.oqllm.com/",
+    oqllm_api_base: str = "https://api.oqllm.com",
+    check: bool = True,
+) -> Dict[str, Any]:
+    """Plan & optionally probe the zero-manual-token TellMesh -> Lockerless -> OQLLM -> Twinerd workflow."""
+    clean_dev = re.sub(r"[^A-Za-z0-9_-]", "", (device_id or "linux-711b").strip()) or "linux-711b"
+    clean_entry = re.sub(r"[^A-Za-z0-9._:-]", "-", (entry_name or "tellmesh-oqllm-cli").strip()) or "tellmesh-oqllm-cli"
+    clean_group = re.sub(r"[^a-z0-9._-]", "", (group or "twinerd").strip().lower()) or "twinerd"
+    tm_base = (_validate_origin(tellmesh_base) or DEFAULT_TELLMESH_BASE).rstrip("/")
+    lk_base = (_validate_origin(lockerless_base) or DEFAULT_LOCKERLESS_BASE).rstrip("/")
+    oq_portal = (oqllm_portal or "https://user.oqllm.com/").strip()
+    oq_api = (_validate_origin(oqllm_api_base) or "https://api.oqllm.com").rstrip("/")
+
+    connect_q = urllib.parse.urlencode({
+        "portal": "user-oqllm-com",
+        "device": clean_dev,
+        "scope": scope if scope in ("read", "update", "control", "resources") else "update",
+        "ttl": ttl or "30d",
+        "group": clean_group,
+        "save_to": "lockerless",
+        "lockerless_entry": clean_entry,
+        "auto_redirect": "1",
+        "return_to": oq_portal,
+    })
+    pregrant_q = urllib.parse.urlencode({
+        "pregrant_uri": f"proc://device/{clean_dev}/{clean_group}/*",
+        "pregrant_principal": "portal:user-oqllm-com",
+        "pregrant_kind": "device",
+        "pregrant_effect": "read",
+        "pregrant_ttl": "86400",
+    })
+    connect_url = f"{tm_base}/login/connect.html?{connect_q}"
+    pregrant_url = f"{tm_base}/login/permissions.html?{pregrant_q}"
+
+    probes: Dict[str, Any] = {"checked": bool(check)}
+    if check:
+        from cotutorial.auth import list_lockerless_metadata, load_credentials
+        from cotutorial.oqllm_bridge import resolve_oqllm_token
+
+        pa_creds = load_credentials() or {}
+        vault = list_lockerless_metadata()
+        entries = vault.get("entries") or []
+        entry_match = next((e for e in entries if e.get("name") == clean_entry), None)
+        probes["personauth"] = {"logged_in": bool(pa_creds.get("access_token")), "email": pa_creds.get("email") or ""}
+        probes["lockerless"] = {
+            "available": bool(vault.get("available")),
+            "base": lk_base,
+            "entry_name": clean_entry,
+            "entry_present": entry_match is not None,
+            "entry_fields": (entry_match or {}).get("fields") or [],
+        }
+        oq_tok = resolve_oqllm_token()
+        vault_state: Dict[str, Any] = {"oqllm_token_configured": bool(oq_tok)}
+        if oq_tok:
+            vjson = _http_get_json_safe(f"{oq_api}/v1/mesh/?action=vault", headers={"X-API-Key": oq_tok})
+            if isinstance(vjson, dict) and isinstance(vjson.get("vault"), dict):
+                priv = vjson["vault"].get("private") or []
+                glob = (vjson["vault"].get("global") or {}).get("tellmesh_cli") or {}
+                vault_state["vault_endpoint_available"] = True
+                vault_state["private_tellmesh_bound"] = any(isinstance(b, dict) and b.get("purpose") == "tellmesh_cli" for b in priv)
+                vault_state["global_tellmesh_mode"] = glob.get("mode") or "none"
+            else:
+                vault_state["vault_endpoint_available"] = False
+            mjson = _http_get_json_safe(f"{oq_api}/v1/models", headers={"X-API-Key": oq_tok})
+            if isinstance(mjson, dict) and isinstance(mjson.get("data"), list):
+                expected_model = f"twinerd/{clean_dev}/agy"
+                model_ids = [str(m.get("id") or "") for m in mjson["data"] if isinstance(m, dict)]
+                vault_state["twinerd_agy_model_visible"] = expected_model in model_ids
+        probes["oqllm"] = vault_state
+
+    return {
+        "schema": "cotutorial.tellmesh-lockerless-zero-token/v1",
+        "device_id": clean_dev,
+        "entry_name": clean_entry,
+        "group": clean_group,
+        "connect_url": connect_url,
+        "pregrant_url": pregrant_url,
+        "oqllm_portal_url": oq_portal,
+        "probes": probes,
+        "verify_command": f"cotutorial twinerd zero-token-connect --device-id {clean_dev} --entry {clean_entry} --check",
     }
 
 

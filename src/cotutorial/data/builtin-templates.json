@@ -365,6 +365,70 @@
           ]
         }
       ]
+    },
+    {
+      "id": "tellmesh-lockerless-oqllm-twinerd",
+      "title": "Zero-Token TellMesh -> Lockerless -> OQLLM -> Twinerd AGY Setup",
+      "summary": "Uses a single PersonAuth account across tellmesh.com, lockerless.com, and user.oqllm.com so clicking one TellMesh URL seals OQLLM_TELLMESH_CLI_TOKEN directly into Lockerless and lets oqllm lease it privately for Twinerd agy without manual tokens.",
+      "tags": ["tellmesh", "lockerless", "oqllm", "twinerd", "agy", "personauth", "zero-token", "vault", "token"],
+      "steps": [
+        {
+          "id": "step-1-personauth-sso-check",
+          "title": "Verify PersonAuth session for TellMesh, Lockerless, and OQLLM",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [],
+          "description": "Confirms the shared PersonAuth identity is active locally.",
+          "probe": {"type": "personauth_device_probe"},
+          "bang_commands": ["cotutorial whoami", "cotutorial doctor"]
+        },
+        {
+          "id": "step-2-probe-twinerd-vm",
+          "title": "Confirm Twinerd VM & agy node procedure availability",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-1-personauth-sso-check"],
+          "description": "Verifies active Twinerd noVNC targets and host connector readiness.",
+          "probe": {"type": "twinerd_vm_probe"},
+          "bang_commands": ["cotutorial twinerd status"]
+        },
+        {
+          "id": "step-3-human-tellmesh-to-lockerless-url",
+          "title": "Click TellMesh -> Lockerless URL & confirm pre-grant",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-2-probe-twinerd-vm"],
+          "boundary_code": "tellmesh_lockerless_zero_token_connect",
+          "description": "Open the prefilled TellMesh URL, confirm token issuance directly into Lockerless (tellmesh-oqllm-cli), confirm saving + lk_svc_ creation on Lockerless to return to user.oqllm.com, and approve Twinerd pre-grant.",
+          "bang_links": [
+            "https://tellmesh.com/login/connect.html?portal=user-oqllm-com&device=linux-711b&scope=update&ttl=30d&group=twinerd&save_to=lockerless&lockerless_entry=tellmesh-oqllm-cli&auto_redirect=1&return_to=https%3A%2F%2Fuser.oqllm.com%2F",
+            "https://tellmesh.com/login/permissions.html?pregrant_uri=proc%3A%2F%2Fdevice%2Flinux-711b%2Ftwinerd%2F*&pregrant_principal=portal%3Auser-oqllm-com&pregrant_kind=device&pregrant_effect=read&pregrant_ttl=86400"
+          ],
+          "bang_commands": [
+            "cotutorial twinerd zero-token-connect --device-id linux-711b --entry tellmesh-oqllm-cli --check"
+          ]
+        },
+        {
+          "id": "step-4-probe-lockerless-tellmesh-entry",
+          "title": "Verify tellmesh-oqllm-cli secret exists in Lockerless",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-3-human-tellmesh-to-lockerless-url"],
+          "description": "Metadata-only check that Lockerless holds tellmesh-oqllm-cli (field=token) without revealing values.",
+          "probe": {"type": "lockerless_entry_exists", "entry_name": "tellmesh-oqllm-cli", "required_fields": ["token"]},
+          "bang_commands": ["lockerless list"]
+        },
+        {
+          "id": "step-5-verify-oqllm-twinerd-ready",
+          "title": "Verify OQLLM Vault binding and Twinerd agy model readiness",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-4-probe-lockerless-tellmesh-entry"],
+          "description": "Checks OQLLM API readiness, Vault lease status, and twinerd/linux-711b/agy visibility.",
+          "probe": {"type": "oqllm_ready"},
+          "bang_commands": ["cotutorial twinerd zero-token-connect --device-id linux-711b --check"]
+        }
+      ]
     }
   ]
 }
