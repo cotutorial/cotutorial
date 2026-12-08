@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cotutorial import redact_secrets
 
-CONTRACT_VERSION = "0.6.0"
+CONTRACT_VERSION = "0.7.0"
 NL_API_SCHEMA = "wellmanifest.nl-api-llm/api-manifest/v1"
 API_REGISTRY_SCHEMA = "wellmanifest.api-registry/v1"
 
