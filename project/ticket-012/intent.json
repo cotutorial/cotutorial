@@ -1,0 +1,29 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-012",
+  "summary": "Add urirun Acceptance Gate, DecisionLoop, live urtlog mirror, resume, and CLI integration",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-012/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/oqllm_bridge.py",
+    "src/cotutorial/uribus_runtime.py",
+    "src/cotutorial/urirun_gate.py",
+    "tests/test_uribus_runtime.py",
+    "tests/test_urirun_gate.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

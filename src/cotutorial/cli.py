@@ -40,7 +40,8 @@ from cotutorial.secret_relay import (
     read_secret_from_stdin_or_prompt,
     vm_inject_secret_from_share,
 )
-from cotutorial.twinerd_bridge import discover_twinerd_targets, run_twinerd_demo, run_twinerd_guide
+from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp, run_twinerd_demo, run_twinerd_guide
+from cotutorial.uribus_runtime import emit_tutorial_uribus_jsonl, execute_tutorial_uribus
 from cotutorial.workspace_server import create_workspace_server
 
 
@@ -84,6 +85,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_plan = sub.add_parser("plan", help="Compute topological waves for a tutorial")
     p_plan.add_argument("target")
+    p_plan.add_argument("--emit-uribus", default="", help="Write 5-mode UriBus JSONL output to PATH")
+    p_plan.add_argument("--uribus-mode", choices=("template", "plan"), default="template")
     p_plan.add_argument("--json", action="store_true")
 
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
@@ -97,6 +100,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--yes", action="store_true", help="Authorize mutating machine steps")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
+    p_run.add_argument("--executor", choices=("standard", "uribus"), default="standard")
+    p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
+    p_run.add_argument("--cdp-port", type=int, default=9222)
     p_run.add_argument("--twinerd", action="store_true", help="Attach Twinerd VM noVNC guide/demo execution")
     p_run.add_argument("--twinerd-mode", choices=("guide", "demo"), default="guide")
     p_run.add_argument("--vm", default="default")
@@ -180,6 +186,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_ws.add_argument("--check", action="store_true", help="Verify server binding & CSRF initialization and exit")
     p_tw_ws.add_argument("--json", action="store_true")
 
+    p_tw_launch = tw_sub.add_parser("launch-browser", help="Launch cloned VM Chrome with --remote-debugging-port for CDP control")
+    p_tw_launch.add_argument("--vm", default="default")
+    p_tw_launch.add_argument("--snapshot", default=None)
+    p_tw_launch.add_argument("--url", default="about:blank")
+    p_tw_launch.add_argument("--cdp-port", type=int, default=9222)
+    p_tw_launch.add_argument("--display", default=None)
+    p_tw_launch.add_argument("--execute", action="store_true")
+    p_tw_launch.add_argument("--json", action="store_true")
+
     p_ana = sub.add_parser("analyze", help="Analyze a failing step or blocker via oqllm.com")
     p_ana.add_argument("target")
     p_ana.add_argument("--step", default="")
@@ -253,12 +268,20 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "plan":
         tut, waves = plan_tutorial(args.target)
+        emit_meta = None
+        if args.emit_uribus:
+            emit_meta = emit_tutorial_uribus_jsonl(tut, Path(args.emit_uribus), mode=args.uribus_mode)
         if args.json:
-            print(json.dumps({"tutorial": tut.to_dict(), "waves": waves}, indent=2, ensure_ascii=False))
+            payload = {"tutorial": tut.to_dict(), "waves": waves}
+            if emit_meta is not None:
+                payload["uribus_emit"] = emit_meta
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
             print(f"Tutorial: {tut.id} (plan_hash=sha256:{tut.plan_hash})")
             for w in waves:
                 print(f"  wave {w['wave']}: [{w['actor']:<7}] {w['id']} -> {w['next_state']}")
+            if emit_meta is not None:
+                print(f"UriBus JSONL emitted ({emit_meta['mode']}): {emit_meta['path']} ({emit_meta['event_count']} events)")
         return 0
 
     if args.command == "verify":
@@ -270,6 +293,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not args.target and not args.resume_run_id:
             print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
             return 2
+        if args.executor == "uribus":
+            tut_obj = None if args.resume_run_id else generate_tutorial(args.target, template_id=args.target if args.target in {t["id"] for t in load_builtin_templates()} else None)
+            log_path = Path(args.uribus_log) if args.uribus_log else (Path.home() / ".config" / "cotutorial" / "runs" / f"{args.resume_run_id or args.target}.uribus.jsonl")
+            tut, run, uribus_summary = execute_tutorial_uribus(
+                tut_obj,
+                uribus_path=log_path,
+                vm=args.vm,
+                cdp_port=args.cdp_port,
+                dry_run=args.dry_run,
+                yes=args.yes,
+                grant_receipt=args.grant_receipt,
+                resume_run_id=args.resume_run_id,
+                mark_human_done=args.human_done,
+            )
+            if args.json:
+                print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}, indent=2, ensure_ascii=False))
+            else:
+                print(format_run_report(tut, run))
+                print(f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})")
+            return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         tut, run = run_tutorial(
             args.target or "", dry_run=args.dry_run, yes=args.yes,
             grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
@@ -303,7 +346,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         print(f"!{t['novnc_url']}")
                 print(f"!{st['tellmesh_connect_url']}")
             return 0
-        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service", "vm-inject", "workspace"):
+        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service", "vm-inject", "workspace", "launch-browser"):
             tut = None
         else:
             tut, _ = plan_tutorial(args.target)
@@ -432,6 +475,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 srv.serve_forever()
             except KeyboardInterrupt:
                 srv.server_close()
+            return 0
+        if args.tw_command == "launch-browser":
+            res = launch_vm_browser_with_cdp(
+                vm=args.vm, snapshot_dir=args.snapshot, url=args.url,
+                cdp_port=args.cdp_port, display=args.display, execute=bool(args.execute),
+            )
+            print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"{res['status']}: {res['command']}")
             return 0
 
     if args.command == "analyze":

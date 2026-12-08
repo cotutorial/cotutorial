@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -21,9 +22,10 @@ from cotutorial._compiled import reduce_run_state
 from cotutorial.auth import build_tellmesh_permission_url, verify_grant_receipt
 from cotutorial.models import Tutorial, TutorialRun, TutorialStep
 from cotutorial.oqllm_bridge import generate_tutorial, resolve_oqllm_base
-from cotutorial.runner import execute_read_probe, save_run
+from cotutorial.runner import execute_read_probe, load_run, save_run
 from cotutorial.secret_relay import build_browser_clone_plan, execute_browser_clone_snapshot
 from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp
+from cotutorial.urirun_gate import evaluate_urirun_acceptance, mirror_records_to_urtlog
 
 URTLOG_RECORD_SCHEMA = "uritime.urtlog.record/v2"
 DSL_KIND_PREFIXES = {
@@ -447,6 +449,21 @@ def dispatch_uri_action(
 
     if scheme == "browser" and host == "cdp":
         target_url = str(payload.get("url") or "about:blank")
+        if path.endswith("/tabs"):
+            if dry_run or not yes:
+                return {
+                    "status": "planned",
+                    "uri": uri_raw,
+                    "result": {"cdp_url": f"http://127.0.0.1:{int(cdp_port)}"},
+                    "message": f"Planned browser://cdp tabs query on :{cdp_port}",
+                }
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{int(cdp_port)}/json/list", timeout=2.0) as resp:
+                    tabs = json.loads(resp.read().decode("utf-8"))
+                summary_tabs = [{"title": t.get("title"), "url": t.get("url")} for t in (tabs if isinstance(tabs, list) else [])]
+                return {"status": "passed", "uri": uri_raw, "result": {"tabs": summary_tabs}, "message": f"CDP tabs: {len(summary_tabs)}"}
+            except Exception as exc:
+                return {"status": "degraded", "uri": str(action.get("fallback_uri") or uri_raw), "result": {"error": str(exc)}, "message": f"CDP /json/list failed on :{cdp_port}"}
         if dry_run or not yes:
             return {
                 "status": "planned",
@@ -464,6 +481,28 @@ def dispatch_uri_action(
             "fallback_uri": action.get("fallback_uri"),
             "result": cdp_info,
             "message": f"CDP unreachable on :{cdp_port}; fallback suggested: {action.get('fallback_uri') or 'browser://kvm/page/command/navigate'}",
+        }
+
+    if scheme in {"subactor", "org"}:
+        urirun_host = os.environ.get("URIRUN_HOST_URL", "").strip().rstrip("/")
+        if urirun_host and yes and not dry_run:
+            try:
+                req = urllib.request.Request(
+                    f"{urirun_host}/run",
+                    data=json.dumps({"uri": uri_raw, "payload": payload}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5.0) as resp:
+                    out_body = json.loads(redact_secrets(resp.read().decode("utf-8")))
+                return {"status": "passed", "uri": uri_raw, "result": out_body, "message": f"Dispatched {uri_raw} via {urirun_host}"}
+            except Exception as exc:
+                return {"status": "failed", "uri": uri_raw, "message": f"urirun dispatch failed: {exc}"}
+        return {
+            "status": "planned",
+            "uri": uri_raw,
+            "result": {"urirun_uri": uri_raw, "urirun_host": urirun_host or "not-configured"},
+            "message": f"Planned {scheme}:// dispatch via urirun ({uri_raw})",
         }
 
     if scheme in {"browser", "kvm"}:
@@ -492,7 +531,7 @@ def dispatch_uri_action(
 
 
 def execute_tutorial_uribus(
-    tut: Tutorial,
+    tut: Optional[Tutorial],
     *,
     uribus_path: Path,
     vm: str = "default",
@@ -500,18 +539,64 @@ def execute_tutorial_uribus(
     dry_run: bool = False,
     yes: bool = False,
     grant_receipt: Optional[str] = None,
+    resume_run_id: Optional[str] = None,
     mark_human_done: bool = False,
 ) -> Tuple[Tutorial, TutorialRun, Dict[str, Any]]:
-    """Run a Tutorial step-by-step via UriBus, emitting live TEMPLATE->PLAN->SENSOR->TRIGGER->LOG records."""
+    """Run a Tutorial step-by-step via UriBus with urirun acceptance gate, resume, and live urtlog mirror."""
     import secrets as py_secrets
 
-    waves = tut.validate()
-    step_map: Dict[str, TutorialStep] = {s.id: s for s in tut.steps}
-    run_id = f"run_{tut.id}_{py_secrets.token_hex(4)}"
+    if resume_run_id:
+        tut, existing_run = load_run(resume_run_id)
+        step_results: Dict[str, Dict[str, Any]] = dict(existing_run.step_results)
+        run_id = existing_run.run_id
+        emit_append = True
+    else:
+        if tut is None:
+            raise ValueError("Provide a Tutorial or resume_run_id")
+        step_results = {}
+        run_id = f"run_{tut.id}_{py_secrets.token_hex(4)}"
+        emit_append = False
 
-    emit_meta = emit_tutorial_uribus_jsonl(tut, uribus_path, mode="plan", device_id=vm, run_id=run_id, append=False)
+    waves = tut.validate()
+    gate = evaluate_urirun_acceptance(tut)
+    if not gate["accepted"]:
+        block_rec = build_uribus_record(
+            kind="log",
+            uri=f"urifix://host/chain/command/repair",
+            status="failed",
+            summary=f"urirun Acceptance Gate blocked {tut.id}: {len(gate['violations'])} violation(s)",
+            run_id=run_id,
+            metadata={"decision_loop": gate},
+        )
+        _append_jsonl(uribus_path, [block_rec], append=emit_append)
+        blocked_run = TutorialRun(
+            run_id=run_id,
+            tutorial_id=tut.id,
+            plan_hash=tut.plan_hash,
+            overall_status="blocked",
+            step_results=step_results,
+            waves=waves,
+        )
+        save_run(blocked_run, tut)
+        return tut, blocked_run, {
+            "schema": "cotutorial.uribus-run/v1",
+            "run_id": run_id,
+            "tutorial_id": tut.id,
+            "overall_status": "blocked",
+            "decision_loop": gate,
+            "uribus_path": str(uribus_path),
+            "emitted_plan_events": 0,
+            "appended_live_events": 1,
+            "urtlog_mirror": mirror_records_to_urtlog([block_rec]),
+        }
+
+    step_map: Dict[str, TutorialStep] = {s.id: s for s in tut.steps}
+    emit_meta = (
+        {"event_count": 0}
+        if (emit_append and uribus_path.exists())
+        else emit_tutorial_uribus_jsonl(tut, uribus_path, mode="plan", device_id=vm, run_id=run_id, append=emit_append)
+    )
     live_events: List[Dict[str, Any]] = []
-    step_results: Dict[str, Dict[str, Any]] = {}
 
     if mark_human_done:
         for s in tut.steps:
@@ -639,6 +724,8 @@ def execute_tutorial_uribus(
         )
 
     appended = _append_jsonl(uribus_path, live_events, append=True)
+    all_rows = [json.loads(line) for line in uribus_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    mirror_res = mirror_records_to_urtlog(all_rows)
     reduced = reduce_run_state(tut.to_dict(), step_results)
     run = TutorialRun(
         run_id=run_id,
@@ -654,9 +741,11 @@ def execute_tutorial_uribus(
         "run_id": run_id,
         "tutorial_id": tut.id,
         "overall_status": run.overall_status,
+        "decision_loop": gate,
         "uribus_path": str(uribus_path),
         "emitted_plan_events": emit_meta["event_count"],
         "appended_live_events": appended,
+        "urtlog_mirror": mirror_res,
     }
     return tut, run, summary
 
@@ -672,7 +761,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_emit.add_argument("--device", default=None)
 
     p_run = sub.add_parser("run", help="Execute Tutorial via UriBus dispatcher")
-    p_run.add_argument("target", help="Template ID or scenario JSON path")
+    p_run.add_argument("target", nargs="?", default="", help="Template ID or scenario JSON path")
+    p_run.add_argument("--resume", dest="resume_run_id", default=None, help="Resume existing run id")
     p_run.add_argument("--uribus-log", required=True, type=Path, help="Append/write UriBus JSONL log")
     p_run.add_argument("--vm", default="default")
     p_run.add_argument("--cdp-port", type=int, default=9222)
@@ -697,11 +787,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(emit_tutorial_uribus_jsonl(tut, args.out, mode=args.mode, device_id=args.device), indent=2, ensure_ascii=False))
         return 0
     if args.cmd == "run":
-        tpath = Path(args.target)
-        tut = Tutorial.from_dict(json.loads(tpath.read_text(encoding="utf-8"))) if tpath.is_file() else generate_tutorial(args.target, template_id=args.target, use_llm=False)
+        if not args.target and not args.resume_run_id:
+            print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
+            return 2
+        tut_obj = None
+        if not args.resume_run_id:
+            tpath = Path(args.target)
+            tut_obj = Tutorial.from_dict(json.loads(tpath.read_text(encoding="utf-8"))) if tpath.is_file() else generate_tutorial(args.target, template_id=args.target, use_llm=False)
         _tut, run, summary = execute_tutorial_uribus(
-            tut, uribus_path=args.uribus_log, vm=args.vm, cdp_port=args.cdp_port,
-            dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant, mark_human_done=args.human_done,
+            tut_obj, uribus_path=args.uribus_log, vm=args.vm, cdp_port=args.cdp_port,
+            dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant,
+            resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
         )
         print(json.dumps({**summary, "step_results": run.step_results}, indent=2, ensure_ascii=False))
         return 0

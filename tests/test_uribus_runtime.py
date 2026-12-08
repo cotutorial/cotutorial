@@ -130,3 +130,35 @@ def test_launch_vm_browser_with_cdp_plan_and_module_cli(tmp_path: Path, capsys) 
     )
     payload = json.loads(proc.stdout)
     assert payload["schema"] == "cotutorial.uribus-run/v1"
+
+
+def test_cli_plan_emit_uribus_run_resume_and_twinerd_launch_browser(tmp_path: Path, monkeypatch, capsys) -> None:
+    from cotutorial.cli import main as cotutorial_cli_main
+
+    monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "cli-runs"))
+    monkeypatch.setattr(
+        "cotutorial.uribus_runtime.discover_twinerd_targets",
+        lambda: {"available": True, "targets": [{"target_id": "default", "novnc_url": "http://127.0.0.1:40401/vnc.html"}]},
+    )
+
+    emit_file = tmp_path / "cli-plan.uribus.jsonl"
+    assert cotutorial_cli_main(["plan", "tellmesh-jetson-orin-to-oqllm", "--emit-uribus", str(emit_file), "--uribus-mode", "template", "--json"]) == 0
+    plan_out = json.loads(capsys.readouterr().out)
+    assert plan_out["uribus_emit"]["mode"] == "template"
+    assert emit_file.is_file()
+
+    run_log = tmp_path / "cli-run.uribus.jsonl"
+    rc1 = cotutorial_cli_main(["run", "tellmesh-jetson-orin-to-oqllm", "--executor", "uribus", "--uribus-log", str(run_log), "--dry-run", "--json"])
+    assert rc1 == 2  # paused awaiting human boundary step-3
+    run1_out = json.loads(capsys.readouterr().out)
+    run_id = run1_out["run"]["run_id"]
+    assert run1_out["uribus"]["decision_loop"]["accepted"] is True
+
+    rc2 = cotutorial_cli_main(["run", "--executor", "uribus", "--resume", run_id, "--human-done", "--uribus-log", str(run_log), "--dry-run", "--json"])
+    assert rc2 == 0
+    run2_out = json.loads(capsys.readouterr().out)
+    assert run2_out["run"]["overall_status"] == "completed"
+
+    assert cotutorial_cli_main(["twinerd", "launch-browser", "--vm", "default", "--cdp-port", "9222", "--json"]) == 0
+    lb_out = json.loads(capsys.readouterr().out)
+    assert "--remote-debugging-port=9222" in lb_out["command"]
