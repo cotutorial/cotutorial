@@ -72,13 +72,63 @@ def _risk_for_operation(op: Optional[Dict[str, Any]], uri: str) -> int:
     return 1
 
 
+_PL_FOLD_TABLE = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzacelnoszz")
+_QUERY_STOPWORDS = frozenset(
+    {
+        "w", "z", "i", "o", "a", "u", "do", "na", "we", "ze", "od", "po", "za", "to", "czy", "ten", "ta", "te",
+        "in", "of", "on", "at", "by", "or", "an", "the", "for", "from", "with", "into",
+    }
+)
+_LOCKERLESS_QUERY_HINTS = frozenset({"lockerless", "sekret", "sekretow", "haslo", "hasla", "wpisy", "wpis", "lease", "share", "audyt", "audit", "approval", "akceptacj", "vault"})
+
+
+def _fold_tokens(text: str) -> List[str]:
+    cleaned = []
+    for ch in (text or "").translate(_PL_FOLD_TABLE).lower():
+        cleaned.append(ch if ch.isalnum() else " ")
+    return [tok for tok in "".join(cleaned).split() if tok and tok not in _QUERY_STOPWORDS]
+
+
 def _local_score_candidates(safe_query: str, uris: List[str], meta_by_uri: Dict[str, Dict[str, Any]], catalog_lines: List[str]) -> Tuple[str, Dict[str, float]]:
     if not uris:
         return "proc://cotutorial/health/query", {"proc://cotutorial/health/query": 1.0}
+
+    q_toks = _fold_tokens(safe_query)
+    q_stems = {t[:5] for t in q_toks if len(t) >= 3}
+    wants_lockerless = any(any(h in t for h in _LOCKERLESS_QUERY_HINTS) for t in q_toks)
+
     raw_weights: List[float] = []
     for uri, line in zip(uris, catalog_lines):
         _idx, score = match_intent(safe_query, [line])
-        raw_weights.append(max(0.01, float(score)))
+        weight = max(0.01, float(score))
+        op = meta_by_uri.get(uri) or {}
+
+        if wants_lockerless and uri.startswith("proc://lockerless/"):
+            weight += 0.35
+
+        op_toks = _fold_tokens(f"{op.get('id', '')} {uri} {line}")
+        op_stems = {t[:5] for t in op_toks if len(t) >= 3}
+        if q_stems and op_stems:
+            overlap = len(q_stems & op_stems) / max(len(q_stems), 1)
+            weight += 0.55 * overlap
+
+        # Extra boost when plain NL trigger phrases or op id tokens match query tokens directly
+        id_toks = set(_fold_tokens(str(op.get("id", "")).replace(".", " ")))
+        if id_toks and id_toks & set(q_toks):
+            weight += 0.25
+
+        nl = op.get("nl") or {}
+        for trig in (*(nl.get("pl") or []), *(nl.get("en") or [])):
+            trig_s = str(trig)
+            if "(?<" in trig_s or "[" in trig_s:
+                continue
+            t_toks = set(_fold_tokens(trig_s))
+            if t_toks and t_toks.issubset(set(q_toks)):
+                weight += 0.55
+                break
+
+        raw_weights.append(weight * weight)
+
     total = sum(raw_weights) or 1.0
     probs = {uri: round(w / total, 6) for uri, w in zip(uris, raw_weights)}
     best_uri = max(uris, key=lambda u: probs.get(u, 0.0))
@@ -118,14 +168,16 @@ def decide_action_uri(
     decide_receipt_id: Optional[str] = None
 
     effective_key = auth_key if auth_key is not None else resolve_oqllm_token()
-    if use_remote and (effective_key or base_url):
-        url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/decide"
+    decide_env_base = os.environ.get("OQLLM_DECIDE_URL", "").strip()
+    if use_remote and (effective_key or base_url or decide_env_base):
+        resolved_base = (base_url or decide_env_base or resolve_oqllm_base()).rstrip("/")
+        url = resolved_base if resolved_base.endswith("/v1/decide") else f"{resolved_base}/v1/decide"
         payload = {
             "state": {"query": safe_query, "slots": slots, "negated": negated, "autonomy_mode": autonomy_mode},
             "questions": [
                 {"id": "action_uri", "type": "choice", "question": "Select canonical Action URI for query", "options": candidate_uris},
                 {"id": "risk_score", "type": "score", "question": "Operational risk 1=read 2=mutate 3=secret-or-destructive", "options": ["1", "2", "3"]},
-                {"id": "execution_allowed", "type": "noul", "question": "Is automatic execution safe and not negated by the user?"},
+                {"id": "execution_allowed", "type": "noul", "question": "Is automatic execution safe and not negated by the user?", "options": ["true", "false"]},
             ],
         }
         try:
@@ -146,8 +198,11 @@ def decide_action_uri(
                     risk_score = max(1, min(3, int(answers.get("risk_score", 2))))
                 except (TypeError, ValueError):
                     risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
-                if isinstance(answers.get("execution_allowed"), bool):
-                    execution_allowed = bool(answers["execution_allowed"])
+                raw_exec = answers.get("execution_allowed")
+                if isinstance(raw_exec, bool):
+                    execution_allowed = raw_exec
+                elif isinstance(raw_exec, str):
+                    execution_allowed = raw_exec.strip().lower() in ("true", "1", "yes", "allow")
                 probabilities = dict(remote.get("probabilities") or {})
                 decision_source = "oqllm-decide"
         except Exception:

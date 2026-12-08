@@ -316,11 +316,26 @@ fn stem5_tokens(text: &str) -> BTreeSet<String> {
 }
 
 fn word_tokens(text: &str) -> Vec<String> {
-    fold_ascii_token(text)
+    let all: Vec<String> = fold_ascii_token(text)
         .split_whitespace()
         .filter(|w| w.len() >= 2)
         .map(|w| w.to_string())
-        .collect()
+        .collect();
+    let filtered: Vec<String> = all
+        .iter()
+        .filter(|w| {
+            !matches!(
+                w.as_str(),
+                "do" | "na" | "we" | "ze" | "od" | "po" | "za" | "to" | "in" | "of" | "on" | "at" | "by" | "or" | "an"
+            )
+        })
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        all
+    } else {
+        filtered
+    }
 }
 
 fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> usize {
@@ -821,5 +836,13 @@ mod tests {
         assert!(tsv.contains("repo\twillman\n"));
         assert!(tsv.contains("vm\tdev-onboarding\n"));
         assert!(tsv.contains("field\tapi_key\n"));
+    }
+
+    #[test]
+    fn intent_matching_ignores_polish_connectors() {
+        let catalog = "templates.list proc://cotutorial/templates/list pokaz szablony\nsecret.list proc://lockerless/secrets/list pokaz wpisy lockerless\n";
+        let (idx, score) = match_intent_lines("pokaz wpisy w lockerless", catalog);
+        assert_eq!(idx, 1);
+        assert!(score >= 800);
     }
 }
