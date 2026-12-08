@@ -1,7 +1,7 @@
 {
   "schema": "wellmanifest.dockuri/v1",
   "app": "cotutorial",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "processes": [
     {
       "uri": "proc://cotutorial/tutorial/generate/v1",
@@ -62,6 +62,18 @@
       "kind": "query",
       "effects": ["llm:read"],
       "desc": "Plan TellMesh service sharing + Lockerless lease handoff (OQLLM to Codex)"
+    },
+    {
+      "uri": "proc://cotutorial/twinerd/vm_inject/v1",
+      "kind": "command",
+      "effects": ["ui:input", "clipboard:write"],
+      "desc": "Open single-use Lockerless share in VM and inject via origin-checked CDP or auto-wiping clipboard"
+    },
+    {
+      "uri": "proc://cotutorial/twinerd/workspace/v1",
+      "kind": "command",
+      "effects": ["ui:serve"],
+      "desc": "Serve loopback-only split-screen Monitor + Redacted Chat + Host Lockerless Relay workspace"
     }
   ]
 }
