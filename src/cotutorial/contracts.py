@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cotutorial import redact_secrets
 
-CONTRACT_VERSION = "0.7.1"
+CONTRACT_VERSION = "0.7.2"
 NL_API_SCHEMA = "wellmanifest.nl-api-llm/api-manifest/v1"
 API_REGISTRY_SCHEMA = "wellmanifest.api-registry/v1"
 
@@ -516,6 +516,24 @@ COTUTORIAL_OPERATIONS: List[Dict[str, Any]] = [
         "args": [],
         "nl": {"pl": ["^zaloguj urzadzenie$"], "en": ["^device login$"]},
     },
+    {
+        "id": "decide.route",
+        "method": "POST",
+        "path": "/v1/decide",
+        "uri": "proc://cotutorial/decide/v1",
+        "urn": "urn:heyasa:cotutorial:decide:route",
+        "mcp": "cotutorial_decide",
+        "skill": "agent",
+        "principals": ["anyone", "person", "service"],
+        "mutates": False,
+        "reveals": False,
+        "summary": "Run System One single-pass typed URI decision with Policy-DSL negation guard.",
+        "args": [
+            {"name": "query", "type": "string", "required": True},
+            {"name": "autonomy_mode", "type": "string", "required": False, "default": "confirm"},
+        ],
+        "nl": {"pl": ["^zdecyduj (?<query>.+)$"], "en": ["^decide (?<query>.+)$"]},
+    },
 ]
 
 _OPS_BY_ID: Dict[str, Dict[str, Any]] = {op["id"]: op for op in COTUTORIAL_OPERATIONS}
@@ -881,7 +899,11 @@ def interpret_text_command(text: str) -> Optional[Tuple[str, Dict[str, Any]]]:
     for op in COTUTORIAL_OPERATIONS:
         nl = op.get("nl") or {}
         for pattern in [*(nl.get("pl") or []), *(nl.get("en") or [])]:
-            m = re.match(pattern, cleaned, flags=re.IGNORECASE)
+            py_pat = re.sub(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>", r"(?P<\1>", str(pattern))
+            try:
+                m = re.match(py_pat, cleaned, flags=re.IGNORECASE)
+            except re.error:
+                continue
             if m:
                 return str(op["id"]), {k: v for k, v in m.groupdict().items() if v is not None}
     return None
@@ -952,6 +974,13 @@ def _dispatch_operation(op_id: str, args: Dict[str, Any]) -> Tuple[Dict[str, Any
             target_agent=str(args.get("target") or "codex"),
             secret_name=str(args.get("secret_name") or "openrouter"),
             origin=str(args.get("origin") or "https://openrouter.ai"),
+        )
+    elif op_id == "decide.route":
+        from cotutorial.decision import decide_action_uri
+        result = decide_action_uri(
+            str(args["query"]),
+            autonomy_mode=str(args.get("autonomy_mode") or "confirm"),
+            use_remote=False,
         )
     else:
         raise ValueError(f"unsupported_a2a_operation:{op_id}")

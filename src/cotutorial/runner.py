@@ -445,6 +445,13 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
                 payload = build_api_registry(federated=True)
             elif name == "cotutorial_lockerless_metadata":
                 payload = list_lockerless_metadata()
+            elif name == "cotutorial_decide":
+                from cotutorial.decision import decide_action_uri
+                payload = decide_action_uri(
+                    str(args.get("query") or ""),
+                    autonomy_mode=str(args.get("autonomy_mode") or "confirm"),
+                    use_remote=bool(args.get("use_remote", False)),
+                )
             else:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
             op_meta = _MCP_OP_META.get(name) or {}

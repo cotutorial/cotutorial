@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-028",
+  "summary": "Expose cotutorial_decide in stdio MCP, decide.route in A2A, and prepare v0.7.2",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-028/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/contracts.py",
+    "src/cotutorial/models.py",
+    "src/cotutorial/runner.py",
+    "tests/test_algorithmic_decision.py",
+    "tests/test_contracts_federation.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
