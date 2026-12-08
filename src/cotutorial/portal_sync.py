@@ -213,6 +213,89 @@ def list_user_registry_tutorials(
         return json.loads(resp.read().decode("utf-8"))
 
 
+def get_user_registry_tutorial(
+    target_id_or_url: str,
+    *,
+    api_base: Optional[str] = None,
+    bearer_token: Optional[str] = None,
+    timeout: float = 12.0,
+) -> Optional[Dict[str, Any]]:
+    """Fetch a private or shared tutorial by id or URL from `/v1/user/tutorials/{id}`."""
+    raw = (target_id_or_url or "").strip()
+    if not raw:
+        return None
+    base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    if raw.startswith(("http://", "https://")):
+        parsed = urllib.parse.urlparse(raw)
+        if parsed.path.startswith("/v1/user/tutorials/") or parsed.path.startswith("/v1/plans/"):
+            url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+        else:
+            qs = urllib.parse.parse_qs(parsed.query)
+            tid = str((qs.get("template") or qs.get("run") or [""])[0]).strip()
+            if not tid:
+                return None
+            url = f"{base}/v1/user/tutorials/{urllib.parse.quote(tid, safe='')}"
+    else:
+        url = f"{base}/v1/user/tutorials/{urllib.parse.quote(raw, safe='')}"
+    req = urllib.request.Request(url, headers=_auth_headers(bearer_token))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            doc = json.loads(resp.read().decode("utf-8"))
+            return doc if isinstance(doc, dict) and doc.get("id") else None
+    except Exception:
+        return None
+
+
+def tutorial_from_registry_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize a registry tutorial/plan JSON document into `Tutorial.from_dict()` shape."""
+    import re as _re
+
+    tid = str(doc.get("id") or "custom-tutorial").strip()
+    title = str(doc.get("title") or tid)
+    summary = str(doc.get("summary") or doc.get("goal_text") or title)
+    raw_steps = list(doc.get("steps") or [])
+    norm_steps: List[Dict[str, Any]] = []
+    prev_id: Optional[str] = None
+    for idx, step in enumerate(raw_steps):
+        if not isinstance(step, dict):
+            continue
+        sid = str(step.get("id") or f"step-{idx + 1}").strip() or f"step-{idx + 1}"
+        cmd = str(step.get("command") or "").strip()
+        bang_cmds = list(step.get("bang_commands") or ([cmd] if cmd else []))
+        bang_links = list(step.get("bang_links") or [])
+        m_open = _re.match(r"^open\s+['\"]?(https?://\S+?)['\"]?\s*$", cmd, _re.I)
+        if not bang_links and m_open:
+            bang_links.append(m_open.group(1))
+        actor = str(step.get("actor") or ("human" if (bang_links and "cotutorial" not in cmd) else "machine"))
+        kind = str(step.get("kind") or ("manual" if actor == "human" else "write"))
+        deps = list(step.get("depends_on") if isinstance(step.get("depends_on"), list) else ([prev_id] if prev_id else []))
+        norm_steps.append(
+            {
+                "id": sid,
+                "title": str(step.get("title") or sid),
+                "actor": actor,
+                "kind": kind,
+                "description": str(step.get("description") or cmd or step.get("title") or sid),
+                "depends_on": deps,
+                "probe": step.get("probe"),
+                "bang_links": bang_links,
+                "bang_commands": bang_cmds,
+                "boundary_code": step.get("boundary_code"),
+                "requires_grant": bool(step.get("requires_grant", False)),
+                "actions": list(step.get("actions") or [{"uri": str(step.get("uri") or f"proc://cotutorial/registry/{tid}/{sid}")}]),
+            }
+        )
+        prev_id = sid
+    return {
+        "schema": "cotutorial.tutorial/v1",
+        "id": tid,
+        "title": title,
+        "summary": summary,
+        "generator": str(doc.get("source") or "user-registry"),
+        "steps": norm_steps,
+    }
+
+
 def _ws_read_frame(sock: socket.socket) -> str:
     def _recv_exact(n: int) -> bytes:
         buf = bytearray()
