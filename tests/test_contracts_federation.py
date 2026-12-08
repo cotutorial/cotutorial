@@ -180,3 +180,43 @@ def test_cli_catalog_new_formats(capsys) -> None:
         else:
             parsed = json.loads(out)
             assert isinstance(parsed, dict)
+
+
+def test_mcp_and_a2a_decide_parity() -> None:
+    listed = handle_jsonrpc({"jsonrpc": "2.0", "id": "m0", "method": "tools/list"})
+    assert listed is not None
+    tool_names = {t["name"] for t in listed["result"]["tools"]}
+    assert "cotutorial_decide" in tool_names
+
+    ok_mcp = handle_jsonrpc({
+        "jsonrpc": "2.0",
+        "id": "m1",
+        "method": "tools/call",
+        "params": {"name": "cotutorial_decide", "arguments": {"query": "pokaz wpisy w lockerless"}},
+    })
+    assert ok_mcp is not None
+    ok_payload = json.loads(ok_mcp["result"]["content"][0]["text"])
+    assert ok_payload["selected_uri"] == "proc://lockerless/secrets/list"
+    assert ok_payload["execution_allowed"] is True
+
+    neg_mcp = handle_jsonrpc({
+        "jsonrpc": "2.0",
+        "id": "m2",
+        "method": "tools/call",
+        "params": {"name": "cotutorial_decide", "arguments": {"query": "nie usuwaj sekretow w lockerless"}},
+    })
+    assert neg_mcp is not None
+    neg_payload = json.loads(neg_mcp["result"]["content"][0]["text"])
+    assert neg_payload["execution_allowed"] is False
+    assert neg_payload["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
+
+    a2a_dec = handle_a2a_jsonrpc({
+        "jsonrpc": "2.0",
+        "id": "a_dec",
+        "method": "message/send",
+        "params": {"message": {"parts": [{"kind": "text", "text": "decide pokaz wpisy w lockerless"}]}},
+    })
+    d_res = a2a_dec["result"]["parts"][0]["data"]
+    assert d_res["operation"] == "decide.route"
+    assert d_res["result"]["selected_uri"] == "proc://lockerless/secrets/list"
+

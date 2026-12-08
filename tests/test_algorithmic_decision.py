@@ -244,3 +244,7 @@ def test_system_one_lockerless_ranking_and_noul_options_payload() -> None:
     assert out["execution_allowed"] is False
     assert out["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
 
+    from cotutorial.contracts import CONTRACT_VERSION
+    assert CONTRACT_VERSION == "0.7.2"
+
+
