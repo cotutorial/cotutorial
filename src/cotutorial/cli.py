@@ -35,9 +35,12 @@ from cotutorial.secret_relay import (
     build_service_share_plan,
     create_ephemeral_secret_relay,
     execute_browser_clone_snapshot,
+    execute_seal_clipboard,
     read_secret_from_stdin_or_prompt,
+    vm_inject_secret_from_share,
 )
 from cotutorial.twinerd_bridge import discover_twinerd_targets, run_twinerd_demo, run_twinerd_guide
+from cotutorial.workspace_server import create_workspace_server
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -126,12 +129,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_relay.add_argument("--dry-run", action="store_true")
     p_tw_relay.add_argument("--json", action="store_true")
 
-    p_tw_seal = tw_sub.add_parser("seal-clipboard", help="Print zero-exposure VM command to seal X11 clipboard API key into Lockerless & wipe")
+    p_tw_seal = tw_sub.add_parser("seal-clipboard", help="Print or execute zero-exposure VM clipboard seal into Lockerless & wipe")
     p_tw_seal.add_argument("--vm", default="default")
     p_tw_seal.add_argument("--name", required=True, help="Vault entry name (e.g. openrouter)")
     p_tw_seal.add_argument("--origin", required=True, help="Target origin URL (https://...)")
     p_tw_seal.add_argument("--field", default="api_key", choices=("api_key", "token", "password", "client_secret", "private_key", "totp_secret"))
     p_tw_seal.add_argument("--display", default=":101")
+    p_tw_seal.add_argument("--execute", action="store_true", help="Read VM clipboard, execute lockerless put --value-stdin, and wipe clipboard")
     p_tw_seal.add_argument("--json", action="store_true")
 
     p_tw_share = tw_sub.add_parser("share-service", help="Share OQLLM service via TellMesh to Codex/agents backed by Lockerless lease")
@@ -142,6 +146,24 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_share.add_argument("--vm", default="default")
     p_tw_share.add_argument("--device-id", default="")
     p_tw_share.add_argument("--json", action="store_true")
+
+    p_tw_inject = tw_sub.add_parser("vm-inject", help="Inside VM: open single-use Lockerless share from stdin & inject via CDP or auto-wiping clipboard")
+    p_tw_inject.add_argument("--from-stdin", action="store_true", help="Read Lockerless share token from stdin")
+    p_tw_inject.add_argument("--aes-key", default="", help="Optional base64 AES-GCM envelope key")
+    p_tw_inject.add_argument("--expected-origin", default="")
+    p_tw_inject.add_argument("--inject", default="cdp_then_clipboard", choices=("cdp_then_clipboard", "clipboard_only", "cdp_only"))
+    p_tw_inject.add_argument("--ttl", type=int, default=20)
+    p_tw_inject.add_argument("--display", default=":101")
+    p_tw_inject.add_argument("--cdp-port", type=int, default=9222)
+    p_tw_inject.add_argument("--dry-run", action="store_true")
+    p_tw_inject.add_argument("--json", action="store_true")
+
+    p_tw_ws = tw_sub.add_parser("workspace", help="Start loopback-only Split-Screen Co-Execution workspace server (127.0.0.1)")
+    p_tw_ws.add_argument("--port", type=int, default=18442)
+    p_tw_ws.add_argument("--vm", default="default")
+    p_tw_ws.add_argument("--novnc-url", default="")
+    p_tw_ws.add_argument("--check", action="store_true", help="Verify server binding & CSRF initialization and exit")
+    p_tw_ws.add_argument("--json", action="store_true")
 
     p_ana = sub.add_parser("analyze", help="Analyze a failing step or blocker via oqllm.com")
     p_ana.add_argument("target")
@@ -266,7 +288,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         print(f"!{t['novnc_url']}")
                 print(f"!{st['tellmesh_connect_url']}")
             return 0
-        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service"):
+        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service", "vm-inject", "workspace"):
             tut = None
         else:
             tut, _ = plan_tutorial(args.target)
@@ -328,15 +350,20 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"Open endpoint: {res['vm_inject_recipe']['lockerless_open_endpoint']} (single-use, auto-wipe={res['vm_inject_recipe']['clipboard_wipe_seconds']}s)")
             return 0
         if args.tw_command == "seal-clipboard":
-            res = build_seal_clipboard_plan(
-                vault_name=args.name, origin=args.origin, field=args.field, vm_name=args.vm, display=args.display,
+            res = (
+                execute_seal_clipboard(args.name, args.origin, field=args.field, display=args.display)
+                if args.execute
+                else build_seal_clipboard_plan(vault_name=args.name, origin=args.origin, field=args.field, vm_name=args.vm, display=args.display)
             )
             if args.json:
                 print(json.dumps(res, indent=2, ensure_ascii=False))
             else:
-                print(f"Seal VM Clipboard -> Lockerless ({res['vault_name']} @ {res['origin']}):")
-                print(f"!{res['seal_command']}")
-                print(f"!{res['verify_command']}")
+                if args.execute:
+                    print(f"Sealed clipboard -> Lockerless ({res['vault_name']}), wiped={res['clipboard_wiped']}")
+                else:
+                    print(f"Seal VM Clipboard -> Lockerless ({res['vault_name']} @ {res['origin']}):")
+                    print(f"!{res['seal_command']}")
+                    print(f"!{res['verify_command']}")
             return 0
         if args.tw_command == "share-service":
             res = build_service_share_plan(
@@ -352,6 +379,36 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"  [Infra Plane / Bootstrap]   !{res['infrastructure_plane']['bootstrap_llm_command']}")
                 for cmd in res["agent_binding"]["commands"]:
                     print(f"  [Agent Binding]             !{cmd}")
+            return 0
+        if args.tw_command == "vm-inject":
+            share_tok = read_secret_from_stdin_or_prompt(
+                from_stdin=bool(args.from_stdin), prompt="Lockerless share token (hidden): ",
+            )
+            res = vm_inject_secret_from_share(
+                share_tok,
+                aes_key_b64=args.aes_key,
+                expected_origin=args.expected_origin,
+                inject_mode=args.inject,
+                clipboard_ttl=args.ttl,
+                display=args.display,
+                cdp_port=args.cdp_port,
+                dry_run=bool(args.dry_run),
+            )
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
+        if args.tw_command == "workspace":
+            srv = create_workspace_server(port=args.port, vm_name=args.vm, novnc_url=args.novnc_url)
+            bound_port = srv.server_address[1]
+            info = {"schema": "cotutorial.workspace-server/v1", "url": f"http://127.0.0.1:{bound_port}/", "vm_name": args.vm, "status": "ready"}
+            if args.check:
+                srv.server_close()
+                print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else f"!{info['url']}")
+                return 0
+            print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else f"Workspace listening on !{info['url']}", flush=True)
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                srv.server_close()
             return 0
 
     if args.command == "analyze":
