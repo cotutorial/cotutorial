@@ -17,6 +17,7 @@ from cotutorial.secret_relay import (
     create_ephemeral_secret_relay,
     execute_seal_clipboard,
 )
+from cotutorial.portal_sync import execute_browser_scenario_cdp, list_local_runs, save_executed_run_to_portal
 from cotutorial.twinerd_bridge import discover_twinerd_targets
 
 _FORBIDDEN_CHAT_KEYS = (
@@ -169,6 +170,9 @@ def dispatch_workspace_request(
         }
         return 200, "application/json", json.dumps(out, ensure_ascii=False).encode("utf-8")
 
+    if m == "GET" and p == "/local/runs":
+        return 200, "application/json", json.dumps({"schema": "cotutorial.local-runs/v1", "runs": list_local_runs()}, ensure_ascii=False).encode("utf-8")
+
     if m != "POST":
         return 404, "application/json", json.dumps({"error": "not_found"}).encode("utf-8")
 
@@ -235,6 +239,32 @@ def dispatch_workspace_request(
         )
         return 200, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
 
+    if p == "/local/browser/scenario":
+        url = str(payload.get("url") or "https://user.cotutorial.com")
+        res = execute_browser_scenario_cdp(
+            url,
+            steps=payload.get("steps") if isinstance(payload.get("steps"), list) else None,
+            title=str(payload.get("title") or ""),
+            scenario_id=str(payload.get("scenario_id") or ""),
+            cdp_port=int(payload.get("cdp_port") or 0),
+            headless=bool(payload.get("headless", True)),
+            save_portal=bool(payload.get("save_portal", False)),
+            api_base=payload.get("api_base"),
+            vm_name=str(payload.get("vm_name") or state.vm_name),
+        )
+        return 200, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
+
+    if p == "/local/runs/save":
+        tut = payload.get("tutorial") if isinstance(payload.get("tutorial"), dict) else {"id": str(payload.get("template_id") or "custom"), "title": str(payload.get("title") or "Saved Scenario"), "steps": []}
+        res = save_executed_run_to_portal(
+            tut,
+            run_state=payload.get("run") if isinstance(payload.get("run"), dict) else None,
+            api_base=payload.get("api_base"),
+            source=str(payload.get("source") or "cotutorial-workspace"),
+            vm_name=str(payload.get("vm_name") or state.vm_name),
+        )
+        return 200, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
+
     return 404, "application/json", json.dumps({"error": "not_found"}).encode("utf-8")
 
 
@@ -257,9 +287,23 @@ def create_workspace_server(
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return  # suppress default HTTP access logs on workspace server
 
+        def _write_cors(self) -> None:
+            origin = str(self.headers.get("Origin") or "")
+            if origin.startswith(("http://127.0.0.1", "http://localhost", "https://user.cotutorial.com")):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Cotutorial-Token")
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._write_cors()
+            self.end_headers()
+
         def do_GET(self) -> None:
             status, ctype, raw = dispatch_workspace_request(state, "GET", self.path)
             self.send_response(status)
+            self._write_cors()
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
@@ -275,6 +319,7 @@ def create_workspace_server(
             csrf = str(self.headers.get("X-Cotutorial-Token") or "")
             status, ctype, raw = dispatch_workspace_request(state, "POST", self.path, parsed if isinstance(parsed, dict) else {}, csrf)
             self.send_response(status)
+            self._write_cors()
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()

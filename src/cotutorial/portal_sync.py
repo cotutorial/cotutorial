@@ -1,0 +1,419 @@
+"""Portal `/v1/runs` persistence, local run discovery, and stdlib CDP browser scenario executor."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from cotutorial import redact_secrets
+from cotutorial.runner import runs_directory
+
+DEFAULT_API_BASE = "https://api.cotutorial.com"
+
+
+def _redact_obj(val: Any) -> Any:
+    if isinstance(val, str):
+        return redact_secrets(val)
+    if isinstance(val, list):
+        return [_redact_obj(x) for x in val]
+    if isinstance(val, dict):
+        return {str(k): _redact_obj(v) for k, v in val.items()}
+    return val
+
+
+def list_local_runs(*, limit: int = 50, base: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """List saved `cotutorial.run-state/v1` scenario runs sorted newest first."""
+    rdir = runs_directory(base)
+    if not rdir.is_dir():
+        return []
+    rows: List[Dict[str, Any]] = []
+    files = sorted(rdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in files[: max(1, min(limit * 2, 200))]:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if doc.get("schema") != "cotutorial.run-state/v1":
+            continue
+        tut = doc.get("tutorial") if isinstance(doc.get("tutorial"), dict) else {}
+        run = doc.get("run") if isinstance(doc.get("run"), dict) else {}
+        run_id = str(run.get("run_id") or path.stem)
+        rows.append(
+            {
+                "run_id": run_id,
+                "template_id": str(run.get("tutorial_id") or tut.get("id") or "custom"),
+                "scenario_id": str(tut.get("id") or run.get("tutorial_id") or run_id),
+                "title": str(tut.get("title") or run.get("tutorial_id") or run_id),
+                "goal_text": redact_secrets(str(tut.get("summary") or tut.get("title") or "")),
+                "overall_status": str(run.get("overall_status") or "planned"),
+                "step_results": _redact_obj(run.get("step_results") or {}),
+                "saved_at": int(doc.get("saved_at") or path.stat().st_mtime),
+                "tutorial": _redact_obj(tut),
+                "path": str(path),
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def save_executed_run_to_portal(
+    tutorial: Dict[str, Any],
+    *,
+    run_state: Optional[Dict[str, Any]] = None,
+    api_base: Optional[str] = None,
+    status: str = "",
+    source: str = "cotutorial-cli",
+    vm_name: str = "default",
+    reusable: bool = True,
+    uribus_events: Optional[List[Dict[str, Any]]] = None,
+    reused_from_run_id: Optional[str] = None,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """Persist an executed or planned Co-Tutorial scenario run to `api.cotutorial.com/v1/runs`."""
+    base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    rstate = dict(run_state or {})
+    overall = str(rstate.get("overall_status") or ("completed" if not status else status)).strip().lower()
+    eff_status = status.strip().lower() or ("executed" if overall in {"completed", "passed", "succeeded", "executed"} else overall)
+    tpl_id = str(rstate.get("tutorial_id") or tutorial.get("id") or "custom-scenario")
+    payload: Dict[str, Any] = {
+        "run_id": str(rstate.get("run_id") or f"run_{tpl_id}_{secrets.token_hex(4)}"),
+        "template_id": tpl_id,
+        "scenario_id": str(tutorial.get("scenario_id") or tpl_id),
+        "title": str(tutorial.get("title") or tpl_id),
+        "goal_text": str(tutorial.get("summary") or tutorial.get("title") or tpl_id),
+        "status": eff_status,
+        "overall_status": overall,
+        "reusable": bool(reusable),
+        "source": source,
+        "vm_name": vm_name,
+        "step_results": _redact_obj(rstate.get("step_results") or {}),
+        "uribus_events": _redact_obj(list(uribus_events or [])[:150]),
+        "plan": _redact_obj(tutorial),
+    }
+    if reused_from_run_id:
+        payload["reused_from_run_id"] = reused_from_run_id
+
+    req = urllib.request.Request(
+        f"{base}/v1/runs",
+        data=json.dumps(_redact_obj(payload), ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "cotutorial-cli/0.6"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def list_portal_executed_runs(
+    *,
+    api_base: Optional[str] = None,
+    status: str = "executed",
+    reusable: Optional[bool] = True,
+    limit: int = 50,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """Fetch executed scenarios list from `api.cotutorial.com/v1/runs` for reuse."""
+    base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    params: Dict[str, str] = {"status": status, "limit": str(limit), "include_plan": "1"}
+    if reusable is not None:
+        params["reusable"] = "1" if reusable else "0"
+    url = f"{base}/v1/runs?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "cotutorial-cli/0.6"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _ws_read_frame(sock: socket.socket) -> str:
+    def _recv_exact(n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise EOFError("WebSocket closed")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    while True:
+        b1, b2 = _recv_exact(2)
+        opcode = b1 & 0x0F
+        length = b2 & 0x7F
+        if length == 126:
+            length = struct.unpack("!H", _recv_exact(2))[0]
+        elif length == 127:
+            length = struct.unpack("!Q", _recv_exact(8))[0]
+        mask = _recv_exact(4) if (b2 & 0x80) else b""
+        data = _recv_exact(length)
+        if mask:
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        if opcode == 0x8:
+            raise EOFError("WebSocket close frame")
+        if opcode == 0x9:  # ping -> pong
+            sock.sendall(bytes([0x8A, 0x80]) + b"\x00\x00\x00\x00")
+            continue
+        if opcode in (0x1, 0x2, 0x0):
+            return data.decode("utf-8", errors="replace")
+
+
+def _ws_send_masked(sock: socket.socket, text: str) -> None:
+    raw = text.encode("utf-8")
+    mask = os.urandom(4)
+    header = bytearray([0x81])
+    n = len(raw)
+    if n < 126:
+        header.append(0x80 | n)
+    elif n < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", n))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", n))
+    header.extend(mask)
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
+    sock.sendall(bytes(header) + masked)
+
+
+def _cdp_session_eval(ws_url: str, commands: List[Dict[str, Any]], *, timeout: float = 15.0) -> List[Dict[str, Any]]:
+    parsed = urllib.parse.urlparse(ws_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = int(parsed.port or 9222)
+    path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    results: List[Dict[str, Any]] = []
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        hs = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        sock.sendall(hs.encode("ascii"))
+        banner = b""
+        while b"\r\n\r\n" not in banner:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            banner += chunk
+        if b" 101 " not in banner:
+            raise RuntimeError(f"CDP handshake failed: {banner[:120]!r}")
+
+        def _rpc(method: str, params: Dict[str, Any], msg_id: int) -> Dict[str, Any]:
+            _ws_send_masked(sock, json.dumps({"id": msg_id, "method": method, "params": params}))
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                msg = json.loads(_ws_read_frame(sock))
+                if msg.get("id") == msg_id:
+                    return msg
+            raise TimeoutError(f"CDP timeout waiting for {method}")
+
+        _rpc("Page.enable", {}, 1)
+        _rpc("Runtime.enable", {}, 2)
+        next_id = 3
+        for idx, cmd in enumerate(commands):
+            act = str(cmd.get("action") or "eval").lower()
+            step_id = str(cmd.get("id") or f"browser-step-{idx + 1}")
+            if act == "navigate":
+                target_u = str(cmd.get("url") or "about:blank")
+                _rpc("Page.navigate", {"url": target_u}, next_id)
+                next_id += 1
+                time.sleep(float(cmd.get("wait_seconds") or 1.2))
+                chk = _rpc("Runtime.evaluate", {"expression": "({readyState: document.readyState, title: document.title, href: location.href})", "returnByValue": True}, next_id)
+                next_id += 1
+                val = ((chk.get("result") or {}).get("result") or {}).get("value") or {}
+                results.append({"id": step_id, "action": "navigate", "status": "passed", "result": val})
+            elif act == "click":
+                sel = json.dumps(str(cmd.get("selector") or ""))
+                js = f"(() => {{ const el = document.querySelector({sel}); if (!el) return {{found:false}}; el.click(); return {{found:true, text:(el.textContent||'').trim()}}; }})()"
+                chk = _rpc("Runtime.evaluate", {"expression": js, "returnByValue": True}, next_id)
+                next_id += 1
+                time.sleep(float(cmd.get("wait_seconds") or 0.4))
+                val = ((chk.get("result") or {}).get("result") or {}).get("value") or {}
+                ok = bool(val.get("found"))
+                results.append({"id": step_id, "action": "click", "selector": cmd.get("selector"), "status": "passed" if ok else "failed", "result": val})
+            elif act == "fill":
+                sel = json.dumps(str(cmd.get("selector") or ""))
+                val_js = json.dumps(str(cmd.get("value") or ""))
+                js = f"(() => {{ const el = document.querySelector({sel}); if (!el) return {{found:false}}; el.focus(); el.value = {val_js}; el.dispatchEvent(new Event('input', {{bubbles:true}})); return {{found:true}}; }})()"
+                chk = _rpc("Runtime.evaluate", {"expression": js, "returnByValue": True}, next_id)
+                next_id += 1
+                val = ((chk.get("result") or {}).get("result") or {}).get("value") or {}
+                ok = bool(val.get("found"))
+                results.append({"id": step_id, "action": "fill", "selector": cmd.get("selector"), "status": "passed" if ok else "failed", "result": val})
+            elif act == "wait":
+                time.sleep(max(0.05, min(10.0, float(cmd.get("seconds") or 0.5))))
+                results.append({"id": step_id, "action": "wait", "status": "passed"})
+            else:
+                js = str(cmd.get("js") or "document.title")
+                chk = _rpc("Runtime.evaluate", {"expression": js, "returnByValue": True}, next_id)
+                next_id += 1
+                val = ((chk.get("result") or {}).get("result") or {}).get("value")
+                results.append({"id": step_id, "action": "eval", "status": "passed", "result": _redact_obj(val)})
+    return results
+
+
+def _find_browser_binary(explicit: Optional[str] = None) -> Optional[str]:
+    if explicit and Path(explicit).is_file():
+        return explicit
+    for cand in ("google-chrome", "chromium", "chromium-browser", "/snap/bin/chromium"):
+        found = shutil.which(cand) or (cand if Path(cand).is_file() else None)
+        if found:
+            return found
+    return None
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def execute_browser_scenario_cdp(
+    url: str,
+    *,
+    steps: Optional[List[Dict[str, Any]]] = None,
+    title: str = "",
+    scenario_id: str = "",
+    cdp_port: int = 0,
+    headless: bool = True,
+    display: Optional[str] = None,
+    save_portal: bool = False,
+    api_base: Optional[str] = None,
+    vm_name: str = "default",
+    browser_bin: Optional[str] = None,
+    timeout: float = 20.0,
+) -> Dict[str, Any]:
+    """Execute a live Chromium/Chrome CDP scenario against `url` and optionally save to `/v1/runs`."""
+    eff_port = int(cdp_port) if cdp_port > 0 else _free_port()
+    proc: Optional[subprocess.Popen[Any]] = None
+    tmp_profile: Optional[tempfile.TemporaryDirectory[str]] = None
+    try:
+        if cdp_port <= 0:
+            bin_path = _find_browser_binary(browser_bin)
+            if not bin_path:
+                raise FileNotFoundError("No Chromium/Chrome binary found for CDP browser scenario execution")
+            tmp_profile = tempfile.TemporaryDirectory(prefix="cotutorial-cdp-")
+            cmd = [
+                bin_path,
+                f"--remote-debugging-port={eff_port}",
+                f"--user-data-dir={tmp_profile.name}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-gpu",
+                "--no-sandbox",
+            ]
+            if headless:
+                cmd.append("--headless=new")
+            cmd.append("about:blank")
+            env = dict(os.environ)
+            if display:
+                env["DISPLAY"] = display
+            proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        ws_url = ""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{eff_port}/json/list", timeout=1.5) as resp:
+                    targets = json.loads(resp.read().decode("utf-8"))
+                page = next((t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")), None)
+                if page:
+                    ws_url = str(page["webSocketDebuggerUrl"])
+                    break
+            except Exception:
+                time.sleep(0.25)
+        if not ws_url:
+            raise RuntimeError(f"CDP endpoint not ready on 127.0.0.1:{eff_port}")
+
+        scenario_cmds = list(steps or [])
+        if not scenario_cmds or str(scenario_cmds[0].get("action") or "").lower() != "navigate":
+            scenario_cmds.insert(0, {"id": "open-url", "action": "navigate", "url": url, "wait_seconds": 1.2})
+
+        step_outcomes = _cdp_session_eval(ws_url, scenario_cmds, timeout=timeout)
+        all_ok = all(r.get("status") == "passed" for r in step_outcomes)
+        eff_scenario = scenario_id or "browser-scenario-cdp"
+        eff_title = title or f"Browser Scenario ({urllib.parse.urlparse(url).netloc or url})"
+        run_id = f"run_{eff_scenario}_{secrets.token_hex(4)}"
+
+        tutorial_doc = {
+            "schema": "cotutorial.tutorial/v1",
+            "id": eff_scenario,
+            "scenario_id": eff_scenario,
+            "title": eff_title,
+            "summary": redact_secrets(f"Executed Chromium CDP browser scenario against {url} ({len(step_outcomes)} steps)."),
+            "steps": [
+                {
+                    "id": str(o["id"]),
+                    "title": f"{o['action']}: {o.get('selector') or (url if o['action'] == 'navigate' else o['id'])}",
+                    "actor": "machine",
+                    "kind": "read" if o["action"] in {"eval", "wait"} else "write",
+                    "description": f"Browser CDP action {o['action']}",
+                    "actions": [{"uri": f"browser://cdp/page/{o['action']}", "payload": {"url": redact_secrets(url)}}],
+                }
+                for o in step_outcomes
+            ],
+        }
+        step_results = {str(o["id"]): {"status": o["status"], "result": o.get("result")} for o in step_outcomes}
+        run_state = {
+            "run_id": run_id,
+            "tutorial_id": eff_scenario,
+            "overall_status": "completed" if all_ok else "failed",
+            "step_results": step_results,
+        }
+        uribus_ev = [
+            {
+                "kind": "log",
+                "uri": f"browser://cdp/page/{o['action']}",
+                "status": "succeeded" if o["status"] == "passed" else "failed",
+                "summary": f"{o['id']} -> {o['status']}",
+            }
+            for o in step_outcomes
+        ]
+        out: Dict[str, Any] = {
+            "schema": "cotutorial.browser-scenario-result/v1",
+            "ok": all_ok,
+            "executed": True,
+            "run_id": run_id,
+            "scenario_id": eff_scenario,
+            "title": eff_title,
+            "overall_status": run_state["overall_status"],
+            "cdp_port": eff_port,
+            "headless": headless,
+            "steps": step_outcomes,
+            "tutorial": tutorial_doc,
+        }
+        if save_portal:
+            out["portal_sync"] = save_executed_run_to_portal(
+                tutorial_doc,
+                run_state=run_state,
+                api_base=api_base,
+                status="executed" if all_ok else "failed",
+                source="browser-scenario",
+                vm_name=vm_name,
+                reusable=True,
+                uribus_events=uribus_ev,
+            )
+        return out
+    finally:
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+        if tmp_profile is not None:
+            tmp_profile.cleanup()

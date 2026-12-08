@@ -29,7 +29,8 @@ from cotutorial.oqllm_bridge import (
     resolve_oqllm_token,
     select_best_template,
 )
-from cotutorial.runner import format_run_report, plan_tutorial, run_tutorial, serve_stdio, verify_tutorial
+from cotutorial.portal_sync import DEFAULT_API_BASE, execute_browser_scenario_cdp, list_local_runs, list_portal_executed_runs, save_executed_run_to_portal
+from cotutorial.runner import format_run_report, load_run, plan_tutorial, run_tutorial, serve_stdio, verify_tutorial
 from cotutorial.secret_relay import (
     build_browser_clone_plan,
     build_seal_clipboard_plan,
@@ -107,7 +108,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--twinerd-mode", choices=("guide", "demo"), default="guide")
     p_run.add_argument("--vm", default="default")
     p_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
+    p_run.add_argument("--save-portal", action="store_true", help="Save executed run to api.cotutorial.com/v1/runs for reuse on user.cotutorial.com")
+    p_run.add_argument("--api-base", default=DEFAULT_API_BASE, help="Override cotutorial API base URL")
     p_run.add_argument("--json", action="store_true")
+
+    p_runs = sub.add_parser("runs", help="List, save, or execute browser scenarios on user.cotutorial.com (/v1/runs)")
+    p_runs.add_argument("--local", action="store_true", help="List local cotutorial run-state files")
+    p_runs.add_argument("--save", dest="save_run_id", default="", help="Upload a local run_id to /v1/runs")
+    p_runs.add_argument("--browser-url", default="", help="Execute a browser CDP scenario against URL and save to /v1/runs")
+    p_runs.add_argument("--title", default="", help="Scenario title when executing --browser-url")
+    p_runs.add_argument("--scenario-id", default="browser-scenario-cdp", help="Scenario ID for --browser-url")
+    p_runs.add_argument("--cdp-port", type=int, default=0, help="Existing Chrome CDP port (0 = launch ephemeral Chromium)")
+    p_runs.add_argument("--headed", action="store_true", help="Run Chromium non-headless (e.g. inside Twinerd DISPLAY)")
+    p_runs.add_argument("--vm", default="default")
+    p_runs.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p_runs.add_argument("--json", action="store_true")
 
     p_tw = sub.add_parser("twinerd", help="Drive Twinerd VM noVNC embedded browser guides & AI KVM demos")
     tw_sub = p_tw.add_subparsers(dest="tw_command", required=True)
@@ -308,10 +323,20 @@ def main(argv: Optional[List[str]] = None) -> int:
                 mark_human_done=args.human_done,
             )
             if args.json:
-                print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}, indent=2, ensure_ascii=False))
+                out_obj = {"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}
+                if args.save_portal:
+                    out_obj["portal_sync"] = save_executed_run_to_portal(
+                        tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
+                    )
+                print(json.dumps(out_obj, indent=2, ensure_ascii=False))
             else:
                 print(format_run_report(tut, run))
                 print(f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})")
+                if args.save_portal:
+                    ps = save_executed_run_to_portal(
+                        tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
+                    )
+                    print(f"!{ps['run']['reuse_url']}")
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         tut, run = run_tutorial(
             args.target or "", dry_run=args.dry_run, yes=args.yes,
@@ -325,13 +350,51 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if args.twinerd_mode == "demo"
                 else run_twinerd_guide(tut, target_id=args.vm)
             )
+        portal_sync_res = (
+            save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm)
+            if args.save_portal
+            else None
+        )
         if args.json:
-            print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "twinerd": tw_res}, indent=2, ensure_ascii=False))
+            payload = {"tutorial": tut.to_dict(), "run": run.to_dict(), "twinerd": tw_res}
+            if portal_sync_res is not None:
+                payload["portal_sync"] = portal_sync_res
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
             print(format_run_report(tut, run))
+            if portal_sync_res is not None:
+                print(f"!{portal_sync_res['run']['reuse_url']}")
             if tw_res:
                 print(f"Twinerd VM noVNC: !{tw_res.get('novnc_url') or tw_res.get('tellmesh_connect_url')}")
         return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+
+    if args.command == "runs":
+        if args.browser_url:
+            res = execute_browser_scenario_cdp(
+                args.browser_url,
+                title=args.title,
+                scenario_id=args.scenario_id,
+                cdp_port=args.cdp_port,
+                headless=not args.headed,
+                save_portal=True,
+                api_base=args.api_base,
+                vm_name=args.vm,
+            )
+            print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"Executed browser scenario {res['run_id']}: status={res['overall_status']} portal={res.get('portal_sync', {}).get('run', {}).get('reuse_url', '')}")
+            return 0 if res.get("ok") else 1
+        if args.save_run_id:
+            tut, run = load_run(args.save_run_id)
+            saved = save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm)
+            print(json.dumps(saved, indent=2, ensure_ascii=False) if args.json else f"Saved {args.save_run_id} -> !{saved['run']['reuse_url']}")
+            return 0
+        if args.local:
+            rows = list_local_runs()
+            out = {"schema": "cotutorial.local-runs/v1", "runs": rows}
+            print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else "\n".join(f"{r['run_id']}  [{r['overall_status']}]  {r['title']}" for r in rows))
+            return 0
+        out = list_portal_executed_runs(api_base=args.api_base)
+        print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else "\n".join(f"{r['run_id']}  [{r['status']}]  {r['title']}  {r.get('reuse_url', '')}" for r in out.get("runs", [])))
+        return 0
 
     if args.command == "twinerd":
         if args.tw_command == "status":
