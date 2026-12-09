@@ -261,14 +261,37 @@ def tutorial_from_registry_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
             continue
         sid = str(step.get("id") or f"step-{idx + 1}").strip() or f"step-{idx + 1}"
         cmd = str(step.get("command") or "").strip()
-        bang_cmds = list(step.get("bang_commands") or ([cmd] if cmd else []))
+        bang_cmds = [
+            str(c).strip()
+            for c in (step.get("bang_commands") or ([cmd] if cmd else []))
+            if str(c).strip()
+        ]
         bang_links = list(step.get("bang_links") or [])
         m_open = _re.match(r"^open\s+['\"]?(https?://\S+?)['\"]?\s*$", cmd, _re.I)
         if not bang_links and m_open:
             bang_links.append(m_open.group(1))
         actor = str(step.get("actor") or ("human" if (bang_links and "cotutorial" not in cmd) else "machine"))
         kind = str(step.get("kind") or ("manual" if actor == "human" else "write"))
+        if bang_cmds and kind == "read":
+            kind = "write"
         deps = list(step.get("depends_on") if isinstance(step.get("depends_on"), list) else ([prev_id] if prev_id else []))
+        actions = list(step.get("actions") or [])
+        if not actions:
+            if bang_cmds:
+                timeout_raw = step.get("timeout_seconds") or 3600
+                try:
+                    timeout_seconds = max(1, int(timeout_raw))
+                except (TypeError, ValueError):
+                    timeout_seconds = 3600
+                actions = [
+                    {
+                        "uri": "shell://local/exec",
+                        "payload": {"command": c, "shell": True, "timeout_seconds": timeout_seconds},
+                    }
+                    for c in bang_cmds
+                ]
+            else:
+                actions = [{"uri": str(step.get("uri") or f"proc://cotutorial/registry/{tid}/{sid}")}]
         norm_steps.append(
             {
                 "id": sid,
@@ -282,7 +305,7 @@ def tutorial_from_registry_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
                 "bang_commands": bang_cmds,
                 "boundary_code": step.get("boundary_code"),
                 "requires_grant": bool(step.get("requires_grant", False)),
-                "actions": list(step.get("actions") or [{"uri": str(step.get("uri") or f"proc://cotutorial/registry/{tid}/{sid}")}]),
+                "actions": actions,
             }
         )
         prev_id = sid

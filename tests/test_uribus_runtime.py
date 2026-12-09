@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from cotutorial.models import Tutorial
 from cotutorial.oqllm_bridge import generate_tutorial, get_template, load_builtin_templates
@@ -15,6 +16,7 @@ from cotutorial.uribus_runtime import (
     URTLOG_RECORD_SCHEMA,
     _execute_mutating_step,
     build_uribus_record,
+    dispatch_uri_action,
     emit_tutorial_uribus_jsonl,
     execute_tutorial_uribus,
     main as uribus_cli_main,
@@ -30,6 +32,8 @@ def test_uribus_scenario_merges_into_templates_without_changing_v1_hashes() -> N
     v1 = generate_tutorial("github-app-install-lockerless", template_id="github-app-install-lockerless", use_llm=False)
     h1 = v1.compute_plan_hash()
     assert len(h1) == 64
+    assert any("--field client_id" in c for c in v1.steps[1].bang_commands)
+    assert v1.steps[2].probe["required_fields"] == ["client_id", "private_key"]
 
     tpl_dict = get_template("tellmesh-jetson-orin-to-oqllm")
     assert tpl_dict is not None
@@ -60,6 +64,45 @@ def test_emit_uribus_jsonl_template_and_plan_modes(tmp_path: Path) -> None:
     assert plan_meta["mode"] == "plan"
     plan_rows = [json.loads(line) for line in plan_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert any(r["kind"] == "intent" and r["dsl"].startswith("PLAN ") for r in plan_rows)
+
+
+def test_dispatch_shell_script_uses_bash_and_payload_timeout(monkeypatch) -> None:
+    calls = {}
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        calls["timeout"] = kwargs.get("timeout")
+        return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+    monkeypatch.setattr("cotutorial.uribus_runtime.subprocess.run", fake_run)
+    result = dispatch_uri_action(
+        {
+            "uri": "shell://local/exec",
+            "payload": {"command": "set -e\necho ok", "shell": True, "timeout_seconds": 42},
+        },
+        dry_run=False,
+        yes=True,
+    )
+    assert result["status"] == "passed"
+    assert calls["cmd"][:2] == ["bash", "-c"]
+    assert calls["timeout"] == 42.0
+
+
+def test_dispatch_shell_script_timeout_is_bounded(monkeypatch) -> None:
+    def fake_run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr("cotutorial.uribus_runtime.subprocess.run", fake_run)
+    result = dispatch_uri_action(
+        {
+            "uri": "shell://local/exec",
+            "payload": {"command": "sleep 5", "shell": True, "timeout_seconds": 1},
+        },
+        dry_run=False,
+        yes=True,
+    )
+    assert result["status"] == "failed"
+    assert "timed out" in result["message"]
 
 
 def test_execute_tutorial_uribus_dry_run_redacts_secrets_and_pauses_at_human(tmp_path: Path, monkeypatch) -> None:
@@ -205,6 +248,7 @@ def test_github_app_template_emits_all_5_modes_upcoming_grants_and_step4_dry_run
     step4_dry = _execute_mutating_step(tut.steps[3], dry_run=True, yes=False)
     assert step4_dry["status"] == "passed"
     assert any("lockerless exec" in c for c in step4_dry["planned_commands"])
+    assert any("--field client_id" in c for c in step4_dry["planned_commands"])
 
 
 def test_launch_vm_browser_resolves_display_novnc_and_cleans_singleton_locks(tmp_path: Path, monkeypatch, capsys) -> None:
