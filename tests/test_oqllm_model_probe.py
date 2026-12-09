@@ -110,3 +110,51 @@ def test_device_filter_and_report_only_exit_code(monkeypatch, capsys) -> None:
     assert op.main(["--report-only"]) == 0
     assert op.main([]) == 2
     capsys.readouterr()
+
+
+def test_slow_and_device_error_are_classified() -> None:
+    slow = op.classify(504, json.dumps({"error": "tellmesh_timeout", "command_id": "cmd_1", "device_id": "linux-711b"}))
+    assert slow["state"] == "slow" and slow["command_id"] == "cmd_1"
+    dev = op.classify(502, json.dumps({"error": "tellmesh_device_error", "command_id": "cmd_2", "detail": "proc_call x failed: rc=1 TimeoutError: timed out"}))
+    assert dev["state"] == "device_error" and "TimeoutError" in dev["reason"] and dev["command_id"] == "cmd_2"
+
+
+def test_probe_resumes_a_slow_command_by_id_without_resending_it_as_new(monkeypatch) -> None:
+    monkeypatch.setenv("OQLLM_API_KEY", FAKE_KEY)
+    bodies: list[dict] = []
+    pending = {"left": 2}
+
+    def fetch(method, url, headers, body, timeout):
+        if url.endswith("/v1/models"):
+            return _resp(200, {"data": [{"id": "nvidia-coding:9b", "owned_by": "tellmesh:linux-711b"}]})
+        sent = json.loads(body)
+        bodies.append(sent)
+        if pending["left"] > 0:
+            pending["left"] -= 1
+            return _resp(504, {"error": "tellmesh_timeout", "command_id": "cmd_slow1", "device_id": "linux-711b"})
+        return _resp(200, {"choices": [{"message": {"content": "OK"}}]})
+
+    rows = op.probe_models(api_base="https://api.example", fetch=fetch)
+    row = rows[0]
+    assert row["state"] == "available" and row["resumed"] == 2
+    # the first request is the plain prompt; the resumed ones add the command id (and only that)
+    assert "command_id" not in bodies[0] and bodies[1]["command_id"] == "cmd_slow1" and bodies[2]["command_id"] == "cmd_slow1"
+    assert {k: v for k, v in bodies[1].items() if k != "command_id"} == bodies[0]
+    assert len(bodies) == 4  # 3 cold attempts (2 resumed) + 1 warm
+
+
+def test_probe_gives_up_after_the_resume_budget(monkeypatch) -> None:
+    monkeypatch.setenv("OQLLM_API_KEY", FAKE_KEY)
+    calls = {"n": 0}
+
+    def fetch(method, url, headers, body, timeout):
+        if url.endswith("/v1/models"):
+            return _resp(200, {"data": [{"id": "big:9b", "owned_by": "tellmesh:linux-711b"}]})
+        calls["n"] += 1
+        return _resp(504, {"error": "tellmesh_timeout", "command_id": "cmd_never", "device_id": "linux-711b"})
+
+    rows = op.probe_models(api_base="https://api.example", resume_attempts=2, fetch=fetch)
+    assert rows[0]["state"] == "slow" and rows[0]["resumed"] == 2 and calls["n"] == 3
+    assert "(wznowiono 2x)" in op.format_table(rows)
+    rows0 = op.probe_models(api_base="https://api.example", resume_attempts=0, fetch=fetch)
+    assert rows0[0]["resumed"] == 0
