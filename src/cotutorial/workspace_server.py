@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import secrets
+import shutil
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional
 
@@ -137,11 +140,197 @@ async function shareCodex() {{
 </html>"""
 
 
+_HUMAN_INPUT_FIELDS = {"token", "password", "api_key", "client_secret", "private_key", "username"}
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
+
+
+def _safe_vault_name(name: str) -> str:
+    value = (name or "").strip()
+    if not _SAFE_NAME_RE.match(value):
+        raise ValueError("vault_name must match [A-Za-z0-9._:-]{1,80}")
+    return value
+
+
+def _safe_vault_origin(origin: str) -> str:
+    value = (origin or "").strip().rstrip("/")
+    if value.startswith("https://"):
+        return value
+    if value.startswith(("http://127.0.0.1", "http://localhost")):
+        return value
+    raise ValueError("origin must be an https URL (or loopback http)")
+
+
+def _safe_vault_field(field: str) -> str:
+    value = (field or "token").strip()
+    if value not in _HUMAN_INPUT_FIELDS:
+        raise ValueError(f"field must be one of: {', '.join(sorted(_HUMAN_INPUT_FIELDS))}")
+    return value
+
+
+def store_human_input(*, name: str, origin: str, field: str, secret_value: str) -> Dict[str, Any]:
+    """Store operator-supplied data in Lockerless without logging or echoing it.
+
+    The caller (automation) later uses ``lockerless lease --name ... --origin ... --field ...``.
+    The value is passed to Lockerless over stdin, never through argv or the HTTP response.
+    """
+    if not secret_value:
+        raise ValueError("secret_value is required")
+    vault_name = _safe_vault_name(name)
+    vault_origin = _safe_vault_origin(origin)
+    vault_field = _safe_vault_field(field)
+    binary = shutil.which("lockerless") or "lockerless"
+    try:
+        proc = subprocess.run(
+            [binary, "put", "--name", vault_name, "--origin", vault_origin,
+             "--field", vault_field, "--value-stdin"],
+            input=secret_value + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {"ok": False, "error": "lockerless_unavailable"}
+    if proc.returncode != 0:
+        return {"ok": False, "error": "lockerless_put_failed", "returncode": proc.returncode}
+    return {
+        "schema": "cotutorial.human-input/v1",
+        "ok": True,
+        "stored": True,
+        "name": vault_name,
+        "origin": vault_origin,
+        "field": vault_field,
+        "secret_plane": "lockerless",
+        "control_plane_redacted": True,
+    }
+
+
+def render_human_input_html(
+    *,
+    csrf_token: str,
+    vm_name: str = "default",
+    title: str = "Human input required",
+    vault_name: str = "human-input",
+    origin: str = "",
+    field: str = "token",
+    kind: str = "otp",
+) -> str:
+    safe_title = html.escape(title or "Human input required")
+    safe_name = html.escape(vault_name)
+    safe_origin = html.escape(origin)
+    safe_field = html.escape(field)
+    safe_csrf = html.escape(csrf_token)
+    kind_options = "".join(
+        f'<option value="{value}"{" selected" if value == kind else ""}>{label}</option>'
+        for value, label in (
+            ("otp", "Email / phone code (OTP)"),
+            ("password", "Password"),
+            ("api_key", "API key"),
+            ("token", "Token"),
+        )
+    )
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{safe_title} — cotutorial</title>
+  <style>
+    body {{ margin:0; font-family:system-ui,sans-serif; background:#0b1020; color:#e8eefc; padding:24px; }}
+    .card {{ max-width:620px; margin:0 auto; background:#131a2e; border:1px solid #253052; border-radius:12px; padding:20px; }}
+    h1 {{ font-size:20px; margin:0 0 8px; }}
+    p {{ color:#aab6d6; line-height:1.45; }}
+    .meta {{ background:#080d1b; border:1px solid #253052; border-radius:8px; padding:10px; font-size:13px; color:#aab6d6; }}
+    label {{ display:block; margin:14px 0 6px; font-weight:600; }}
+    input, select {{ width:100%; box-sizing:border-box; padding:10px; background:#080d1b; color:#e8eefc; border:1px solid #253052; border-radius:8px; }}
+    button {{ margin-top:16px; padding:10px 16px; border-radius:8px; border:1px solid #4f8cff; background:#4f8cff; color:#fff; cursor:pointer; font-weight:700; }}
+    button:disabled {{ opacity:.25; cursor:not-allowed; }}
+    #result {{ margin-top:14px; }}
+    .ok {{ color:#67e8a5; }}
+    .err {{ color:#ff8a8a; }}
+  </style>
+</head>
+<body>
+  <div class="card sec">
+    <h1>{safe_title}</h1>
+    <p>This value goes <strong>directly to Lockerless</strong> over stdin. It is not sent to AI chat, not written to URLs, and not echoed back.</p>
+    <div class="meta">
+      <div>Vault name: <code>{safe_name}</code></div>
+      <div>Origin: <code>{safe_origin or "(none)"}</code></div>
+      <div>Field: <code>{safe_field}</code></div>
+    </div>
+    <label for="sec-kind">Kind</label>
+    <select id="sec-kind">{kind_options}</select>
+    <label for="sec-val">Value</label>
+    <input id="sec-val" type="password" inputmode="numeric" autocomplete="one-time-code" placeholder="Paste the code here..." oninput="toggle()">
+    <button id="sec-send" type="button" disabled onclick="sendValue()">Send to Lockerless</button>
+    <div id="result"></div>
+    <p style="font-size:12px;margin-top:18px">After storing, the automation leases the value by vault name, origin and field. Close this page when done.</p>
+  </div>
+<script>
+const CSRF = {json.dumps(safe_csrf)};
+const CFG = {json.dumps({"name": vault_name, "origin": origin, "field": field, "vm_name": vm_name})};
+function toggle() {{
+  const v = document.getElementById("sec-val").value.trim();
+  document.getElementById("sec-send").disabled = !v;
+}}
+async function sendValue() {{
+  const inp = document.getElementById("sec-val");
+  const res = document.getElementById("result");
+  res.textContent = "Sending...";
+  try {{
+    const r = await fetch("/local/human-input", {{
+      method: "POST",
+      headers: {{"Content-Type": "application/json", "X-Cotutorial-Token": CSRF}},
+      body: JSON.stringify({{
+        secret_value: inp.value,
+        kind: document.getElementById("sec-kind").value,
+        name: CFG.name,
+        origin: CFG.origin,
+        field: CFG.field,
+        vm_name: CFG.vm_name
+      }})
+    }});
+    const d = await r.json();
+    inp.value = "";
+    toggle();
+    res.className = d.ok ? "ok" : "err";
+    res.textContent = d.ok
+      ? "Stored in Lockerless as " + d.name + " (" + d.field + "). Automation can lease it now."
+      : "Failed: " + (d.error || "unknown error");
+  }} catch (e) {{
+    res.className = "err";
+    res.textContent = "Failed to reach cotutorial workspace.";
+  }}
+}}
+</script>
+</body>
+</html>"""
+
+
 class WorkspaceAppState:
-    def __init__(self, *, vm_name: str = "default", novnc_url: str = "", csrf_token: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        *,
+        vm_name: str = "default",
+        novnc_url: str = "",
+        csrf_token: Optional[str] = None,
+        form_only: bool = False,
+        form_title: str = "Human input required",
+        vault_name: str = "human-input",
+        vault_origin: str = "",
+        vault_field: str = "token",
+        form_kind: str = "otp",
+    ) -> None:
         self.vm_name = vm_name
         self.novnc_url = novnc_url
         self.csrf_token = csrf_token or secrets.token_urlsafe(24)
+        self.form_only = bool(form_only)
+        self.form_title = form_title
+        self.vault_name = vault_name
+        self.vault_origin = vault_origin
+        self.vault_field = vault_field
+        self.form_kind = form_kind
 
 
 def dispatch_workspace_request(
@@ -156,7 +345,18 @@ def dispatch_workspace_request(
     payload = body or {}
 
     if m == "GET" and p == "/":
-        doc = render_workspace_html(csrf_token=state.csrf_token, vm_name=state.vm_name, novnc_url=state.novnc_url)
+        if state.form_only:
+            doc = render_human_input_html(
+                csrf_token=state.csrf_token,
+                vm_name=state.vm_name,
+                title=state.form_title,
+                vault_name=state.vault_name,
+                origin=state.vault_origin,
+                field=state.vault_field,
+                kind=state.form_kind,
+            )
+        else:
+            doc = render_workspace_html(csrf_token=state.csrf_token, vm_name=state.vm_name, novnc_url=state.novnc_url)
         return 200, "text/html; charset=utf-8", doc.encode("utf-8")
 
     if m == "GET" and p == "/local/status":
@@ -205,6 +405,19 @@ def dispatch_workspace_request(
             "reply": "Use Security Data drawer (direct Lockerless relay)." if needs_sec else "Workspace ready.",
         }
         return 200, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
+
+    if p == "/local/human-input":
+        try:
+            res = store_human_input(
+                name=str(payload.get("name") or state.vault_name),
+                origin=str(payload.get("origin") or state.vault_origin),
+                field=str(payload.get("field") or state.vault_field),
+                secret_value=str(payload.get("secret_value") or ""),
+            )
+        except ValueError as exc:
+            return 400, "application/json", json.dumps({"ok": False, "error": "invalid_request", "message": str(exc)}).encode("utf-8")
+        status = 200 if res.get("ok") else 502
+        return status, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
 
     if p == "/local/secret-relay":
         sec = str(payload.get("secret_value") or "")
@@ -279,9 +492,24 @@ def create_workspace_server(
     port: int = 18442,
     vm_name: str = "default",
     novnc_url: str = "",
+    form_only: bool = False,
+    form_title: str = "Human input required",
+    vault_name: str = "human-input",
+    vault_origin: str = "",
+    vault_field: str = "token",
+    form_kind: str = "otp",
 ) -> ThreadingHTTPServer:
     safe_host = assert_loopback_host(host)
-    state = WorkspaceAppState(vm_name=vm_name, novnc_url=novnc_url)
+    state = WorkspaceAppState(
+        vm_name=vm_name,
+        novnc_url=novnc_url,
+        form_only=form_only,
+        form_title=form_title,
+        vault_name=vault_name,
+        vault_origin=vault_origin,
+        vault_field=vault_field,
+        form_kind=form_kind,
+    )
 
     class _Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
