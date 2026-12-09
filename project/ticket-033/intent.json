@@ -1,0 +1,32 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-033",
+  "summary": "Implement full CDP replay, local JSON file loading, Lockerless stale.list, and v0.9.0 contracts",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-033/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/auth.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/contracts.py",
+    "src/cotutorial/models.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/uribus_runtime.py",
+    "src/cotutorial/watcher.py",
+    "tests/test_algorithmic_decision.py",
+    "tests/test_record_and_watch.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cotutorial import redact_secrets
 
-CONTRACT_VERSION = "0.8.0"
+CONTRACT_VERSION = "0.9.0"
 NL_API_SCHEMA = "wellmanifest.nl-api-llm/api-manifest/v1"
 API_REGISTRY_SCHEMA = "wellmanifest.api-registry/v1"
 
@@ -180,6 +180,20 @@ _BUILTIN_LOCKERLESS_CORE_OPS: List[Dict[str, Any]] = [
         "reveals": False,
         "summary": "Read secret-free Lockerless audit events.",
         "nl": {"pl": ["pokaz audyt lockerless", "historia audytu lockerless"], "en": ["list lockerless audit"]},
+    },
+    {
+        "id": "stale.list",
+        "method": "GET",
+        "path": "/api/v1/stale",
+        "args": [],
+        "uri": "proc://lockerless/stale/list",
+        "mcp": "lockerless_stale_list",
+        "skill": "secrets",
+        "principals": ["person", "service"],
+        "mutates": False,
+        "reveals": False,
+        "summary": "List stale or permanently reachable Lockerless credentials.",
+        "nl": {"pl": ["pokaz przestarzale sekrety", "przestarzale wpisy lockerless"], "en": ["list stale secrets", "show stale credentials"]},
     },
 ]
 

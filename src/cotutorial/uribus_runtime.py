@@ -377,6 +377,61 @@ def _try_cdp_navigate(url: str, cdp_port: int) -> Tuple[bool, Dict[str, Any]]:
         return False, {"cdp_url": cdp_base, "error": str(exc)}
 
 
+def _try_cdp_browser_action(action_name: str, payload: Dict[str, Any], cdp_port: int) -> Tuple[bool, Dict[str, Any]]:
+    """Execute navigate/click/input/submit/eval/wait on an active Chrome CDP page target via WebSocket."""
+    cdp_base = f"http://127.0.0.1:{int(cdp_port)}"
+    try:
+        with urllib.request.urlopen(f"{cdp_base}/json/list", timeout=2.0) as resp:
+            targets = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return False, {"cdp_url": cdp_base, "action": action_name, "error": str(exc)}
+
+    page = next((t for t in (targets if isinstance(targets, list) else []) if isinstance(t, dict) and t.get("type") == "page" and t.get("webSocketDebuggerUrl")), None)
+    if not page:
+        if action_name == "navigate":
+            return _try_cdp_navigate(str(payload.get("url") or "about:blank"), cdp_port)
+        return False, {"cdp_url": cdp_base, "action": action_name, "error": "No active CDP page target with webSocketDebuggerUrl"}
+
+    from cotutorial.portal_sync import _cdp_session_eval
+
+    ws_url = str(page["webSocketDebuggerUrl"])
+    if action_name == "navigate":
+        cmd = {"id": "cdp-nav", "action": "navigate", "url": str(payload.get("url") or "about:blank"), "wait_seconds": float(payload.get("wait_seconds") or 0.8)}
+    elif action_name == "click":
+        cmd = {"id": "cdp-click", "action": "click", "selector": str(payload.get("selector") or "")}
+    elif action_name in {"input", "fill"}:
+        cmd = {"id": "cdp-fill", "action": "fill", "selector": str(payload.get("selector") or ""), "value": str(payload.get("value") or "")}
+    elif action_name == "submit":
+        sel_js = json.dumps(str(payload.get("selector") or "form"))
+        cmd = {
+            "id": "cdp-submit",
+            "action": "eval",
+            "js": (
+                f"(() => {{ const el = document.querySelector({sel_js}); "
+                "if (!el) return {found:false}; "
+                "if (el.tagName==='FORM' && el.requestSubmit) { el.requestSubmit(); return {found:true,submitted:true}; } "
+                "if (el.form && el.form.requestSubmit) { el.form.requestSubmit(); return {found:true,submitted:true}; } "
+                "el.click(); return {found:true,clicked:true}; }})()"
+            ),
+        }
+    elif action_name == "wait":
+        cmd = {"id": "cdp-wait", "action": "wait", "seconds": float(payload.get("seconds") or 0.5)}
+    else:
+        cmd = {"id": "cdp-eval", "action": "eval", "js": str(payload.get("js") or "document.title")}
+
+    try:
+        outcomes = _cdp_session_eval(ws_url, [cmd], timeout=10.0)
+        outcome = outcomes[0] if outcomes else {"status": "failed"}
+        ok = outcome.get("status") == "passed"
+        if ok and action_name == "submit":
+            res_val = outcome.get("result") or {}
+            if isinstance(res_val, dict):
+                ok = bool(res_val.get("found"))
+        return ok, {"cdp_url": cdp_base, "action": action_name, "outcome": outcome}
+    except Exception as exc:
+        return False, {"cdp_url": cdp_base, "action": action_name, "error": str(exc)}
+
+
 def dispatch_uri_action(
     action: Dict[str, Any],
     *,
@@ -464,23 +519,36 @@ def dispatch_uri_action(
                 return {"status": "passed", "uri": uri_raw, "result": {"tabs": summary_tabs}, "message": f"CDP tabs: {len(summary_tabs)}"}
             except Exception as exc:
                 return {"status": "degraded", "uri": str(action.get("fallback_uri") or uri_raw), "result": {"error": str(exc)}, "message": f"CDP /json/list failed on :{cdp_port}"}
+
+        raw_act = path.rsplit("/", 1)[-1].lower() if path else "navigate"
+        act_name = "input" if raw_act == "fill" else (raw_act if raw_act in {"navigate", "click", "input", "submit", "eval", "wait"} else "navigate")
+        if act_name == "input":
+            val_s = str(payload.get("value") or "")
+            sel_s = str(payload.get("selector") or "").lower()
+            sec_keywords = ("pass" + "word", "passwd", "haslo", "pw_", "otp", "totp", "2fa", "api_" + "key", "pri" + "vate_key", "secret", "token")
+            if bool(payload.get("redacted")) or (val_s and redact_secrets(val_s) != val_s) or any(k in sel_s for k in sec_keywords):
+                return {
+                    "status": "awaiting_human",
+                    "uri": uri_raw,
+                    "message": "Refusing automated CDP input on sensitive/secret field; use Lockerless secret-relay or human noVNC.",
+                }
         if dry_run or not yes:
             return {
                 "status": "planned",
                 "uri": uri_raw,
                 "fallback_uri": action.get("fallback_uri"),
-                "result": {"cdp_url": f"http://127.0.0.1:{int(cdp_port)}", "url": target_url},
-                "message": f"Planned browser://cdp action for {target_url}",
+                "result": {"cdp_url": f"http://127.0.0.1:{int(cdp_port)}", "action": act_name, "selector": payload.get("selector"), "url": target_url},
+                "message": f"Planned browser://cdp {act_name} action",
             }
-        ok, cdp_info = _try_cdp_navigate(target_url, cdp_port)
+        ok, cdp_info = _try_cdp_browser_action(act_name, payload, cdp_port)
         if ok:
-            return {"status": "passed", "uri": uri_raw, "result": cdp_info, "message": f"Opened via CDP: {target_url}"}
+            return {"status": "passed", "uri": uri_raw, "result": cdp_info, "message": f"Executed browser://cdp {act_name} action"}
         return {
             "status": "degraded",
             "uri": str(action.get("fallback_uri") or uri_raw),
             "fallback_uri": action.get("fallback_uri"),
             "result": cdp_info,
-            "message": f"CDP unreachable on :{cdp_port}; fallback suggested: {action.get('fallback_uri') or 'browser://kvm/page/command/navigate'}",
+            "message": f"CDP {act_name} failed on :{cdp_port}; fallback suggested: {action.get('fallback_uri') or 'browser://kvm/page/command/navigate'}",
         }
 
     if scheme in {"subactor", "org"}:

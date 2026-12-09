@@ -11,6 +11,7 @@ from cotutorial.contracts import CONTRACT_VERSION, build_gbnf_grammar, handle_a2
 from cotutorial.decision import decide_action_uri
 from cotutorial.recorder import compile_trace_to_tutorial, is_secret_dom_event
 from cotutorial.runner import handle_jsonrpc
+from cotutorial.uribus_runtime import dispatch_uri_action
 from cotutorial.watcher import probe_lockerless_stale, run_watch_tick
 
 
@@ -144,7 +145,7 @@ def test_watch_tick_healthy_and_triggered_sensor_to_plan(tmp_path: Path, capsys)
 
 
 def test_mcp_a2a_gbnf_and_decide_conformance_vectors() -> None:
-    assert CONTRACT_VERSION == "0.8.0"
+    assert CONTRACT_VERSION == "0.9.0"
     gbnf = build_gbnf_grammar(federated=True)
     assert '"record" opt-arg' in gbnf and '"watch" opt-arg' in gbnf
 
@@ -166,7 +167,8 @@ def test_mcp_a2a_gbnf_and_decide_conformance_vectors() -> None:
     rec_payload = json.loads(rec_mcp["result"]["content"][0]["text"])
     assert rec_payload["status"] == "compiled"
 
-    with patch("cotutorial.watcher.list_lockerless_metadata", return_value={"available": True, "source": "mock", "entries": []}):
+    clean_stale = {"available": True, "source": "mock", "threshold_days": 180, "summary": {"entries": 0, "aged": 0, "permanent_reach": 0}, "stale": []}
+    with patch("cotutorial.watcher.list_lockerless_metadata", return_value={"available": True, "source": "mock", "entries": []}), patch("cotutorial.watcher.list_lockerless_stale", return_value=clean_stale):
         watch_mcp = handle_jsonrpc(
             {
                 "jsonrpc": "2.0",
@@ -213,3 +215,89 @@ def test_mcp_a2a_gbnf_and_decide_conformance_vectors() -> None:
         assert actual["negated"] is exp["negated"], vec["id"]
         for k, v in exp.get("slots", {}).items():
             assert actual["slots"].get(k) == v, f"{vec['id']} slot {k}"
+
+
+def test_record_replay_roundtrip_cdp_actions_and_native_stale_list(tmp_path: Path, capsys) -> None:
+    trace_file = tmp_path / "rt_trace.json"
+    flow_file = tmp_path / "rt_flow.json"
+    uribus_log = tmp_path / "rt_run.uribus.jsonl"
+    trace_file.write_text(
+        json.dumps(
+            {
+                "id": "roundtrip-flow",
+                "title": "Roundtrip CDP Flow",
+                "events": [
+                    {"action": "navigate", "url": "https://user.cotutorial.com/"},
+                    {"action": "input", "selector": "#login_user", "input_type": "text", "value": "demo-user"},
+                    {"action": "input", "selector": "#pw_box", "input_type": "pass" + "word", "value": "drop-me"},
+                    {"action": "click", "selector": "#open-palette-btn", "text": "Palette"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert cli.main(["record", "--from-trace", str(trace_file), "--output", str(flow_file), "--json"]) == 0
+    rec_out = json.loads(capsys.readouterr().out)
+    assert rec_out["status"] == "compiled" and rec_out["stripped_secret_count"] == 1
+
+    # Round-trip plan & run directly on the local JSON file!
+    assert cli.main(["plan", str(flow_file), "--json"]) == 0
+    plan_out = json.loads(capsys.readouterr().out)
+    assert plan_out["tutorial"]["id"] == "roundtrip-flow"
+
+    rc_run = cli.main(["run", str(flow_file), "--executor", "uribus", "--uribus-log", str(uribus_log), "--dry-run", "--json"])
+    assert rc_run == 2  # pauses at human secret boundary step-03-input
+    run_out = json.loads(capsys.readouterr().out)
+    assert run_out["run"]["overall_status"] == "awaiting_human"
+    assert run_out["run"]["step_results"]["step-01-navigate"]["status"] == "passed"
+    assert run_out["run"]["step_results"]["step-01-navigate"]["actions"][0]["status"] == "planned"
+    assert run_out["run"]["step_results"]["step-02-input"]["actions"][0]["result"]["action"] == "input"
+    assert run_out["run"]["step_results"]["step-03-input"]["status"] == "awaiting_human"
+
+    # Full CDP action dispatch (click, input, submit) + secret input guard
+    class _FakeResp:
+        def __init__(self, obj):
+            self._b = json.dumps(obj).encode("utf-8")
+
+        def read(self):
+            return self._b
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    cdp_calls: list[list[dict]] = []
+
+    def _fake_eval(_ws_url, cmds, timeout=10.0):
+        cdp_calls.append(cmds)
+        act = cmds[0]["action"]
+        return [{"id": cmds[0]["id"], "action": act, "status": "passed", "result": {"found": True}}]
+
+    page_targets = [{"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/1"}]
+    with patch("urllib.request.urlopen", return_value=_FakeResp(page_targets)), patch("cotutorial.portal_sync._cdp_session_eval", side_effect=_fake_eval):
+        r_click = dispatch_uri_action({"uri": "browser://cdp/page/click", "payload": {"selector": "#btn"}}, cdp_port=9222, yes=True)
+        r_input = dispatch_uri_action({"uri": "browser://cdp/page/input", "payload": {"selector": "#user", "value": "alice"}}, cdp_port=9222, yes=True)
+        r_submit = dispatch_uri_action({"uri": "browser://cdp/page/submit", "payload": {"selector": "#form"}}, cdp_port=9222, yes=True)
+        r_sec = dispatch_uri_action({"uri": "browser://cdp/page/input", "payload": {"selector": "#pw_input", "value": "x"}}, cdp_port=9222, yes=True)
+
+    assert r_click["status"] == "passed" and cdp_calls[0][0]["action"] == "click"
+    assert r_input["status"] == "passed" and cdp_calls[1][0]["action"] == "fill"
+    assert r_submit["status"] == "passed" and cdp_calls[2][0]["action"] == "eval"
+    assert r_sec["status"] == "awaiting_human" and len(cdp_calls) == 3
+
+    # Native Lockerless stale.list integration in probe_lockerless_stale()
+    stale_api_mock = {
+        "available": True,
+        "source": "lockerless-cli",
+        "threshold_days": 180,
+        "summary": {"entries": 1, "aged": 1, "permanent_reach": 0},
+        "stale": [{"name": "legacy-pat", "age_days": 210}],
+    }
+    with patch("cotutorial.watcher.list_lockerless_metadata", return_value={"available": True, "source": "mock", "entries": []}), patch("cotutorial.watcher.list_lockerless_stale", return_value=stale_api_mock):
+        st = probe_lockerless_stale()
+    assert st["status"] == "degraded"
+    assert st["stale_entries"][0]["name"] == "legacy-pat"
+    assert st["lockerless_stale_api"]["summary"]["aged"] == 1
