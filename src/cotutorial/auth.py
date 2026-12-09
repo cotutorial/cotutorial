@@ -278,13 +278,15 @@ def _normalize_lockerless_entries(data: Any, *, source: str) -> Dict[str, Any]:
         if not isinstance(item, dict):
             continue
         origins = list(item.get("origins") or ([] if not item.get("origin") else [item.get("origin")]))
-        entries.append(
-            {
-                "name": str(item.get("name", "")),
-                "fields": list(item.get("fields") or []),
-                "origins": origins,
-            }
-        )
+        row: Dict[str, Any] = {
+            "name": str(item.get("name", "")),
+            "fields": list(item.get("fields") or []),
+            "origins": origins,
+        }
+        for ts_key in ("updated_at", "created_at", "expires_at"):
+            if item.get(ts_key) is not None:
+                row[ts_key] = item[ts_key]
+        entries.append(row)
     return {"available": True, "source": source, "entries": entries}
 
 

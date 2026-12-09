@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cotutorial import redact_secrets
 
-CONTRACT_VERSION = "0.7.2"
+CONTRACT_VERSION = "0.8.0"
 NL_API_SCHEMA = "wellmanifest.nl-api-llm/api-manifest/v1"
 API_REGISTRY_SCHEMA = "wellmanifest.api-registry/v1"
 
@@ -534,6 +534,49 @@ COTUTORIAL_OPERATIONS: List[Dict[str, Any]] = [
         ],
         "nl": {"pl": ["^zdecyduj (?<query>.+)$"], "en": ["^decide (?<query>.+)$"]},
     },
+    {
+        "id": "tutorials.record",
+        "method": "POST",
+        "path": "/v1/tutorials/record",
+        "uri": "proc://cotutorial/tutorial/record/v1",
+        "urn": "urn:heyasa:cotutorial:tutorial:record",
+        "mcp": "cotutorial_record",
+        "skill": "tutorials",
+        "principals": ["person", "service"],
+        "mutates": True,
+        "reveals": False,
+        "summary": "Compile a Chrome CDP trace or live session into a secret-stripped cotutorial.tutorial/v1 DAG + UriBus template.",
+        "args": [
+            {"name": "vm", "type": "string", "required": False, "default": "default"},
+            {"name": "cdp_port", "type": "integer", "required": False, "default": 9222},
+            {"name": "from_trace", "type": "string", "required": False},
+            {"name": "tutorial_id", "type": "string", "required": False},
+            {"name": "title", "type": "string", "required": False},
+            {"name": "duration_seconds", "type": "integer", "required": False, "default": 15},
+        ],
+        "nl": {"pl": ["^nagraj sesje (?<title>.+)$", "^nagraj przegladarke$"], "en": ["^record browser$", "^record tutorial (?<title>.+)$"]},
+    },
+    {
+        "id": "watch.tick",
+        "method": "POST",
+        "path": "/v1/watch/tick",
+        "uri": "proc://cotutorial/watch/tick/v1",
+        "urn": "urn:heyasa:cotutorial:watch:tick",
+        "mcp": "cotutorial_watch",
+        "skill": "watch",
+        "principals": ["person", "service"],
+        "mutates": False,
+        "reveals": False,
+        "summary": "Run proactive SENSOR -> TRIGGER -> PLAN tick for TLS expiry, HTTP health, Lockerless staleness, and Twinerd VM readiness.",
+        "args": [
+            {"name": "tls_targets", "type": "string", "required": False},
+            {"name": "http_targets", "type": "string", "required": False},
+            {"name": "check_lockerless", "type": "boolean", "required": False, "default": False},
+            {"name": "check_twinerd", "type": "boolean", "required": False, "default": False},
+            {"name": "warn_days", "type": "integer", "required": False, "default": 30},
+        ],
+        "nl": {"pl": ["^sprawdz sensory$", "^obserwuj tls (?<tls_targets>.+)$"], "en": ["^watch sensors$", "^watch tls (?<tls_targets>.+)$"]},
+    },
 ]
 
 _OPS_BY_ID: Dict[str, Dict[str, Any]] = {op["id"]: op for op in COTUTORIAL_OPERATIONS}
@@ -787,7 +830,7 @@ def build_gbnf_grammar(*, federated: bool = True) -> str:
     return (
         'root ::= cli-cmd | action-uri | dsl-call | resource-urn\n'
         'cli-cmd ::= "cotutorial " subcmd\n'
-        'subcmd ::= "generate " arg | "from-oql " arg | "plan " arg | "verify " arg | "run " arg | "runs" opt-arg | "analyze " arg | "ask " arg | "decide " arg | "templates" | "catalog " catalog-fmt | "mcp" | "doctor" | "login" | "logout" | "whoami" | "twinerd " twcmd\n'
+        'subcmd ::= "generate " arg | "from-oql " arg | "plan " arg | "verify " arg | "run " arg | "runs" opt-arg | "record" opt-arg | "watch" opt-arg | "analyze " arg | "ask " arg | "decide " arg | "templates" | "catalog " catalog-fmt | "mcp" | "doctor" | "login" | "logout" | "whoami" | "twinerd " twcmd\n'
         'catalog-fmt ::= "--format " ("json" | "poa" | "nl-api" | "gbnf" | "a2a" | "mcp" | "json-schema" | "federated")\n'
         'twcmd ::= "status" | "guide " arg | "demo " arg | "clone-browser" opt-arg | "secret-relay" opt-arg | "seal-clipboard" opt-arg | "share-service" opt-arg | "vm-inject" opt-arg | "workspace" opt-arg | "launch-browser" opt-arg\n'
         f'dsl-call ::= ({dsl_ops}) (" " [a-z_]+ "=" [^\\s\\n]+)*\n'
@@ -981,6 +1024,30 @@ def _dispatch_operation(op_id: str, args: Dict[str, Any]) -> Tuple[Dict[str, Any
             str(args["query"]),
             autonomy_mode=str(args.get("autonomy_mode") or "confirm"),
             use_remote=False,
+        )
+    elif op_id == "tutorials.record":
+        from cotutorial.recorder import record_browser_session
+        result = record_browser_session(
+            vm=str(args.get("vm") or "default"),
+            cdp_port=int(args.get("cdp_port") or 9222),
+            from_trace=args.get("from_trace"),
+            events=args.get("events"),
+            duration_seconds=float(args.get("duration_seconds") or 15.0),
+            tutorial_id=str(args.get("tutorial_id") or ""),
+            title=str(args.get("title") or ""),
+        )
+    elif op_id == "watch.tick":
+        from cotutorial.watcher import run_watch_tick
+        tls_raw = str(args.get("tls_targets") or "").strip()
+        http_raw = str(args.get("http_targets") or "").strip()
+        tls_list = [x.strip() for x in tls_raw.split(",") if x.strip()] if tls_raw else []
+        http_list = [x.strip() for x in http_raw.split(",") if x.strip()] if http_raw else []
+        result = run_watch_tick(
+            tls_targets=tls_list,
+            http_targets=http_list,
+            check_lockerless=bool(args.get("check_lockerless", False)),
+            check_twinerd=bool(args.get("check_twinerd", False)),
+            warn_days=int(args.get("warn_days") or 30),
         )
     else:
         raise ValueError(f"unsupported_a2a_operation:{op_id}")

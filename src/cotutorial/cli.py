@@ -155,6 +155,39 @@ def _build_parser() -> argparse.ArgumentParser:
     p_runs.add_argument("--api-base", default=DEFAULT_API_BASE)
     p_runs.add_argument("--json", action="store_true")
 
+    p_rec = sub.add_parser("record", help="Record Chrome CDP session or DOM trace into a secret-stripped cotutorial.tutorial/v1 + UriBus template")
+    p_rec.add_argument("--vm", default="default")
+    p_rec.add_argument("--cdp-port", type=int, default=9222)
+    p_rec.add_argument("--cdp-host", default=None)
+    p_rec.add_argument("--cdp-proxy-url", default=None)
+    p_rec.add_argument("--from-trace", default="", help="Offline CDP/DOM event JSON file path")
+    p_rec.add_argument("--duration", type=float, default=15.0, help="CDP capture duration in seconds")
+    p_rec.add_argument("--id", dest="tutorial_id", default="", help="Compiled tutorial slug/id")
+    p_rec.add_argument("--title", default="", help="Compiled tutorial title")
+    p_rec.add_argument("--output", default="", help="Optional path to write compiled tutorial JSON")
+    p_rec.add_argument("--emit-uribus", default="", help="Optional path to emit 5-mode UriBus TEMPLATE JSONL")
+    p_rec.add_argument("--save-portal", action="store_true", help="Save compiled session to api.cotutorial.com/v1/runs")
+    p_rec.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p_rec.add_argument("--json", action="store_true")
+
+    p_watch = sub.add_parser("watch", help="Run proactive SENSOR -> TRIGGER -> PLAN loop (TLS, HTTP, Lockerless staleness, Twinerd VM)")
+    p_watch.add_argument("--once", action="store_true", default=True, help="Run a single sensor evaluation tick (default)")
+    p_watch.add_argument("--loop", action="store_true", help="Poll repeatedly up to --max-ticks")
+    p_watch.add_argument("--interval", type=float, default=60.0, help="Polling interval seconds when --loop is used")
+    p_watch.add_argument("--max-ticks", type=int, default=1, help="Max ticks when --loop is enabled")
+    p_watch.add_argument("--check-tls", action="append", default=[], help="Host[:port] to check TLS certificate expiry")
+    p_watch.add_argument("--check-http", action="append", default=[], help="HTTP/HTTPS URL to check endpoint health")
+    p_watch.add_argument("--check-lockerless-stale", action="store_true", help="Check Lockerless metadata for expiring/stale entries")
+    p_watch.add_argument("--check-twinerd", action="store_true", help="Check Twinerd VM/noVNC readiness")
+    p_watch.add_argument("--warn-days", type=int, default=30, help="TLS days-remaining warning threshold")
+    p_watch.add_argument("--max-age-days", type=int, default=90, help="Lockerless secret max-age staleness threshold")
+    p_watch.add_argument("--tutorial", default="", help="Override remediation template id on trigger")
+    p_watch.add_argument("--uribus-log", default="", help="Append 5-mode UriBus events to JSONL")
+    p_watch.add_argument("--urtlog-state", default="", help="Mirror UriBus events into UrtLogStore state dir")
+    p_watch.add_argument("--save-portal", action="store_true", help="Save triggered remediation run to /v1/runs")
+    p_watch.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p_watch.add_argument("--json", action="store_true")
+
     p_tw = sub.add_parser("twinerd", help="Drive Twinerd VM noVNC embedded browser guides & AI KVM demos")
     tw_sub = p_tw.add_subparsers(dest="tw_command", required=True)
     p_tw_status = tw_sub.add_parser("status", help="Discover Twinerd VMs, noVNC URLs, TellMesh & KVM readiness")
@@ -471,6 +504,66 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = list_portal_executed_runs(api_base=args.api_base)
         print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else "\n".join(f"{r['run_id']}  [{r['status']}]  {r['title']}  {r.get('reuse_url', '')}" for r in out.get("runs", [])))
         return 0
+
+    if args.command == "record":
+        from cotutorial.recorder import record_browser_session
+
+        res = record_browser_session(
+            vm=args.vm,
+            cdp_port=args.cdp_port,
+            cdp_host=args.cdp_host,
+            cdp_proxy_url=args.cdp_proxy_url,
+            from_trace=args.from_trace or None,
+            duration_seconds=args.duration,
+            tutorial_id=args.tutorial_id,
+            title=args.title,
+            output_path=args.output or None,
+            uribus_out=args.emit_uribus or None,
+            save_portal=bool(args.save_portal),
+            api_base=args.api_base,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        elif res.get("status") == "compiled":
+            tut_d = res["tutorial"]
+            print(f"Recorded tutorial: {tut_d['id']} steps={res['compiled_step_count']} stripped_secrets={res['stripped_secret_count']} plan_hash=sha256:{tut_d['plan_hash']}")
+            for st in tut_d["steps"]:
+                if st.get("actor") == "human":
+                    for lnk in st.get("bang_links") or []:
+                        print(f"!{lnk}")
+                    for cmd in st.get("bang_commands") or []:
+                        print(f"!{cmd}")
+        else:
+            print(f"Record status={res.get('status')}: {res.get('error') or res.get('fallback_hint')}", file=sys.stderr)
+        return 0 if res.get("status") == "compiled" else 2
+
+    if args.command == "watch":
+        from cotutorial.watcher import run_watch_loop
+
+        eff_once = not bool(args.loop or int(args.max_ticks) > 1)
+        res = run_watch_loop(
+            once=eff_once,
+            interval_seconds=args.interval,
+            max_ticks=max(1, int(args.max_ticks)),
+            tls_targets=args.check_tls,
+            http_targets=args.check_http,
+            check_lockerless=bool(args.check_lockerless_stale),
+            check_twinerd=bool(args.check_twinerd),
+            warn_days=args.warn_days,
+            max_age_days=args.max_age_days,
+            tutorial_override=args.tutorial,
+            uribus_log=args.uribus_log or None,
+            urtlog_state_dir=args.urtlog_state or None,
+            save_portal=bool(args.save_portal),
+            api_base=args.api_base,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"Watch status={res.get('overall_status')} sensors={len(res.get('sensors') or [])} triggers_fired={len(res.get('triggers_fired') or [])} plans={len(res.get('materialized_plans') or [])}")
+            for tr in res.get("triggers_fired") or []:
+                print(f"  TRIGGER [{tr['status']}] {tr['sensor_uri']} -> !cotutorial plan {tr['remediation_template']}")
+        return 0 if res.get("overall_status") == "healthy" else 2
 
     if args.command == "twinerd":
         if args.tw_command == "status":

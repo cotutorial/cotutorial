@@ -464,6 +464,28 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
                     autonomy_mode=str(args.get("autonomy_mode") or "confirm"),
                     use_remote=bool(args.get("use_remote", False)),
                 )
+            elif name == "cotutorial_record":
+                from cotutorial.recorder import record_browser_session
+                payload = record_browser_session(
+                    vm=str(args.get("vm") or "default"),
+                    cdp_port=int(args.get("cdp_port") or 9222),
+                    from_trace=args.get("from_trace"),
+                    events=args.get("events"),
+                    duration_seconds=float(args.get("duration_seconds") or 15.0),
+                    tutorial_id=str(args.get("tutorial_id") or ""),
+                    title=str(args.get("title") or ""),
+                )
+            elif name == "cotutorial_watch":
+                from cotutorial.watcher import run_watch_tick
+                tls_raw = str(args.get("tls_targets") or "").strip()
+                http_raw = str(args.get("http_targets") or "").strip()
+                payload = run_watch_tick(
+                    tls_targets=[x.strip() for x in tls_raw.split(",") if x.strip()] if tls_raw else [],
+                    http_targets=[x.strip() for x in http_raw.split(",") if x.strip()] if http_raw else [],
+                    check_lockerless=bool(args.get("check_lockerless", False)),
+                    check_twinerd=bool(args.get("check_twinerd", False)),
+                    warn_days=int(args.get("warn_days") or 30),
+                )
             else:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
             op_meta = _MCP_OP_META.get(name) or {}
