@@ -279,7 +279,7 @@ def probe_version() -> Dict[str, Any]:
     except importlib.metadata.PackageNotFoundError:
         pass
 
-    source_version = installed_version if installed_version != "not-installed" else "0.7.2"
+    source_version = installed_version if installed_version != "not-installed" else "0.8.0"
     git_head = "unknown"
     repo_root = pkg_dir.parent.parent
     if (repo_root / "VERSION").is_file():

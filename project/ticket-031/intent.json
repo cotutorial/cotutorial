@@ -1,0 +1,33 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-031",
+  "summary": "Add cotutorial record, watch, conformance vectors and 0.8.0 contracts",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-031/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/auth.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/contracts.py",
+    "src/cotutorial/models.py",
+    "src/cotutorial/recorder.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/watcher.py",
+    "tests/fixtures/decide_conformance_vectors.json",
+    "tests/test_algorithmic_decision.py",
+    "tests/test_record_and_watch.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

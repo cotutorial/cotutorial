@@ -1,0 +1,131 @@
+{
+  "schema": "wellmanifest.system-one-conformance/v1",
+  "vectors": [
+    {
+      "id": "lk_list_pl",
+      "query": "pokaz wpisy w lockerless",
+      "autonomy_mode": "confirm",
+      "expected": {
+        "selected_uri": "proc://lockerless/secrets/list",
+        "risk_score": 1,
+        "execution_allowed": true,
+        "blocked_by_constraint": null,
+        "negated": false,
+        "slots": {}
+      }
+    },
+    {
+      "id": "lk_list_en",
+      "query": "list secrets in lockerless",
+      "autonomy_mode": "confirm",
+      "expected": {
+        "selected_uri": "proc://lockerless/secrets/list",
+        "risk_score": 1,
+        "execution_allowed": true,
+        "blocked_by_constraint": null,
+        "negated": false,
+        "slots": {}
+      }
+    },
+    {
+      "id": "neg_pl_lockerless",
+      "query": "nie usuwaj sekretow w lockerless",
+      "autonomy_mode": "auto",
+      "expected": {
+        "selected_uri_prefix": "proc://lockerless/secrets/",
+        "execution_allowed": false,
+        "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
+        "negated": true,
+        "slots": {}
+      }
+    },
+    {
+      "id": "neg_pl_deploy",
+      "query": "nie uruchamiaj wdrozenia",
+      "autonomy_mode": "auto",
+      "expected": {
+        "execution_allowed": false,
+        "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
+        "negated": true,
+        "slots": {}
+      }
+    },
+    {
+      "id": "neg_en_delete",
+      "query": "please don't delete lockerless secrets",
+      "autonomy_mode": "confirm",
+      "expected": {
+        "selected_uri_prefix": "proc://lockerless/secrets/",
+        "execution_allowed": false,
+        "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
+        "negated": true,
+        "slots": {}
+      }
+    },
+    {
+      "id": "lk_lease_confirm_gated",
+      "query": "wydaj lease openrouter",
+      "autonomy_mode": "confirm",
+      "expected": {
+        "selected_uri": "proc://lockerless/leases/issue",
+        "risk_score": 3,
+        "execution_allowed": false,
+        "blocked_by_constraint": "POLICY-AUTONOMY-CONFIRM-GATE",
+        "negated": false,
+        "slots": {"entry": "openrouter"}
+      }
+    },
+    {
+      "id": "lk_lease_auto_allowed",
+      "query": "wydaj lease openrouter",
+      "autonomy_mode": "auto",
+      "expected": {
+        "selected_uri": "proc://lockerless/leases/issue",
+        "risk_score": 3,
+        "execution_allowed": true,
+        "blocked_by_constraint": null,
+        "negated": false,
+        "slots": {"entry": "openrouter"}
+      }
+    },
+    {
+      "id": "lk_audit_pl",
+      "query": "pokaz audyt lockerless",
+      "autonomy_mode": "confirm",
+      "expected": {
+        "selected_uri": "proc://lockerless/audit/list",
+        "risk_score": 1,
+        "execution_allowed": true,
+        "blocked_by_constraint": null,
+        "negated": false,
+        "slots": {}
+      }
+    },
+    {
+      "id": "twinerd_clone_slots",
+      "query": "sklonuj chrome do --vm dev-onboarding",
+      "autonomy_mode": "confirm",
+      "expected": {
+        "selected_uri": "proc://cotutorial/twinerd/clone-plan/v1",
+        "risk_score": 1,
+        "execution_allowed": true,
+        "blocked_by_constraint": null,
+        "negated": false,
+        "slots": {"browser": "chrome", "vm": "dev-onboarding"}
+      }
+    },
+    {
+      "id": "lk_share_suggest_gated",
+      "query": "utworz jednorazowy link lockerless",
+      "autonomy_mode": "suggest",
+      "expected": {
+        "selected_uri": "proc://lockerless/shares/create",
+        "risk_score": 3,
+        "execution_allowed": false,
+        "blocked_by_constraint": "POLICY-AUTONOMY-SUGGEST-GATE",
+        "negated": false,
+        "slots": {}
+      }
+    }
+  ]
+}
