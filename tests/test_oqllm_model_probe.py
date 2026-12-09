@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import urllib.parse
 
+FAKE_KEY = "k-test"
+
 from cotutorial import oqllm_probe as op
 
 
@@ -50,11 +52,12 @@ def test_approval_urls_are_one_click_and_secret_free() -> None:
     assert op.approval_url({"state": "available"}) == ""
 
 
-def test_probe_models_is_sequential_and_reports_cold_and_warm() -> None:
+def test_probe_models_is_sequential_and_reports_cold_and_warm(monkeypatch) -> None:
+    monkeypatch.setenv("OQLLM_API_KEY", FAKE_KEY)
     calls: list[str] = []
 
     def fetch(method, url, headers, body, timeout):
-        assert headers["X-API-Key"] == "k-test"
+        assert headers["X-API-Key"] == FAKE_KEY
         if url.endswith("/v1/models"):
             return _resp(200, {"data": [
                 {"id": "poa/v1", "owned_by": "heyasa"},
@@ -69,7 +72,7 @@ def test_probe_models_is_sequential_and_reports_cold_and_warm() -> None:
             return _resp(403, {"error": "tellmesh_pregrant_required", "device_id": "linux-711b", "operation_uri": "proc://device/linux-711b/llm/chat/v1"})
         return _resp(404, "<html>")
 
-    rows = op.probe_models(token="k-test", api_base="https://api.example", fetch=fetch)
+    rows = op.probe_models(api_base="https://api.example", fetch=fetch)
     by_model = {r["model"]: r for r in rows}
     assert by_model["poa/v1"]["state"] == "available" and by_model["poa/v1"]["warm_sec"] is not None
     assert by_model["d1:3b"]["state"] == "needs_pregrant" and by_model["d1:3b"]["warm_sec"] is None
@@ -89,7 +92,8 @@ def test_device_filter_and_report_only_exit_code(monkeypatch, capsys) -> None:
             return _resp(200, {"data": [{"id": "poa/v1", "owned_by": "heyasa"}, {"id": "bielik:latest", "owned_by": "tellmesh:jetson-867e"}]})
         return _resp(502, {"error": "tellmesh_dispatch_failed", "tellmesh_status": 403, "device_id": "jetson-867e"})
 
-    rows = op.probe_models(device="jetson-867e", token="k", api_base="https://api.example", fetch=fetch)
+    monkeypatch.setenv("OQLLM_API_KEY", FAKE_KEY)
+    rows = op.probe_models(device="jetson-867e", api_base="https://api.example", fetch=fetch)
     assert [r["model"] for r in rows] == ["bielik:latest"]
     assert rows[0]["state"] == "dispatch_denied" and rows[0]["approve_url"] == ""
     assert "jedno urzadzenie" in rows[0]["reason"]

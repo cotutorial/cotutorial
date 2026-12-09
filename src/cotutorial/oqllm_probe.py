@@ -111,20 +111,20 @@ def approval_url(result: Dict[str, Any], *, model: str = "", primary_device: str
     return ""
 
 
-def list_models(api_base: str, token: str, *, timeout: float = 30.0, fetch: Fetch = _default_fetch) -> List[Dict[str, Any]]:
-    status, text = fetch("GET", f"{api_base}/v1/models", {"X-API-Key": token}, None, timeout)
+def list_models(api_base: str, api_key: str, *, timeout: float = 30.0, fetch: Fetch = _default_fetch) -> List[Dict[str, Any]]:
+    status, text = fetch("GET", f"{api_base}/v1/models", {"X-API-Key": api_key}, None, timeout)
     if status != 200:
         raise RuntimeError(f"GET /v1/models returned HTTP {status}")
     return [m for m in (_json(text).get("data") or []) if isinstance(m, dict) and m.get("id")]
 
 
-def _call(api_base: str, token: str, model: str, kind: str, timeout: float, fetch: Fetch) -> Dict[str, Any]:
+def _call(api_base: str, api_key: str, model: str, kind: str, timeout: float, fetch: Fetch) -> Dict[str, Any]:
     if kind == "embed":
         url, body = f"{api_base}/v1/embeddings", {"model": model, "input": "test"}
     else:
         url = f"{api_base}/v1/chat/completions"
         body = {"model": model, "stream": False, "max_tokens": 16, "messages": [{"role": "user", "content": PROMPT}]}
-    headers = {"X-API-Key": token, "Content-Type": "application/json"}
+    headers = {"X-API-Key": api_key, "Content-Type": "application/json"}
     started = time.monotonic()
     try:
         status, text = fetch("POST", url, headers, json.dumps(body).encode(), timeout)
@@ -138,13 +138,13 @@ def probe_models(
     *,
     device: str = "",
     api_base: str = DEFAULT_OQLLM_API,
-    token: Optional[str] = None,
+    api_key: Optional[str] = None,
     timeout: float = 150.0,
     primary_device: str = PRIMARY_DEVICE,
     fetch: Fetch = _default_fetch,
 ) -> List[Dict[str, Any]]:
     """Probe models sequentially; a model that answers is called a second time for its warm latency."""
-    key = token or resolve_oqllm_token()
+    key = api_key or resolve_oqllm_token()
     if not key:
         raise RuntimeError("OQLLM API key not configured (OQLLM_API_KEY or ~/.config/oqllm/credentials.json).")
     catalog = list_models(api_base, key, fetch=fetch)
