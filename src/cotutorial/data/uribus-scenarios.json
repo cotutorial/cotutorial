@@ -248,6 +248,95 @@
           ]
         }
       ]
+    },
+    {
+      "id": "cometapi-signup-api-key",
+      "title": "Register CometAPI, create an API key and activate the OQLLM gateway",
+      "summary": "Guides a human through CometAPI signup or login, an email code when needed via the cotutorial form-only link, API key creation, sealing the key into Lockerless, and verifying it through the OQLLM gateway.",
+      "tags": [
+        "cometapi",
+        "oqllm",
+        "gateway",
+        "api-key",
+        "lockerless",
+        "email-code",
+        "otp",
+        "human-boundary"
+      ],
+      "steps": [
+        {
+          "id": "step-1-open-cometapi",
+          "title": "Open the CometAPI console and sign in",
+          "actor": "human",
+          "kind": "manual",
+          "boundary_code": "cometapi_account_human_boundary",
+          "description": "Sign in with the existing account, Google OAuth, or create a new account. This is a human boundary; never send passwords or OAuth codes to AI chat.",
+          "bang_links": [
+            "https://www.cometapi.com/console/login",
+            "https://www.cometapi.com/console/register"
+          ]
+        },
+        {
+          "id": "step-2-provide-email-code",
+          "title": "Provide an email code through the cotutorial form if CometAPI asks for one",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-open-cometapi"
+          ],
+          "boundary_code": "lockerless_ephemeral_otp_relay",
+          "security_input_kind": "otp",
+          "description": "Run the form-only workspace on the host, open its link, and paste the email code there. The value goes directly to Lockerless; the operator does not need to enter the VM.",
+          "bang_links": [
+            "http://127.0.0.1:18442/"
+          ],
+          "bang_commands": [
+            "cotutorial twinerd workspace --form-only --port 18442 --form-origin https://www.cometapi.com --vault-name cometapi-email-code --field token --form-title \"CometAPI email code\""
+          ]
+        },
+        {
+          "id": "step-3-create-and-seal-api-key",
+          "title": "Create the CometAPI API key and seal it into Lockerless",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-2-provide-email-code"
+          ],
+          "boundary_code": "lockerless_clipboard_seal",
+          "security_input_kind": "api_key",
+          "description": "Create a key named for this host in the CometAPI console, then pipe it to Lockerless over stdin. Do not paste the key into chat or a URL.",
+          "bang_links": [
+            "https://www.cometapi.com/console/token"
+          ],
+          "bang_commands": [
+            "lockerless put --name cometapi --origin https://api.cometapi.com --field api_key --value-stdin"
+          ]
+        },
+        {
+          "id": "step-4-verify-gateway",
+          "title": "Verify the key and activate the OQLLM CometAPI gateway",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-create-and-seal-api-key"
+          ],
+          "description": "Refresh the gateway model catalogue, generate the subllm policy and confirm CometAPI is available to OQLLM.",
+          "probe": {
+            "type": "oqllm_ready"
+          },
+          "sensors": [
+            {
+              "uri": "sensor://oqllm/gateway/cometapi",
+              "description": "OQLLM gateway readiness"
+            }
+          ],
+          "bang_commands": [
+            "oqllm gateway models --refresh --gateway cometapi",
+            "oqllm gateway sync",
+            "oqllm doctor"
+          ]
+        }
+      ]
     }
   ]
 }
