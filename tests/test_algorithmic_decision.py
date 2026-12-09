@@ -240,11 +240,76 @@ def test_system_one_lockerless_ranking_and_noul_options_payload() -> None:
 
     q_by_id = {q["id"]: q for q in captured[0]["questions"]}
     assert q_by_id["execution_allowed"]["options"] == ["true", "false"]
+    assert captured[0]["timeout"] >= 15
+    assert captured[0]["keep_alive"] == 300
     assert out["selected_uri"] == "proc://lockerless/secrets/list"
     assert out["execution_allowed"] is False
     assert out["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
 
     from cotutorial.contracts import CONTRACT_VERSION
     assert CONTRACT_VERSION == "0.9.0"
+
+
+def test_decide_action_uri_local_oqllm_sub03_headers_float_risk_and_fallback() -> None:
+    from unittest.mock import patch
+
+    seen: list[tuple[str, dict, dict]] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict, receipt_id: str) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+            self.headers = {"X-OQLLM-Receipt-Id": receipt_id}
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    def _capture(req, timeout=30):
+        body = json.loads(req.data.decode("utf-8"))
+        hdrs = {k.lower(): v for k, v in req.header_items()}
+        seen.append((req.full_url, body, hdrs))
+        return _FakeResp(
+            {
+                "model": "d1:3b",
+                "decision_source": "native_d1",
+                "answers": {
+                    "action_uri": "proc://lockerless/secrets/list",
+                    "risk_score": 2.65,
+                    "execution_allowed": True,
+                },
+                "probabilities": {},
+            },
+            "oqdec_native_d1_01",
+        )
+
+    with patch("cotutorial.decision._is_loopback_port_open", return_value=True), patch(
+        "urllib.request.urlopen", side_effect=_capture
+    ):
+        out = decide_action_uri("pokaz wpisy w lockerless", autonomy_mode="confirm", auth_key="k", use_remote=True)
+
+    assert len(seen) == 1
+    url, payload, hdrs = seen[0]
+    assert url == "http://127.0.0.1:11437/v1/decide"
+    assert payload["timeout"] == 30 and payload["keep_alive"] == 300
+    assert hdrs.get("x-subactor-application") == "cotutorial"
+    assert hdrs.get("x-subactor-function") == "decide"
+    assert out["decision_source"] == "oqllm-decide"
+    assert out["decision_model"] == "d1:3b"
+    assert out["remote_decision_source"] == "native_d1"
+    assert out["decide_receipt_id"] == "oqdec_native_d1_01"
+    assert out["risk_score"] == 3
+    assert out["execution_allowed"] is False
+    assert out["blocked_by_constraint"] == "POLICY-AUTONOMY-CONFIRM-GATE"
+
+    with patch("cotutorial.decision._is_loopback_port_open", return_value=False):
+        fb = decide_action_uri("pokaz wpisy w lockerless", auth_key="", use_remote=True)
+    assert fb["decision_source"] == "local-deterministic"
+    assert fb["selected_uri"] == "proc://lockerless/secrets/list"
+    assert fb["decision_model"] is None
 
 

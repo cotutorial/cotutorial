@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from cotutorial import detect_negation, extract_slots, match_intent, redact_secrets
 from cotutorial.contracts import COTUTORIAL_OPERATIONS, load_lockerless_contract
@@ -33,10 +35,49 @@ def _cost_attribution_headers(auth_key: Optional[str]) -> Dict[str, str]:
         "Accept": "application/json",
         "HTTP-Referer": os.environ.get("OPENROUTER_APP_URL", "https://cotutorial.com"),
         "X-OpenRouter-Title": os.environ.get("OPENROUTER_APP_NAME", "cotutorial"),
+        "X-Subactor-Application": "cotutorial",
+        "X-Subactor-Function": "decide",
     }
     if auth_key:
         headers["Authorization"] = f"Bearer {auth_key}"
     return headers
+
+
+def _normalize_decide_url(base: str) -> str:
+    cleaned = base.strip().rstrip("/")
+    return cleaned if cleaned.endswith("/v1/decide") else f"{cleaned}/v1/decide"
+
+
+def _is_loopback_port_open(base_url: str, timeout: float = 0.25) -> bool:
+    try:
+        parsed = urlsplit(base_url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _resolve_decide_targets(
+    base_url: Optional[str],
+    decide_env_base: str,
+    effective_key: Optional[str],
+    local_base: str,
+    remote_base: str,
+) -> List[Tuple[str, Optional[str]]]:
+    explicit = (base_url or decide_env_base or "").strip()
+    if explicit:
+        return [(_normalize_decide_url(explicit), effective_key)]
+    targets: List[Tuple[str, Optional[str]]] = []
+    disable_local = os.environ.get("COTUTORIAL_DISABLE_LOCAL_OQLLM", "").strip().lower() in ("1", "true", "yes")
+    if not disable_local and _is_loopback_port_open(local_base):
+        targets.append((_normalize_decide_url(local_base), effective_key))
+    if effective_key:
+        remote_url = _normalize_decide_url(remote_base)
+        if all(u != remote_url for u, _ in targets):
+            targets.append((remote_url, effective_key))
+    return targets
 
 
 def _candidate_index() -> Tuple[List[str], Dict[str, Dict[str, Any]], List[str]]:
@@ -143,10 +184,10 @@ def decide_action_uri(
     base_url: Optional[str] = None,
     auth_key: Optional[str] = None,
     use_remote: bool = True,
-    timeout: float = 10.0,
+    timeout: float = 30.0,
 ) -> Dict[str, Any]:
     """Run System One single-pass typed URI decision (`choice`, `score`, `noul`) with Policy-DSL enforcement."""
-    from cotutorial.oqllm_bridge import resolve_oqllm_base, resolve_oqllm_token
+    from cotutorial.oqllm_bridge import DEFAULT_LOCAL_OQLLM, resolve_oqllm_base, resolve_oqllm_token
 
     safe_query = redact_secrets(query or "")
     negated = detect_negation(safe_query)
@@ -166,13 +207,22 @@ def decide_action_uri(
     probabilities: Dict[str, Any] = {}
     decision_source = "local-deterministic"
     decide_receipt_id: Optional[str] = None
+    decision_model: Optional[str] = None
+    remote_decision_source: Optional[str] = None
 
     effective_key = auth_key if auth_key is not None else resolve_oqllm_token()
     decide_env_base = os.environ.get("OQLLM_DECIDE_URL", "").strip()
-    if use_remote and (effective_key or base_url or decide_env_base):
-        resolved_base = (base_url or decide_env_base or resolve_oqllm_base()).rstrip("/")
-        url = resolved_base if resolved_base.endswith("/v1/decide") else f"{resolved_base}/v1/decide"
+    targets = _resolve_decide_targets(
+        base_url,
+        decide_env_base,
+        effective_key,
+        DEFAULT_LOCAL_OQLLM,
+        resolve_oqllm_base(),
+    ) if use_remote else []
+    if targets:
         payload = {
+            "timeout": max(15, min(int(round(timeout)), 120)),
+            "keep_alive": 300,
             "state": {"query": safe_query, "slots": slots, "negated": negated, "autonomy_mode": autonomy_mode},
             "questions": [
                 {"id": "action_uri", "type": "choice", "question": "Select canonical Action URI for query", "options": candidate_uris},
@@ -180,33 +230,39 @@ def decide_action_uri(
                 {"id": "execution_allowed", "type": "noul", "question": "Is automatic execution safe and not negated by the user?", "options": ["true", "false"]},
             ],
         }
-        try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                headers=_cost_attribution_headers(effective_key),
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                decide_receipt_id = resp.headers.get("X-OQLLM-Receipt-Id")
-                remote = json.loads(resp.read().decode("utf-8"))
-            answers = remote.get("answers") or {}
-            cand_choice = str(answers.get("action_uri") or "")
-            if cand_choice in candidate_uris:
-                selected_uri = cand_choice
-                try:
-                    risk_score = max(1, min(3, int(answers.get("risk_score", 2))))
-                except (TypeError, ValueError):
-                    risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
-                raw_exec = answers.get("execution_allowed")
-                if isinstance(raw_exec, bool):
-                    execution_allowed = raw_exec
-                elif isinstance(raw_exec, str):
-                    execution_allowed = raw_exec.strip().lower() in ("true", "1", "yes", "allow")
-                probabilities = dict(remote.get("probabilities") or {})
-                decision_source = "oqllm-decide"
-        except Exception:
-            pass
+        encoded_payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        for url, target_key in targets:
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=encoded_payload,
+                    headers=_cost_attribution_headers(target_key),
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    receipt_hdr = resp.headers.get("X-OQLLM-Receipt-Id")
+                    remote = json.loads(resp.read().decode("utf-8"))
+                answers = remote.get("answers") or {}
+                cand_choice = str(answers.get("action_uri") or "")
+                if cand_choice in candidate_uris:
+                    selected_uri = cand_choice
+                    decide_receipt_id = receipt_hdr
+                    try:
+                        risk_score = max(1, min(3, int(round(float(answers.get("risk_score", 2))))))
+                    except (TypeError, ValueError):
+                        risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
+                    raw_exec = answers.get("execution_allowed")
+                    if isinstance(raw_exec, bool):
+                        execution_allowed = raw_exec
+                    elif isinstance(raw_exec, str):
+                        execution_allowed = raw_exec.strip().lower() in ("true", "1", "yes", "allow")
+                    probabilities = dict(remote.get("probabilities") or {})
+                    decision_source = "oqllm-decide"
+                    decision_model = str(remote.get("model")) if remote.get("model") else None
+                    remote_decision_source = str(remote.get("decision_source")) if remote.get("decision_source") else None
+                    break
+            except Exception:
+                continue
 
     if not selected_uri:
         selected_uri, uri_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
@@ -241,6 +297,8 @@ def decide_action_uri(
         "probabilities": probabilities,
         "decision_source": decision_source,
         "decide_receipt_id": decide_receipt_id,
+        "decision_model": decision_model,
+        "remote_decision_source": remote_decision_source,
     }
 
 
