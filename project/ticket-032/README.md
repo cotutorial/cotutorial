@@ -2,8 +2,9 @@
 
 - **ID**: ticket-032
 - **Owner**: unresolved:human
-- **Status**: IN_PROGRESS
-- **Workflow state**: EDIT
+- **Status**: DONE
+- **Workflow state**: PUBLICATION
+- **Merged**: PR #32
 - **Created**: 2026-12-09
 
 ## Goal and scope
