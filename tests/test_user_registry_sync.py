@@ -3,7 +3,49 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 
-from cotutorial.portal_sync import list_user_registry_tutorials, save_executed_run_to_portal, save_user_registry_tutorial
+from cotutorial.models import Tutorial
+from cotutorial.portal_sync import (
+    list_user_registry_tutorials,
+    save_executed_run_to_portal,
+    save_user_registry_tutorial,
+    tutorial_from_registry_doc,
+)
+from cotutorial.urirun_gate import evaluate_urirun_acceptance
+
+
+def test_registry_command_steps_become_gate_accepted_shell_actions() -> None:
+    doc = {
+        "schema": "cotutorial.plan/v1",
+        "id": "cmd-flow",
+        "title": "Command Flow",
+        "steps": [
+            {
+                "id": "probe",
+                "title": "Probe",
+                "actor": "machine",
+                "kind": "read",
+                "command": "set -e\necho probe",
+            },
+            {
+                "id": "open",
+                "title": "Open URL",
+                "actor": "human",
+                "kind": "manual",
+                "command": "open 'https://example.com'",
+            },
+        ],
+    }
+    tut = Tutorial.from_dict(tutorial_from_registry_doc(doc))
+    probe = tut.steps[0]
+    assert probe.kind == "write"
+    assert probe.actions == [
+        {
+            "uri": "shell://local/exec",
+            "payload": {"command": "set -e\necho probe", "shell": True, "timeout_seconds": 3600},
+        }
+    ]
+    gate = evaluate_urirun_acceptance(tut)
+    assert gate["accepted"] is True, gate["violations"]
 
 
 def test_user_registry_tutorial_sync_attaches_personauth_bearer_and_redacts(tmp_path: Path, monkeypatch) -> None:
@@ -112,6 +154,7 @@ def test_runner_and_cli_resolve_private_user_registry_by_id_or_url(tmp_path: Pat
     try:
         base = f"http://127.0.0.1:{port}"
         monkeypatch.setenv("COTUTORIAL_API_BASE", base)
+        monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
 
         tut, waves = plan_tutorial("my-priv-flow")
         assert tut.id == "my-priv-flow" and len(waves) == 2
@@ -121,6 +164,18 @@ def test_runner_and_cli_resolve_private_user_registry_by_id_or_url(tmp_path: Pat
         assert run_u.overall_status == "ready"
 
         assert cli_main(["registry", "list", "--api-base", base]) == 0
+        assert cli_main(
+            [
+                "registry",
+                "run",
+                "my-priv-flow",
+                "--executor",
+                "uribus",
+                "--dry-run",
+                "--uribus-log",
+                str(tmp_path / "registry.uribus.jsonl"),
+            ]
+        ) == 2
         assert cli_main(["run", "https://user.cotutorial.com/?tab=registry&template=my-priv-flow#registry", "--yes"]) == 2
     finally:
         srv.shutdown()

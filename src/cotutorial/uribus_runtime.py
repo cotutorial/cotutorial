@@ -587,7 +587,28 @@ def dispatch_uri_action(
             return {"status": "planned", "uri": uri_raw, "result": {"command": cmd}, "message": f"Dry-run shell command: {cmd}"}
         if not cmd:
             return {"status": "failed", "uri": uri_raw, "message": "Missing shell payload command"}
-        proc = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=15)
+        timeout_raw = payload.get("timeout_seconds", payload.get("timeout", 15))
+        try:
+            timeout_seconds = max(1.0, min(float(timeout_raw), 3600.0))
+        except (TypeError, ValueError):
+            timeout_seconds = 15.0
+        try:
+            if payload.get("shell") or "\n" in cmd:
+                proc = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout_seconds)
+            else:
+                proc = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            return {
+                "status": "failed",
+                "uri": uri_raw,
+                "message": f"Shell command timed out after {timeout_seconds:g}s",
+            }
+        except Exception as exc:
+            return {
+                "status": "failed",
+                "uri": uri_raw,
+                "message": f"Shell command failed to start: {redact_secrets(str(exc))}",
+            }
         return {
             "status": "passed" if proc.returncode == 0 else "failed",
             "uri": uri_raw,
@@ -603,7 +624,7 @@ def _execute_mutating_step(step: TutorialStep, *, dry_run: bool, yes: bool) -> D
         cmds = [
             [
                 "lockerless", "exec", "--name", "willman-integration", "--origin", "https://github.com",
-                "--field", "app_id", "--as", "WILLMAN_APP_ID_VAL", "--",
+                "--field", "client_id", "--as", "WILLMAN_APP_ID_VAL", "--",
                 "sh", "-c", 'gh variable set WILLMAN_APP_ID --repo dockuri/dockuri --body "$WILLMAN_APP_ID_VAL"',
             ],
             [

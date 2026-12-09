@@ -24,13 +24,13 @@
           "kind": "manual",
           "depends_on": ["step-1-probe-org-apps"],
           "boundary_code": "github_app_no_pat_api",
-          "description": "GitHub provides no PAT/API endpoint to create or install a GitHub App or mint its PEM private key, and a TellMesh merge grant covers PR merge only. Install/verify the App in the organization settings, then store app_id and private_key in Lockerless.",
+          "description": "GitHub provides no PAT/API endpoint to create or install a GitHub App or mint its PEM private key, and a TellMesh merge grant covers PR merge only. Install/verify the App in the organization settings, then store client_id (the GitHub App ID) and private_key in Lockerless.",
           "bang_links": [
             "https://github.com/organizations/heyasa/settings/installations",
             "https://github.com/organizations/heyasa/settings/apps/new"
           ],
           "bang_commands": [
-            "lockerless put --name willman-integration --origin https://github.com --field app_id --value <APP_ID>",
+            "lockerless put --name willman-integration --origin https://github.com --field client_id --value <APP_ID>",
             "lockerless put --name willman-integration --origin https://github.com --field private_key --value-stdin < /path/to/willman-integration.private-key.pem"
           ]
         },
@@ -40,9 +40,9 @@
           "actor": "machine",
           "kind": "read",
           "depends_on": ["step-2-human-install-app"],
-          "description": "Confirms willman-integration appears in org installations and Lockerless holds app_id + private_key metadata.",
-          "probe": {"type": "lockerless_entry_exists", "entry_name": "willman-integration", "required_fields": ["app_id", "private_key"]},
-          "sensors": [{"uri": "sensor://lockerless/entry/willman-integration", "description": "Lockerless willman-integration app_id+private_key metadata sensor"}]
+          "description": "Confirms willman-integration appears in org installations and Lockerless holds client_id + private_key metadata.",
+          "probe": {"type": "lockerless_entry_exists", "entry_name": "willman-integration", "required_fields": ["client_id", "private_key"]},
+          "sensors": [{"uri": "sensor://lockerless/entry/willman-integration", "description": "Lockerless willman-integration client_id+private_key metadata sensor"}]
         },
         {
           "id": "step-4-configure-repo-secrets",
@@ -51,7 +51,7 @@
           "kind": "write",
           "requires_grant": true,
           "depends_on": ["step-3-verify-app-and-vault"],
-          "description": "With explicit --yes / TellMesh grant, leases app_id and private_key from Lockerless in-memory and writes WILLMAN_APP_ID + WILLMAN_APP_PRIVATE_KEY.",
+          "description": "With explicit --yes / TellMesh grant, leases client_id and private_key from Lockerless in-memory and writes WILLMAN_APP_ID + WILLMAN_APP_PRIVATE_KEY.",
           "bang_commands": ["cotutorial run github-app-install-lockerless --yes --resume <run_id>"]
         }
       ]

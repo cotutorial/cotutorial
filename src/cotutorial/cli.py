@@ -326,6 +326,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--dry-run", action="store_true")
     p_reg_run.add_argument("--human-done", action="store_true")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
+    p_reg_run.add_argument("--executor", choices=("standard", "uribus"), default="standard")
+    p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
+    p_reg_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory")
     p_reg_run.add_argument("--save-portal", action="store_true")
     p_reg_run.add_argument("--api-base", default=DEFAULT_API_BASE)
     p_reg_run.add_argument("--json", action="store_true")
@@ -922,10 +925,32 @@ def main(argv: Optional[List[str]] = None) -> int:
                 for t in data.get("tutorials", []):
                     tid = t.get("id", "")
                     print(f"[{t.get('visibility', 'private')}] {tid} — {t.get('title', '')}")
-                    print(f"  !cotutorial run {tid}")
+                    print(f"  !cotutorial registry run {tid} --executor uribus --yes")
                     print(f"  curl -fsSL \"{args.api_base.rstrip('/')}/v1/user/tutorials/{tid}?format=shell\"")
             return 0
         if args.reg_command == "run":
+            if args.executor == "uribus":
+                tut = plan_tutorial(args.target)[0]
+                safe_target = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in args.target)[-80:]
+                log_path = Path(args.uribus_log) if args.uribus_log else (
+                    Path.home() / ".config" / "cotutorial" / "runs" / f"{safe_target}.uribus.jsonl"
+                )
+                tut, run, uribus_summary = execute_tutorial_uribus(
+                    tut,
+                    uribus_path=log_path,
+                    dry_run=args.dry_run,
+                    yes=args.yes,
+                    grant_receipt=args.grant_receipt,
+                    mark_human_done=args.human_done,
+                    urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
+                )
+                if args.save_portal:
+                    save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
+                if args.json:
+                    print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}, indent=2, ensure_ascii=False))
+                else:
+                    print(format_run_report(tut, run))
+                return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
             tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done)
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
