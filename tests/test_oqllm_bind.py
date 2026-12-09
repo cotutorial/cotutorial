@@ -10,7 +10,7 @@ import pytest
 from cotutorial import oqllm_bind as ob
 
 FAKE_KEY = "k-test"
-SVC = "lk_svc_" + "a1b2c3d4e5f6a7b8c9d0e1f2"
+SVC = "fake-service-" + "0" * 8
 
 
 def _runner(entry_present: bool = True, fields: list[str] | None = None):
@@ -61,7 +61,7 @@ def test_bind_registers_the_per_device_purpose_and_revokes_older_tokens() -> Non
     def fetch(method, url, headers, body, timeout):
         assert method == "POST" and url == "https://api.example/v1/mesh/?action=vault" and headers["X-API-Key"] == FAKE_KEY
         sent.append(json.loads(body))
-        return 200, json.dumps({"ok": True, "binding": {"purpose": "tellmesh_cli.jetson-867e", "entry_name": "tellmesh-oqllm-jetson-867e", "field_name": "token", "token_prefix": "lk_svc_a1b2c3"}, "lease_verified": True})
+        return 200, json.dumps({"ok": True, "binding": {"purpose": "tellmesh_cli.jetson-867e", "entry_name": "tellmesh-oqllm-jetson-867e", "field_name": "token", "token_prefix": "prefix-only"}, "lease_verified": True})
 
     result = ob.bind_device("jetson-867e", api_base="https://api.example", api_key=FAKE_KEY, runner=run, fetch=fetch)
     assert result["state"] == "bound" and result["lease_verified"] is True and result["revoked_old_tokens"] == [8]
