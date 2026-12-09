@@ -77,6 +77,20 @@ def classify(status: Optional[int], text: str, *, kind: str = "chat") -> Dict[st
             "reason": f"TellMesh odrzucil proc_call (HTTP {tm}): token CLI wymaga scope=control i musi obejmowac to urzadzenie",
             "device_id": data.get("device_id"),
         }
+    if status == 504 and err == "tellmesh_timeout":
+        return {
+            "state": "slow",
+            "reason": "urzadzenie nie odpowiedzialo w limicie jednego zadania (polecenie moze sie jeszcze wykonywac)",
+            "device_id": data.get("device_id"),
+            "command_id": data.get("command_id"),
+        }
+    if status == 502 and err == "tellmesh_device_error":
+        return {
+            "state": "device_error",
+            "reason": f"urzadzenie zglosilo blad: {str(data.get('detail') or '')[:140] or 'brak szczegolow'}",
+            "device_id": data.get("device_id"),
+            "command_id": data.get("command_id"),
+        }
     if status == 404:
         return {"state": "endpoint_missing", "reason": "brak endpointu na api.oqllm.com (404)"}
     if status in (500, 503):
@@ -123,7 +137,7 @@ def list_models(api_base: str, api_key: str, *, timeout: float = 30.0, fetch: Fe
     return [m for m in (_json(text).get("data") or []) if isinstance(m, dict) and m.get("id")]
 
 
-def _call(api_base: str, api_key: str, model: str, kind: str, timeout: float, fetch: Fetch) -> Dict[str, Any]:
+def _call(api_base: str, api_key: str, model: str, kind: str, timeout: float, fetch: Fetch, resume_attempts: int = 0) -> Dict[str, Any]:
     if kind == "embed":
         url, body = f"{api_base}/v1/embeddings", {"model": model, "input": "test"}
     else:
@@ -131,11 +145,19 @@ def _call(api_base: str, api_key: str, model: str, kind: str, timeout: float, fe
         body = {"model": model, "stream": False, "max_tokens": 16, "messages": [{"role": "user", "content": PROMPT}]}
     headers = {"X-API-Key": api_key, "Content-Type": "application/json"}
     started = time.monotonic()
-    try:
-        status, text = fetch("POST", url, headers, json.dumps(body).encode(), timeout)
-    except Exception as exc:  # network error or timeout
-        return {"http": None, "sec": round(time.monotonic() - started, 2), **classify(None, f"{type(exc).__name__}: {exc}", kind=kind)}
-    return {"http": status, "sec": round(time.monotonic() - started, 2), **classify(status, text, kind=kind)}
+    resumed = 0
+    while True:
+        try:
+            status, text = fetch("POST", url, headers, json.dumps(body).encode(), timeout)
+        except Exception as exc:  # network error or timeout
+            return {"http": None, "sec": round(time.monotonic() - started, 2), "resumed": resumed, **classify(None, f"{type(exc).__name__}: {exc}", kind=kind)}
+        result = classify(status, text, kind=kind)
+        # A slow device command is resumed by id (the relay neither re-approves nor re-dispatches it).
+        if result["state"] == "slow" and result.get("command_id") and resumed < resume_attempts and kind == "chat":
+            body = {**body, "command_id": result["command_id"]}
+            resumed += 1
+            continue
+        return {"http": status, "sec": round(time.monotonic() - started, 2), "resumed": resumed, **result}
 
 
 def probe_models(
@@ -146,6 +168,7 @@ def probe_models(
     api_key: Optional[str] = None,
     timeout: float = 150.0,
     primary_device: str = PRIMARY_DEVICE,
+    resume_attempts: int = 3,
     fetch: Fetch = _default_fetch,
 ) -> List[Dict[str, Any]]:
     """Probe models sequentially; a model that answers is called a second time for its warm latency."""
@@ -160,11 +183,11 @@ def probe_models(
     rows: List[Dict[str, Any]] = []
     for model in wanted:
         kind = "embed" if "embed" in model.lower() else "chat"
-        first = _call(api_base, key, model, kind, timeout, fetch)
+        first = _call(api_base, key, model, kind, timeout, fetch, resume_attempts)
         row: Dict[str, Any] = {"model": model, "owned_by": owners.get(model, ""), "kind": kind, **first, "cold_sec": first["sec"], "warm_sec": None}
         row.pop("sec", None)
         if first["state"] == "available":
-            row["warm_sec"] = _call(api_base, key, model, kind, timeout, fetch)["sec"]
+            row["warm_sec"] = _call(api_base, key, model, kind, timeout, fetch, resume_attempts)["sec"]
         row["approve_url"] = approval_url(row, model=model, primary_device=primary_device)
         if row["state"] == "dispatch_denied" and not row["approve_url"]:
             row["reason"] += f"; urzadzenie != {primary_device} (OQLLM ma jeden wpis tellmesh_cli = jedno urzadzenie, wymaga zmiany w OQLLM)"
@@ -178,7 +201,8 @@ def format_table(rows: Sequence[Dict[str, Any]]) -> str:
         ok = "tak" if r["state"] == "available" else "nie"
         cold = f"{r['cold_sec']}s" if r.get("cold_sec") is not None else "-"
         warm = f"{r['warm_sec']}s" if r.get("warm_sec") is not None else "-"
-        lines.append(f"{r['model']:42} {ok:9} {cold:>7} {warm:>7}  [{r['state']}] {r['reason']}")
+        resumed = f" (wznowiono {r['resumed']}x)" if r.get("resumed") else ""
+        lines.append(f"{r['model']:42} {ok:9} {cold:>7} {warm:>7}  [{r['state']}] {r['reason']}{resumed}")
         if r.get("approve_url"):
             lines.append(f"!{r['approve_url']}")
     return "\n".join(lines)
@@ -189,12 +213,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--model", action="append", default=[], help="Model id (repeatable); default = every id from /v1/models")
     ap.add_argument("--device", default="", help="Only models owned by / routed to this TellMesh device")
     ap.add_argument("--primary-device", default=PRIMARY_DEVICE, help="Device the OQLLM tellmesh_cli token is bound to")
+    ap.add_argument("--resume-attempts", type=int, default=3, help="How many times to resume a command that timed out on the relay (each wait is up to 50 s)")
     ap.add_argument("--timeout", type=float, default=150.0)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--report-only", action="store_true", help="Always exit 0 (use as an informational tutorial step)")
     args = ap.parse_args(argv)
     try:
-        rows = probe_models(args.model or None, device=args.device, timeout=args.timeout, primary_device=args.primary_device)
+        rows = probe_models(args.model or None, device=args.device, timeout=args.timeout, primary_device=args.primary_device, resume_attempts=max(0, args.resume_attempts))
     except Exception as exc:
         print(f"oqllm_probe: {exc}", file=sys.stderr)
         return 1
