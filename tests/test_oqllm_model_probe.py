@@ -24,6 +24,9 @@ def test_classify_known_states() -> None:
     assert op.classify(403, json.dumps({"message": "Model 'x' is not shared with your account."}))["state"] == "not_shared"
     dd = op.classify(502, json.dumps({"error": "tellmesh_dispatch_failed", "tellmesh_status": 403, "device_id": "jetson-867e"}))
     assert dd["state"] == "dispatch_denied" and dd["device_id"] == "jetson-867e" and "scope=control" in dd["reason"]
+    assert pg["standing_grant_url"] is None
+    pg2 = op.classify(403, json.dumps({"error": "tellmesh_pregrant_required", "standing_grant_url": "https://tellmesh.com/login/permissions.html?x=1"}))
+    assert pg2["standing_grant_url"].endswith("x=1")
     assert op.classify(404, "<html>")["state"] == "endpoint_missing"
     assert op.classify(500, "")["state"] == "server_error"
     assert op.classify(None, "TimeoutError: slow")["state"] == "error"
@@ -48,6 +51,11 @@ def test_approval_urls_are_one_click_and_secret_free() -> None:
     # another device must never get a link that would overwrite the shared tellmesh_cli entry
     assert op.approval_url({"state": "dispatch_denied", "device_id": "jetson-867e"}) == ""
     assert op.approval_url({"state": "needs_pregrant", "device_id": "jetson-867e", "operation_uri": "proc://device/jetson-867e/llm/chat/v1"}).startswith("https://tellmesh.com/login/permissions.html?")
+    relay = "https://tellmesh.com/login/permissions.html?pregrant_uri=proc%3A%2F%2Fdevice%2Flinux-711b%2Ftwinerd%2F%2A&pregrant_principal=cli%3Acli_0a1b2c3d&pregrant_kind=device&pregrant_effect=read&pregrant_ttl=86400"
+    assert op.approval_url({"state": "needs_pregrant", "device_id": "linux-711b", "standing_grant_url": relay}) == relay
+    # a link pointing anywhere else is ignored in favour of the locally built one
+    other = op.approval_url({"state": "needs_pregrant", "device_id": "linux-711b", "standing_grant_url": "https://evil.example/x"})
+    assert other.startswith("https://tellmesh.com/login/permissions.html?")
     assert op.approval_url({"state": "not_shared", "device_id": "ssh-minis"}) == ""
     assert op.approval_url({"state": "available"}) == ""
 
