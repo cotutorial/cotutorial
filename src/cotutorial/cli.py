@@ -271,6 +271,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_ws.add_argument("--port", type=int, default=18442)
     p_tw_ws.add_argument("--vm", default="default")
     p_tw_ws.add_argument("--novnc-url", default="")
+    p_tw_ws.add_argument("--form-only", action="store_true", help="Serve a standalone human input form (no VNC/chat)")
+    p_tw_ws.add_argument("--form-title", default="Human input required")
+    p_tw_ws.add_argument("--vault-name", default="human-input", help="Lockerless entry name for submitted data")
+    p_tw_ws.add_argument("--form-origin", default="", help="Origin/service the value belongs to (https URL)")
+    p_tw_ws.add_argument("--field", default="token", choices=["token", "password", "api_key", "client_secret", "private_key", "username"])
+    p_tw_ws.add_argument("--kind", default="otp", choices=["otp", "password", "api_key", "token"], help="Form label/purpose")
     p_tw_ws.add_argument("--check", action="store_true", help="Verify server binding & CSRF initialization and exit")
     p_tw_ws.add_argument("--json", action="store_true")
 
@@ -724,19 +730,43 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, indent=2, ensure_ascii=False))
             return 0
         if args.tw_command == "workspace":
+            if args.form_only and not args.form_origin:
+                print("cotutorial twinerd workspace --form-only requires --form-origin https://service.example", file=sys.stderr)
+                return 2
             novnc = args.novnc_url
-            if not novnc and not args.check:
+            if not args.form_only and not novnc and not args.check:
                 tlist = discover_twinerd_targets().get("targets") or []
                 if tlist and tlist[0].get("novnc_url"):
                     novnc = str(tlist[0]["novnc_url"])
-            srv = create_workspace_server(port=args.port, vm_name=args.vm, novnc_url=novnc)
+            srv = create_workspace_server(
+                port=args.port,
+                vm_name=args.vm,
+                novnc_url=novnc,
+                form_only=bool(args.form_only),
+                form_title=args.form_title,
+                vault_name=args.vault_name,
+                vault_origin=args.form_origin,
+                vault_field=args.field,
+                form_kind=args.kind,
+            )
             bound_port = srv.server_address[1]
-            info = {"schema": "cotutorial.workspace-server/v1", "url": f"http://127.0.0.1:{bound_port}/", "vm_name": args.vm, "novnc_url": novnc, "status": "ready"}
+            info = {
+                "schema": "cotutorial.workspace-server/v1",
+                "url": f"http://127.0.0.1:{bound_port}/",
+                "vm_name": args.vm,
+                "novnc_url": None if args.form_only else novnc,
+                "mode": "form-only" if args.form_only else "split-screen",
+                "vault_name": args.vault_name if args.form_only else None,
+                "origin": args.form_origin if args.form_only else None,
+                "field": args.field if args.form_only else None,
+                "status": "ready",
+            }
             if args.check:
                 srv.server_close()
                 print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else f"!{info['url']}")
                 return 0
-            print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else f"Workspace listening on !{info['url']}", flush=True)
+            label = "Human input form" if args.form_only else "Workspace"
+            print(json.dumps(info, indent=2, ensure_ascii=False) if args.json else f"{label} listening on !{info['url']}", flush=True)
             try:
                 srv.serve_forever()
             except KeyboardInterrupt:
