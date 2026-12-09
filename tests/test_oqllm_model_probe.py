@@ -1,0 +1,100 @@
+"""OQLLM model probe: classification, one-click approval URLs and sequential probing (no network)."""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+
+from cotutorial import oqllm_probe as op
+
+
+def _resp(status: int, body: dict | str) -> tuple[int, str]:
+    return status, body if isinstance(body, str) else json.dumps(body)
+
+
+def test_classify_known_states() -> None:
+    ok = op.classify(200, json.dumps({"choices": [{"message": {"content": " OK \n"}}]}))
+    assert ok == {"state": "available", "reason": "OK"}
+    emb = op.classify(200, json.dumps({"data": [{"embedding": [0.1, 0.2, 0.3]}]}), kind="embed")
+    assert emb["state"] == "available" and "dim=3" in emb["reason"]
+    pg = op.classify(403, json.dumps({"error": "tellmesh_pregrant_required", "device_id": "linux-711b", "operation_uri": "proc://device/linux-711b/llm/chat/v1", "request_id": "dec_1"}))
+    assert pg["state"] == "needs_pregrant" and pg["request_id"] == "dec_1"
+    assert op.classify(403, json.dumps({"message": "Model 'x' is not shared with your account."}))["state"] == "not_shared"
+    dd = op.classify(502, json.dumps({"error": "tellmesh_dispatch_failed", "tellmesh_status": 403, "device_id": "jetson-867e"}))
+    assert dd["state"] == "dispatch_denied" and dd["device_id"] == "jetson-867e" and "scope=control" in dd["reason"]
+    assert op.classify(404, "<html>")["state"] == "endpoint_missing"
+    assert op.classify(500, "")["state"] == "server_error"
+    assert op.classify(None, "TimeoutError: slow")["state"] == "error"
+
+
+def test_approval_urls_are_one_click_and_secret_free() -> None:
+    pre = op.approval_url({"state": "needs_pregrant", "operation_uri": "proc://device/linux-711b/twinerd/llm-chat/v1"})
+    parsed = urllib.parse.urlparse(pre)
+    q = urllib.parse.parse_qs(parsed.query)
+    assert parsed.netloc == "tellmesh.com" and parsed.path == "/login/permissions.html"
+    assert q["pregrant_uri"] == ["proc://device/linux-711b/twinerd/*"]
+    assert q["pregrant_principal"] == ["portal:user-oqllm-com"]
+
+    con = op.approval_url({"state": "dispatch_denied", "device_id": "linux-711b"})
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(con).query)
+    assert q["scope"] == ["control"] and q["ttl"] == ["24h"] and q["device"] == ["linux-711b"]
+    assert q["auto_connect"] == ["1"] and q["save_to"] == ["lockerless"]
+    assert "hsc_" not in con and "lk_svc_" not in con
+
+    agy = op.approval_url({"state": "dispatch_denied", "device_id": "linux-711b"}, model="twinerd/linux-711b/agy")
+    assert urllib.parse.parse_qs(urllib.parse.urlparse(agy).query)["group"] == ["twinerd"]
+    # another device must never get a link that would overwrite the shared tellmesh_cli entry
+    assert op.approval_url({"state": "dispatch_denied", "device_id": "jetson-867e"}) == ""
+    assert op.approval_url({"state": "needs_pregrant", "device_id": "jetson-867e", "operation_uri": "proc://device/jetson-867e/llm/chat/v1"}).startswith("https://tellmesh.com/login/permissions.html?")
+    assert op.approval_url({"state": "not_shared", "device_id": "ssh-minis"}) == ""
+    assert op.approval_url({"state": "available"}) == ""
+
+
+def test_probe_models_is_sequential_and_reports_cold_and_warm() -> None:
+    calls: list[str] = []
+
+    def fetch(method, url, headers, body, timeout):
+        assert headers["X-API-Key"] == "k-test"
+        if url.endswith("/v1/models"):
+            return _resp(200, {"data": [
+                {"id": "poa/v1", "owned_by": "heyasa"},
+                {"id": "d1:3b", "owned_by": "tellmesh:linux-711b"},
+                {"id": "nomic-embed-text:latest", "owned_by": "tellmesh:linux-711b"},
+            ]})
+        model = json.loads(body)["model"]
+        calls.append(f"{url.rsplit('/', 1)[-1]}:{model}")
+        if model == "poa/v1":
+            return _resp(200, {"choices": [{"message": {"content": "OK"}}]})
+        if model == "d1:3b":
+            return _resp(403, {"error": "tellmesh_pregrant_required", "device_id": "linux-711b", "operation_uri": "proc://device/linux-711b/llm/chat/v1"})
+        return _resp(404, "<html>")
+
+    rows = op.probe_models(token="k-test", api_base="https://api.example", fetch=fetch)
+    by_model = {r["model"]: r for r in rows}
+    assert by_model["poa/v1"]["state"] == "available" and by_model["poa/v1"]["warm_sec"] is not None
+    assert by_model["d1:3b"]["state"] == "needs_pregrant" and by_model["d1:3b"]["warm_sec"] is None
+    assert by_model["d1:3b"]["approve_url"].startswith("https://tellmesh.com/login/permissions.html?")
+    assert by_model["nomic-embed-text:latest"]["state"] == "endpoint_missing"
+    # an available model is called twice (cold, warm); a blocked one only once; embeddings use /v1/embeddings
+    assert calls == ["completions:poa/v1", "completions:poa/v1", "completions:d1:3b", "embeddings:nomic-embed-text:latest"]
+
+    table = op.format_table(rows)
+    assert "poa/v1" in table and "tak" in table and "[needs_pregrant]" in table
+    assert any(line.startswith("!https://tellmesh.com/login/permissions.html") for line in table.splitlines())
+
+
+def test_device_filter_and_report_only_exit_code(monkeypatch, capsys) -> None:
+    def fetch(method, url, headers, body, timeout):
+        if url.endswith("/v1/models"):
+            return _resp(200, {"data": [{"id": "poa/v1", "owned_by": "heyasa"}, {"id": "bielik:latest", "owned_by": "tellmesh:jetson-867e"}]})
+        return _resp(502, {"error": "tellmesh_dispatch_failed", "tellmesh_status": 403, "device_id": "jetson-867e"})
+
+    rows = op.probe_models(device="jetson-867e", token="k", api_base="https://api.example", fetch=fetch)
+    assert [r["model"] for r in rows] == ["bielik:latest"]
+    assert rows[0]["state"] == "dispatch_denied" and rows[0]["approve_url"] == ""
+    assert "jedno urzadzenie" in rows[0]["reason"]
+
+    monkeypatch.setattr(op, "probe_models", lambda *a, **k: rows)
+    assert op.main(["--report-only"]) == 0
+    assert op.main([]) == 2
+    capsys.readouterr()
