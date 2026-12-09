@@ -21,7 +21,14 @@ def test_builtin_template_tellmesh_lockerless_oqllm_exists() -> None:
     assert "step-4-probe-lockerless-tellmesh-entry" in step_ids
     manual = next(s for s in tut.steps if s.id == "step-3-human-tellmesh-to-lockerless-url")
     assert manual.actor == "human"
-    assert any("save_to=lockerless" in u and "lockerless_entry=tellmesh-oqllm-cli" in u for u in manual.bang_links)
+    assert len(manual.bang_links) == 1
+    assert any(
+        "save_to=lockerless" in u
+        and "lockerless_entry=tellmesh-oqllm-cli" in u
+        and "grant_pregrant=1" in u
+        and "auto_connect=1" in u
+        for u in manual.bang_links
+    )
 
 
 def test_zero_token_connect_plan_and_cli_no_secrets(capsys) -> None:
@@ -36,6 +43,9 @@ def test_zero_token_connect_plan_and_cli_no_secrets(capsys) -> None:
     assert q["save_to"] == ["lockerless"]
     assert q["lockerless_entry"] == ["tellmesh-oqllm-cli"]
     assert q["auto_redirect"] == ["1"]
+    assert q["grant_pregrant"] == ["1"]
+    assert q["auto_connect"] == ["1"]
+    assert q["pregrant_effect"] == ["read"]
     assert q["return_to"] == ["https://user.oqllm.com/"]
     assert "hsc_" not in plan["connect_url"]
     assert "lk_svc_" not in plan["connect_url"]
