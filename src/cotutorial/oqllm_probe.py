@@ -66,6 +66,7 @@ def classify(status: Optional[int], text: str, *, kind: str = "chat") -> Dict[st
             "device_id": data.get("device_id"),
             "request_id": data.get("request_id"),
             "permissions_url": data.get("permissions_url"),
+            "standing_grant_url": data.get("standing_grant_url"),
         }
     if status == 403 and "not shared with your account" in str(data.get("message") or data.get("error") or ""):
         return {"state": "not_shared", "reason": "model nieudostepniony temu kontu (udostepnij go w user.oqllm.com)"}
@@ -103,6 +104,10 @@ def approval_url(result: Dict[str, Any], *, model: str = "", primary_device: str
     if state == "dispatch_denied" and device != primary_device:
         return ""
     if state == "needs_pregrant":
+        # The relay knows the exact caller principal (cli:<token id>) and operation group; prefer its link.
+        relay_url = str(result.get("standing_grant_url") or "")
+        if relay_url.startswith("https://tellmesh.com/login/permissions.html?"):
+            return relay_url
         plan = build_tellmesh_zero_token_connect_plan(device_id=device, group=group, check=False)
         return str(plan["pregrant_url"])
     if state == "dispatch_denied":
