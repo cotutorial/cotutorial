@@ -116,7 +116,10 @@ def approval_url(result: Dict[str, Any], *, model: str = "", primary_device: str
     if not device:
         return ""
     if state == "dispatch_denied" and device != primary_device:
-        return ""
+        # Another device: its own token goes to Lockerless only; `oqllm_bind` then registers it per device.
+        from cotutorial.oqllm_bind import DEVICE_RE, device_connect_url
+
+        return device_connect_url(device, group=group) if DEVICE_RE.match(device) else ""
     if state == "needs_pregrant":
         # The relay knows the exact caller principal (cli:<token id>) and operation group; prefer its link.
         relay_url = str(result.get("standing_grant_url") or "")
@@ -189,8 +192,8 @@ def probe_models(
         if first["state"] == "available":
             row["warm_sec"] = _call(api_base, key, model, kind, timeout, fetch, resume_attempts)["sec"]
         row["approve_url"] = approval_url(row, model=model, primary_device=primary_device)
-        if row["state"] == "dispatch_denied" and not row["approve_url"]:
-            row["reason"] += f"; urzadzenie != {primary_device} (OQLLM ma jeden wpis tellmesh_cli = jedno urzadzenie, wymaga zmiany w OQLLM)"
+        if row["state"] == "dispatch_denied" and row["approve_url"] and str(row.get("device_id") or "") != primary_device:
+            row["reason"] += f"; inne urzadzenie niz {primary_device}: kliknij link, potem uruchom `python3 -m cotutorial.oqllm_bind --device {row['device_id']}`"
         rows.append(row)
     return rows
 
