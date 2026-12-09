@@ -26,6 +26,7 @@ class TutorialStep:
     boundary_code: Optional[str] = None
     requires_grant: bool = False
     status: str = "pending"
+    human_input: Dict[str, Any] = field(default_factory=dict)
     actions: List[Dict[str, Any]] = field(default_factory=list)
     triggers: List[Dict[str, Any]] = field(default_factory=list)
     sensors: List[Dict[str, Any]] = field(default_factory=list)
@@ -58,6 +59,7 @@ class Tutorial:
                     "depends_on": s.depends_on,
                     "probe": s.probe,
                     "requires_grant": s.requires_grant,
+                    **({"human_input": s.human_input} if s.human_input else {}),
                     **({"actions": s.actions} if s.actions else {}),
                 }
                 for s in self.steps
@@ -104,6 +106,7 @@ class Tutorial:
                 boundary_code=item.get("boundary_code"),
                 requires_grant=bool(item.get("requires_grant", False)),
                 status=str(item.get("status") or "pending"),
+                human_input=dict(item.get("human_input") or {}) if isinstance(item.get("human_input"), dict) else {},
                 actions=[dict(a) for a in (item.get("actions") or []) if isinstance(a, dict)],
                 triggers=[dict(t) for t in (item.get("triggers") or []) if isinstance(t, dict)],
                 sensors=[dict(sr) for sr in (item.get("sensors") or []) if isinstance(sr, dict)],

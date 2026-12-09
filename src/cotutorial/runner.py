@@ -8,7 +8,9 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -254,6 +256,87 @@ def execute_read_probe(probe: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return fn(probe) if fn is not None else {"status": "failed", "message": f"Unsupported read probe type: {probe.get('type')}"}
 
 
+def _lockerless_entry_state(name: str, *, field: str, origin: str) -> tuple[bool, bool, datetime | None]:
+    vault = list_lockerless_metadata()
+    if not vault.get("available"):
+        return False, False, None
+    clean_origin = origin.rstrip("/")
+    for item in vault.get("entries", []):
+        if item.get("name") != name:
+            continue
+        if field not in (item.get("fields") or []):
+            continue
+        origins = [str(value).rstrip("/") for value in (item.get("origins") or [])]
+        if clean_origin and clean_origin not in origins:
+            continue
+        raw = item.get("updated_at")
+        if not raw:
+            return True, True, None
+        try:
+            parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00").replace("z", "+00:00"))
+        except ValueError:
+            return True, True, None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return True, True, parsed
+    return True, False, None
+
+
+def wait_for_human_input(step, *, timeout_seconds: Optional[float] = None) -> Dict[str, Any]:
+    """Serve a form-only link, wait for Lockerless to receive the value, never echo it."""
+    from cotutorial.workspace_server import create_workspace_server
+
+    cfg = step.human_input if isinstance(step.human_input, dict) else {}
+    name = str(cfg.get("vault_name") or "").strip()
+    origin = str(cfg.get("origin") or "").strip().rstrip("/")
+    field = str(cfg.get("field") or "token").strip()
+    kind = str(cfg.get("kind") or "otp").strip()
+    title = str(cfg.get("title") or step.title)
+    if not name or not origin:
+        return {"status": "awaiting_human", "message": "human_input needs vault_name and origin.",
+                "bang_links": list(step.bang_links), "bang_commands": list(step.bang_commands)}
+    try:
+        timeout = float(timeout_seconds if timeout_seconds is not None else cfg.get("timeout_seconds", 300))
+    except (TypeError, ValueError):
+        timeout = 300.0
+    timeout = max(1.0, min(timeout, 3600.0))
+
+    _, baseline_exists, baseline_updated = _lockerless_entry_state(name, field=field, origin=origin)
+    srv = create_workspace_server(
+        port=0, form_only=True, form_title=title, vault_name=name,
+        vault_origin=origin, vault_field=field, form_kind=kind,
+    )
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    print(f"!{url}", flush=True)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            available, exists, updated = _lockerless_entry_state(name, field=field, origin=origin)
+            ready = available and exists and (
+                not baseline_exists
+                or (baseline_updated is not None and updated is not None and updated > baseline_updated)
+            )
+            if ready:
+                return {
+                    "status": "completed",
+                    "message": f"Received '{field}' through the cotutorial form into Lockerless '{name}'.",
+                    "bang_links": [url],
+                    "human_input": {"vault_name": name, "origin": origin, "field": field, "stored": True},
+                }
+            time.sleep(2)
+        return {
+            "status": "awaiting_human",
+            "message": f"No value for Lockerless '{name}' within {timeout:g}s. Open the link and submit it.",
+            "bang_links": [url],
+            "human_input": {"vault_name": name, "origin": origin, "field": field, "stored": False},
+        }
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def _is_builtin_id(target: str) -> bool:
     from cotutorial.oqllm_bridge import get_template
     return get_template(target) is not None
@@ -346,6 +429,9 @@ def run_tutorial(
         if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
             continue
         if step.actor == "human":
+            if step.human_input and not dry_run:
+                step_results[sid] = wait_for_human_input(step)
+                continue
             step_results[sid] = {
                 "status": "awaiting_human", "message": step.description, "boundary_code": step.boundary_code,
                 "bang_links": step.bang_links, "bang_commands": step.bang_commands,
