@@ -1,7 +1,7 @@
 {
   "schema": "wellmanifest.dockuri/v1",
   "app": "cotutorial",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "processes": [
     {
       "uri": "proc://cotutorial/tutorial/generate/v1",
