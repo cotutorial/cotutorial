@@ -20,6 +20,7 @@ from cotutorial.auth import (
     verify_userinfo,
 )
 from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
+from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures, tutorial_to_taskand_dag
 from cotutorial.oql_bridge import oql_to_tutorial
 from cotutorial.oql_config_bridge import handle_config_nl, handle_from_oql_uribus, handle_to_oql
 from cotutorial.oqllm_bridge import (
@@ -118,6 +119,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("target")
     p_plan.add_argument("--emit-uribus", default="", help="Write 5-mode UriBus JSONL output to PATH")
     p_plan.add_argument("--uribus-mode", choices=("template", "plan"), default="template")
+    p_plan.add_argument("--to-taskand", action="store_true", help="Export tutorial DAG as taskand v2.2 Blueprint JSON")
     p_plan.add_argument("--json", action="store_true")
 
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
@@ -335,6 +337,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
 
+    p_eco = sub.add_parser("ecosystem", help="Inspect dockuri, taskand, paxlet, and subactor integration readiness")
+    eco_sub = p_eco.add_subparsers(dest="eco_command", required=True)
+    p_eco_st = eco_sub.add_parser("status", help="Show local dockuri/taskand/paxlet/subactor integration status")
+    p_eco_st.add_argument("--workspace", default="", help="Optional cotutorial repository path")
+    p_eco_st.add_argument("--json", action="store_true")
+    p_eco_procs = eco_sub.add_parser("procedures", help="List dockuri.json proc:// routes exposed by cotutorial")
+    p_eco_procs.add_argument("--query", default="")
+    p_eco_procs.add_argument("--workspace", default="")
+    p_eco_procs.add_argument("--json", action="store_true")
+
     p_doc = sub.add_parser("doctor", help="Check native .so artifacts, PersonAuth, OQLLM, Lockerless, and Twinerd readiness")
     p_doc.add_argument("--json", action="store_true")
 
@@ -391,6 +403,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "plan":
         tut, waves = plan_tutorial(args.target)
+        if args.to_taskand:
+            print(json.dumps(tutorial_to_taskand_dag(tut), indent=2, ensure_ascii=False))
+            return 0
         emit_meta = None
         if args.emit_uribus:
             emit_meta = emit_tutorial_uribus_jsonl(tut, Path(args.emit_uribus), mode=args.uribus_mode)
@@ -685,7 +700,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             else:
                 print(f"TellMesh -> Lockerless -> OQLLM Zero-Token Connect (device={res['device_id']}, entry={res['entry_name']}):")
                 print(f"!{res['connect_url']}")
-                print(f"!{res['pregrant_url']}")
                 print(f"!{res['verify_command']}")
                 if res.get("probes", {}).get("checked"):
                     lk = res["probes"].get("lockerless", {})
@@ -905,6 +919,28 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "mcp":
         return serve_stdio()
+
+    if args.command == "ecosystem":
+        ws = Path(args.workspace) if getattr(args, "workspace", "") else None
+        if args.eco_command == "status":
+            st = discover_ecosystem_status(ws)
+            if args.json:
+                print(json.dumps(st, indent=2, ensure_ascii=False))
+            else:
+                print(f"Ecosystem root: {st['cotutorial_root']}")
+                print(f"  dockuri:  manifest={st['dockuri']['manifest_present']} procs={st['dockuri']['procedure_count']} workspace={st['dockuri']['workspace_present']}")
+                print(f"  taskand:  workspace={st['taskand']['workspace_present']} schema={st['taskand']['dag_export_schema']}")
+                print(f"  paxlet:   workspace={st['paxlet']['workspace_present']} entrypoint={st['paxlet']['registry_entrypoint']}")
+                print(f"  subactor: workspace={st['subactor']['workspace_present']} runs={st['subactor']['recovery_run_count']} validator={bool(st['subactor']['validator_script'])}")
+            return 0
+        if args.eco_command == "procedures":
+            procs = list_dockuri_procedures(query=args.query, workspace_root=ws)
+            if args.json:
+                print(json.dumps({"procedures": procs}, indent=2, ensure_ascii=False))
+            else:
+                for p in procs:
+                    print(f"[{p['kind']}] {p['uri']} — {p['desc']}")
+            return 0
 
     if args.command == "doctor":
         vinfo, creds, lockerless, tw = probe_version(), load_credentials(), list_lockerless_metadata(), discover_twinerd_targets()

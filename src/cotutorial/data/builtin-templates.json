@@ -399,10 +399,9 @@
           "kind": "manual",
           "depends_on": ["step-2-probe-twinerd-vm"],
           "boundary_code": "tellmesh_lockerless_zero_token_connect",
-          "description": "Open the prefilled TellMesh URL, confirm token issuance directly into Lockerless (tellmesh-oqllm-cli), confirm saving + lk_svc_ creation on Lockerless to return to user.oqllm.com, and approve Twinerd pre-grant.",
+          "description": "Open the single 1-click TellMesh URL (automatically mints the CLI token, grants proc://device/linux-711b/twinerd/* pre-grant, and redirects to Lockerless), then confirm saving + lk_svc_ creation on Lockerless to return to user.oqllm.com.",
           "bang_links": [
-            "https://tellmesh.com/login/connect.html?portal=user-oqllm-com&device=linux-711b&scope=update&ttl=30d&group=twinerd&save_to=lockerless&lockerless_entry=tellmesh-oqllm-cli&auto_redirect=1&return_to=https%3A%2F%2Fuser.oqllm.com%2F",
-            "https://tellmesh.com/login/permissions.html?pregrant_uri=proc%3A%2F%2Fdevice%2Flinux-711b%2Ftwinerd%2F*&pregrant_principal=portal%3Auser-oqllm-com&pregrant_kind=device&pregrant_effect=read&pregrant_ttl=86400"
+            "https://tellmesh.com/login/connect.html?portal=user-oqllm-com&device=linux-711b&scope=update&ttl=30d&group=twinerd&pregrant_effect=read&save_to=lockerless&lockerless_entry=tellmesh-oqllm-cli&grant_pregrant=1&auto_connect=1&auto_redirect=1&return_to=https%3A%2F%2Fuser.oqllm.com%2F"
           ],
           "bang_commands": [
             "cotutorial twinerd zero-token-connect --device-id linux-711b --entry tellmesh-oqllm-cli --check"

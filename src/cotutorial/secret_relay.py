@@ -707,8 +707,11 @@ def build_tellmesh_zero_token_connect_plan(
         "scope": scope if scope in ("read", "update", "control", "resources") else "update",
         "ttl": ttl or "30d",
         "group": clean_group,
+        "pregrant_effect": "read",
         "save_to": "lockerless",
         "lockerless_entry": clean_entry,
+        "grant_pregrant": "1",
+        "auto_connect": "1",
         "auto_redirect": "1",
         "return_to": oq_portal,
     })
