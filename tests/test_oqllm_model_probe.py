@@ -48,8 +48,12 @@ def test_approval_urls_are_one_click_and_secret_free() -> None:
 
     agy = op.approval_url({"state": "dispatch_denied", "device_id": "linux-711b"}, model="twinerd/linux-711b/agy")
     assert urllib.parse.parse_qs(urllib.parse.urlparse(agy).query)["group"] == ["twinerd"]
-    # another device must never get a link that would overwrite the shared tellmesh_cli entry
-    assert op.approval_url({"state": "dispatch_denied", "device_id": "jetson-867e"}) == ""
+    # another device gets a device-mode link that keeps the token in Lockerless and never returns to OQLLM,
+    # so it cannot overwrite the shared tellmesh_cli binding of the primary device
+    other_dev = op.approval_url({"state": "dispatch_denied", "device_id": "jetson-867e"})
+    oq = urllib.parse.parse_qs(urllib.parse.urlparse(other_dev).query)
+    assert oq["device"] == ["jetson-867e"] and oq["scope"] == ["control"] and oq["target_mode"] == ["device"]
+    assert oq["lockerless_entry"] == ["tellmesh-oqllm-jetson-867e"] and "return_to" not in oq and "portal" not in oq
     assert op.approval_url({"state": "needs_pregrant", "device_id": "jetson-867e", "operation_uri": "proc://device/jetson-867e/llm/chat/v1"}).startswith("https://tellmesh.com/login/permissions.html?")
     relay = "https://tellmesh.com/login/permissions.html?pregrant_uri=proc%3A%2F%2Fdevice%2Flinux-711b%2Ftwinerd%2F%2A&pregrant_principal=cli%3Acli_0a1b2c3d&pregrant_kind=device&pregrant_effect=read&pregrant_ttl=86400"
     assert op.approval_url({"state": "needs_pregrant", "device_id": "linux-711b", "standing_grant_url": relay}) == relay
@@ -103,8 +107,8 @@ def test_device_filter_and_report_only_exit_code(monkeypatch, capsys) -> None:
     monkeypatch.setenv("OQLLM_API_KEY", FAKE_KEY)
     rows = op.probe_models(device="jetson-867e", api_base="https://api.example", fetch=fetch)
     assert [r["model"] for r in rows] == ["bielik:latest"]
-    assert rows[0]["state"] == "dispatch_denied" and rows[0]["approve_url"] == ""
-    assert "jedno urzadzenie" in rows[0]["reason"]
+    assert rows[0]["state"] == "dispatch_denied" and "lockerless_entry=tellmesh-oqllm-jetson-867e" in rows[0]["approve_url"]
+    assert "oqllm_bind --device jetson-867e" in rows[0]["reason"]
 
     monkeypatch.setattr(op, "probe_models", lambda *a, **k: rows)
     assert op.main(["--report-only"]) == 0
