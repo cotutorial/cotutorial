@@ -1,0 +1,86 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-034",
+  "summary": "Bump cotutorial packaging manifests to v0.9.0",
+  "workstream": "integration",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-034/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "dockuri.json",
+    "pyproject.toml",
+    "uriprocess.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a679bb9e926fdf448757ecd6b6ce039d779698cb",
+    "targetBranch": "main",
+    "outcome": "Bump VERSION, pyproject.toml, dockuri.json, and uriprocess.json to v0.9.0 aligned with CONTRACT_VERSION 0.9.0, CDP Record->Replay, and Lockerless stale.list integration.",
+    "nonGoals": [
+      "Duplicate Python/Rust source changes (already merged in ticket-033)."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Packaging and URI process manifest version bump isolated to integration workstream.",
+      "components": [
+        {
+          "name": "sorust-packaging",
+          "paths": [
+            "VERSION",
+            "pyproject.toml",
+            "dockuri.json",
+            "uriprocess.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "cotutorial v0.9.0 packaging manifests aligned with CDP Record->Replay and Lockerless stale.list support"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert v0.9.0 packaging commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh --actor agent"
+        ],
+        "evidence": "GOV-PASS"
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "wellman check --root ."
+        ],
+        "evidence": "0 errors"
+      }
+    ]
+  }
+}
