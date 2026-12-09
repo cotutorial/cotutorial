@@ -417,7 +417,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
             return 2
         if args.executor == "uribus":
-            tut_obj = None if args.resume_run_id else generate_tutorial(args.target, template_id=args.target if args.target in {t["id"] for t in load_builtin_templates()} else None)
+            tut_obj = None if args.resume_run_id else plan_tutorial(args.target)[0]
             log_path = Path(args.uribus_log) if args.uribus_log else (Path.home() / ".config" / "cotutorial" / "runs" / f"{args.resume_run_id or args.target}.uribus.jsonl")
             tut, run, uribus_summary = execute_tutorial_uribus(
                 tut_obj,

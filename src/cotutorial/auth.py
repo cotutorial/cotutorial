@@ -347,6 +347,62 @@ def list_lockerless_metadata() -> Dict[str, Any]:
     return {"available": False, "reason": "lockerless_unreachable", "entries": []}
 
 
+def list_lockerless_stale() -> Dict[str, Any]:
+    """Query native Lockerless `stale.list` policy check without reading secret values."""
+    base, tok = _resolve_lockerless_auth()
+    creds_path = Path.home() / ".config" / "lockerless" / "credentials.json"
+    if not tok and not creds_path.is_file():
+        return {"available": False, "reason": "lockerless_not_configured", "stale": [], "summary": {}}
+
+    def _norm(data: Any, *, source: str) -> Dict[str, Any]:
+        doc = data if isinstance(data, dict) else {}
+        return {
+            "available": True,
+            "source": source,
+            "threshold_days": doc.get("threshold_days"),
+            "summary": dict(doc.get("summary") or {}),
+            "stale": list(doc.get("stale") or []),
+        }
+
+    if tok:
+        try:
+            from lockerless.client import Client  # type: ignore
+
+            client = Client(base, tok)
+            return _norm(client.call("stale.list"), source="lockerless-py")
+        except ImportError:
+            pass
+        except Exception:
+            pass
+
+    if creds_path.is_file():
+        try:
+            res = subprocess.run(
+                ["lockerless", "uri", "proc://lockerless/stale/list", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return _norm(json.loads(res.stdout), source="lockerless-cli")
+        except Exception:
+            pass
+
+    if tok:
+        try:
+            req = urllib.request.Request(
+                f"{base}/api/v1/stale",
+                headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return _norm(json.loads(resp.read().decode("utf-8")), source="lockerless-rest")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "stale": [], "summary": {}}
+    return {"available": False, "reason": "lockerless_unreachable", "stale": [], "summary": {}}
+
+
 def call_lockerless_operation(
     op_id: str,
     arguments: Optional[Dict[str, Any]] = None,

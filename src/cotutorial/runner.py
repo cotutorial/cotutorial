@@ -282,6 +282,14 @@ def _resolve_target_from_url(target: str) -> str:
 
 def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm: bool = True) -> Tutorial:
     resolved = _resolve_target_from_url(target)
+    if resolved and not resolved.startswith(("http://", "https://")):
+        local_path = Path(resolved).expanduser()
+        if local_path.is_file():
+            raw_doc = json.loads(local_path.read_text(encoding="utf-8"))
+            if isinstance(raw_doc, dict) and isinstance(raw_doc.get("tutorial"), dict):
+                raw_doc = raw_doc["tutorial"]
+            if isinstance(raw_doc, dict):
+                return Tutorial.from_dict(raw_doc)
     if template_id or _is_builtin_id(resolved):
         return generate_tutorial(resolved, template_id=template_id or resolved, use_llm=False)
 

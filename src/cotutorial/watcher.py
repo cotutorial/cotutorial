@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from cotutorial.auth import list_lockerless_metadata
+from cotutorial.auth import list_lockerless_metadata, list_lockerless_stale
 from cotutorial.models import Tutorial, TutorialStep
 from cotutorial.portal_sync import save_executed_run_to_portal
 from cotutorial.runner import plan_tutorial
@@ -180,8 +180,23 @@ def probe_lockerless_stale(*, max_age_days: int = 90, expiry_warn_days: int = 14
             if age_days >= float(max_age_days):
                 stale.append({"name": ename, "age_days": age_days})
 
+    stale_api = list_lockerless_stale()
+    stale_seen = {str(s.get("name") or "") for s in stale}
+    if stale_api.get("available"):
+        for item in stale_api.get("stale") or []:
+            if isinstance(item, dict):
+                ename = str(item.get("name") or "")
+                if ename and ename not in stale_seen:
+                    stale_seen.add(ename)
+                    stale.append(dict(item))
+            elif isinstance(item, str) and item not in stale_seen:
+                stale_seen.add(item)
+                stale.append({"name": item, "source": "lockerless-stale-api"})
+
+    api_sum = stale_api.get("summary") or {} if stale_api.get("available") else {}
+    api_flagged = bool(int(api_sum.get("aged") or 0) > 0 or int(api_sum.get("permanent_reach") or 0) > 0)
     has_expired = any(item["days_remaining"] <= 0 for item in expiring)
-    status = "error" if has_expired else ("degraded" if (expiring or stale) else "ok")
+    status = "error" if has_expired else ("degraded" if (expiring or stale or api_flagged) else "ok")
     return {
         "sensor": "lockerless",
         "target": "lockerless",
@@ -191,6 +206,12 @@ def probe_lockerless_stale(*, max_age_days: int = 90, expiry_warn_days: int = 14
         "entry_count": len(entries),
         "stale_entries": stale,
         "expiring_entries": expiring,
+        "lockerless_stale_api": {
+            "available": bool(stale_api.get("available")),
+            "source": stale_api.get("source"),
+            "threshold_days": stale_api.get("threshold_days"),
+            "summary": api_sum,
+        },
         "summary": (
             f"Lockerless checked {len(entries)} entries: "
             f"expiring={len(expiring)} stale={len(stale)}"
