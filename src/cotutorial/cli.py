@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -418,7 +419,8 @@ def _registry_invocation_hint(target: str, tut, args) -> str:
     commands = [entry["command"] for step in tut.steps for entry in _declared_step_commands(step)]
     if not commands:
         return f"!cotutorial registry run {target} --executor standard"
-    flags = " ".join(f'--cmd "{command}"' for command in commands)
+    # shlex.quote: a command holding quotes, `$` or backticks must paste back as one argument.
+    flags = " ".join(f"--cmd {shlex.quote(command)}" for command in commands)
     if any(step.actor == "human" for step in tut.steps):
         flags += " --human-done"
     if getattr(args, "allow_shell_probes", False):

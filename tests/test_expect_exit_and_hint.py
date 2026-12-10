@@ -53,5 +53,18 @@ def test_hint_names_executor_yes_cmd_and_human_done() -> None:
     )
     hint = _registry_invocation_hint("ops-x", tutorial, SimpleNamespace(allow_shell_probes=False))
     assert hint.startswith("!cotutorial registry run ops-x --executor shell --yes")
-    assert '--cmd "echo a"' in hint
+    assert "--cmd 'echo a'" in hint
     assert "--human-done" in hint
+
+
+def test_hint_round_trips_commands_with_quotes_through_a_shell() -> None:
+    import shlex
+
+    nested = """python3 -c "print('a b'); print(\\"$HOME\\")""""
+    tutorial = Tutorial.from_dict(
+        {"id": "q", "title": "t", "steps": [{"id": "step-1", "title": "S1", "command": nested}]}
+    )
+    hint = _registry_invocation_hint("ops-q", tutorial, SimpleNamespace(allow_shell_probes=False))
+    argv = shlex.split(hint.lstrip("!"))
+    assert argv[:7] == ["cotutorial", "registry", "run", "ops-q", "--executor", "shell", "--yes"]
+    assert argv[7:] == ["--cmd", nested]
