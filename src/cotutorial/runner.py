@@ -720,6 +720,48 @@ def run_tutorial(
             continue
         step_results[sid] = {"status": "passed", "message": "Authorized mutating step plan ready."}
 
+    if mark_human_done or human_steps:
+        # Acknowledgements are normally applied before execution, but a gate can only be
+        # acknowledged once the machine steps that feed it have settled. Re-acknowledge after
+        # the wave pass and, when that unblocked anything, continue on the saved run state so a
+        # single invocation with --human-done/--human-step can reach completion. Recursion is
+        # bounded by the number of human boundaries because every pass acknowledges at least one.
+        wanted = None if mark_human_done else set(human_steps)
+        acked = False
+        for s in tut.steps:
+            if s.actor != "human":
+                continue
+            if wanted is not None and s.id not in wanted:
+                continue
+            deps_ok = all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in s.depends_on)
+            if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
+                step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
+                acked = True
+        if acked:
+            save_run(
+                TutorialRun(
+                    run_id=run_id, tutorial_id=tut.id, plan_hash=tut.plan_hash,
+                    overall_status=reduce_run_state(tut.to_dict(), step_results)["overall_status"],
+                    step_results=step_results, waves=waves, oqllm_analysis=None,
+                ),
+                tut,
+            )
+            return run_tutorial(
+                target,
+                template_id=template_id,
+                dry_run=dry_run,
+                yes=yes,
+                grant_receipt=grant_receipt,
+                resume_run_id=run_id,
+                mark_human_done=mark_human_done,
+                human_steps=human_steps,
+                receipt_out=receipt_out,
+                allow_shell_probes=allow_shell_probes,
+                executor=executor,
+                allowed_commands=allowed_commands,
+                use_llm=use_llm,
+            )
+
     reduced = reduce_run_state(tut.to_dict(), step_results)
     analysis = analyze_blocker(tut, reduced["failed_steps"][0], step_results.get(reduced["failed_steps"][0]) or {}) if reduced["failed_steps"] else None
     run = TutorialRun(
