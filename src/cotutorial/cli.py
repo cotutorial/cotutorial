@@ -136,10 +136,12 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Write a cotutorial.run-receipt/v1 evidence file for this run")
     p_run.add_argument("--allow-shell-probes", dest="allow_shell_probes", action="store_true",
                        help="Allow OQL PROBE shell steps to execute (default: fail closed)")
+    p_run.add_argument("--cmd", dest="cmd", action="append", default=[], metavar="COMMAND|STEP_ID=COMMAND",
+                       help="Exact step command to allow (repeatable); STEP_ID=COMMAND binds one step")
     p_run.add_argument("--yes", action="store_true", help="Authorize mutating machine steps")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
-    p_run.add_argument("--executor", choices=("standard", "uribus"), default="standard")
+    p_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
     p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
     p_run.add_argument("--cdp-port", type=int, default=9222)
@@ -337,8 +339,10 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Write a cotutorial.run-receipt/v1 evidence file for this run")
     p_reg_run.add_argument("--allow-shell-probes", dest="allow_shell_probes", action="store_true",
                            help="Allow OQL PROBE shell steps to execute (default: fail closed)")
+    p_reg_run.add_argument("--cmd", dest="cmd", action="append", default=[], metavar="COMMAND|STEP_ID=COMMAND",
+                           help="Exact step command to allow (repeatable); STEP_ID=COMMAND binds one step")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
-    p_reg_run.add_argument("--executor", choices=("standard", "uribus"), default="standard")
+    p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
     p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_reg_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory")
     p_reg_run.add_argument("--save-portal", action="store_true")
@@ -491,6 +495,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
             human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
             allow_shell_probes=args.allow_shell_probes,
+            executor=args.executor, allowed_commands=tuple(args.cmd),
         )
         tw_res = None
         if args.twinerd:
@@ -971,7 +976,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
-            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step), receipt_out=args.receipt_out, allow_shell_probes=args.allow_shell_probes)
+            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step), receipt_out=args.receipt_out, allow_shell_probes=args.allow_shell_probes, executor=args.executor, allowed_commands=tuple(args.cmd))
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
