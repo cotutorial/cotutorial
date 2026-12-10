@@ -36,7 +36,9 @@ sanctioned allocator (`leaseRevision 1`, `fencingToken 1`, `agent:cline`).
 - [x] AC-02: a command list maps to several actions in order.
 - [x] AC-03: a step with a command and no kind is `write`, so the executor handles it.
 - [x] AC-04: a registry payload round-trips through the shell executor (real exit + stdout).
-- [ ] AC-05: publication through exact-head protected CI and the Validator.
+- [x] AC-05: the registry-normalized `{"uri": "shell://local/exec", "payload": {"command": …}}`
+  action is executable, while a non-`shell://` payload is never treated as a command.
+- [ ] AC-06: publication through exact-head protected CI and the Validator.
 
 ## Known residual (not fixed here, deliberately)
 
@@ -54,6 +56,22 @@ PYTHONPATH=src pytest -q -p no:wellmanifest_governance tests/test_registry_step_
     tests/test_shell_executor.py tests/test_cotutorial.py tests/test_oql_probe_binding.py \
     tests/test_run_receipt.py tests/test_human_step_ack.py tests/test_oql_bridge.py  -> 34 passed
 ```
+
+Live registry round-trip (private PersonAuth registry, `principal: pa:308a7574…`, `owner_only`):
+
+```
+cotutorial registry save --id ops-cotutorial-lease-receipt-gap --visibility private --cmd …
+cotutorial registry run  ops-cotutorial-lease-receipt-gap --executor shell --yes --cmd … \
+    --receipt-out run-receipt.json
+  -> 4/4 steps passed, receipt cotutorial.run-receipt/v1, overallStatus completed
+     step-1  exit 0  ## main...origin/main
+     step-2  exit 0  leases 29 claimed [ticket-001 … ticket-048, 049, 050, 051]
+     step-3  exit 0  rows 15 last receipt:github-pr:cotutorial/cotutorial:47
+     step-4  exit 0  missing receipts for PRs [48, 49, 50, 51, 52]
+```
+
+The first run of that same task reported every step `skipped` — that failure is what exposed
+the `shell://` payload shape this ticket now supports.
 
 ## Tracking boundary
 

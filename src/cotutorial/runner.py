@@ -550,16 +550,37 @@ def _parse_command_allowlist(entries: tuple[str, ...]) -> tuple[List[str], Dict[
     return global_allowed, per_step
 
 
+def _declared_step_commands(step: TutorialStep) -> List[str]:
+    """Collect a step's executable commands from both supported action shapes.
+
+    `actions[*].cmd` is what ticket-051 executes. Registry normalization instead publishes
+    `actions[*] = {"uri": "shell://local/exec", "payload": {"command": …}}`, so that shape is
+    accepted too — but only behind a `shell://` uri, so a sensor action is never mistaken for
+    a command.
+    """
+    commands: List[str] = []
+    for action in step.actions or []:
+        if not isinstance(action, dict):
+            continue
+        direct = str(action.get("cmd") or "").strip()
+        if direct:
+            commands.append(direct)
+            continue
+        payload = action.get("payload")
+        uri = str(action.get("uri") or "")
+        if isinstance(payload, dict) and uri.startswith("shell://"):
+            text = str(payload.get("command") or "").strip()
+            if text:
+                commands.append(text)
+    return commands
+
+
 def _execute_step_commands(
     step: TutorialStep, *, global_allowed: List[str], per_step: Dict[str, List[str]]
 ) -> Dict[str, Any]:
     """Run one approved step command set, or refuse loudly. Never shell-interpreted."""
     bound = list(per_step.get(step.id) or [])
-    declared = [
-        str(action.get("cmd")).strip()
-        for action in (step.actions or [])
-        if isinstance(action, dict) and str(action.get("cmd") or "").strip()
-    ]
+    declared = _declared_step_commands(step)
     if bound:
         approved, refused = bound, []
     else:
