@@ -130,6 +130,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("target", nargs="?", default="")
     p_run.add_argument("--resume", dest="resume_run_id", help="Resume an existing run id")
     p_run.add_argument("--human-done", action="store_true", help="Mark pending human boundary step completed")
+    p_run.add_argument("--human-step", dest="human_step", action="append", default=[], metavar="STEP_ID",
+                       help="Acknowledge only the named human boundary step (repeatable)")
     p_run.add_argument("--yes", action="store_true", help="Authorize mutating machine steps")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
@@ -325,6 +327,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--yes", action="store_true")
     p_reg_run.add_argument("--dry-run", action="store_true")
     p_reg_run.add_argument("--human-done", action="store_true")
+    p_reg_run.add_argument("--human-step", dest="human_step", action="append", default=[], metavar="STEP_ID",
+                           help="Acknowledge only the named human boundary step (repeatable)")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
     p_reg_run.add_argument("--executor", choices=("standard", "uribus"), default="standard")
     p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
@@ -441,6 +445,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
             return 2
         if args.executor == "uribus":
+            if args.human_step:
+                print("--human-step is not supported with --executor uribus; use --executor standard", file=sys.stderr)
+                return 2
             tut_obj = None if args.resume_run_id else plan_tutorial(args.target)[0]
             log_path = Path(args.uribus_log) if args.uribus_log else (Path.home() / ".config" / "cotutorial" / "runs" / f"{args.resume_run_id or args.target}.uribus.jsonl")
             tut, run, uribus_summary = execute_tutorial_uribus(
@@ -474,6 +481,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         tut, run = run_tutorial(
             args.target or "", dry_run=args.dry_run, yes=args.yes,
             grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
+            human_steps=tuple(args.human_step),
         )
         tw_res = None
         if args.twinerd:
@@ -930,6 +938,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.reg_command == "run":
             if args.executor == "uribus":
+                if args.human_step:
+                    print("--human-step is not supported with --executor uribus; use --executor standard", file=sys.stderr)
+                    return 2
                 tut = plan_tutorial(args.target)[0]
                 safe_target = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in args.target)[-80:]
                 log_path = Path(args.uribus_log) if args.uribus_log else (
@@ -951,7 +962,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
-            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done)
+            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step))
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
