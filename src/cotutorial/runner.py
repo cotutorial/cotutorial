@@ -641,6 +641,31 @@ def _execute_step_commands(
     }
 
 
+def _parse_probe_overrides(entries: tuple[str, ...]) -> Dict[str, Dict[str, Any]]:
+    """Parse `--probe STEP_ID=<json>` entries into per-step probe declarations.
+
+    The operator supplies the probe a shipped tutorial cannot know (repository, PR number, URL).
+    Invalid JSON or a non-object body is refused outright rather than silently ignored.
+    """
+    overrides: Dict[str, Dict[str, Any]] = {}
+    for raw in entries or ():
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        step_id, sep, body = text.partition("=")
+        step_id, body = step_id.strip(), body.strip()
+        if not sep or not step_id or not body:
+            raise ValueError("--probe expects STEP_ID=<json probe spec>")
+        try:
+            parsed = json.loads(body)
+        except ValueError as exc:
+            raise ValueError(f"--probe for {step_id} is not valid JSON: {exc}") from exc
+        if not isinstance(parsed, dict) or not str(parsed.get("type") or "").strip():
+            raise ValueError(f"--probe for {step_id} must be a JSON object with a probe type")
+        overrides[step_id] = parsed
+    return overrides
+
+
 def run_tutorial(
     target: str,
     *,
@@ -655,6 +680,7 @@ def run_tutorial(
     allow_shell_probes: bool = False,
     executor: str = "standard",
     allowed_commands: tuple[str, ...] = (),
+    probe_overrides: tuple[str, ...] = (),
     use_llm: bool = True,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
@@ -668,6 +694,12 @@ def run_tutorial(
     waves = tut.validate()
     step_map = {s.id: s for s in tut.steps}
     global_allowed, per_step_allowed = _parse_command_allowlist(allowed_commands)
+    probe_override_map = _parse_probe_overrides(probe_overrides)
+    unknown_probe_steps = sorted(set(probe_override_map) - set(step_map))
+    if unknown_probe_steps:
+        raise ValueError(
+            "--probe refers to unknown step(s): " + ", ".join(unknown_probe_steps)
+        )
     if mark_human_done or human_steps:
         # A multi-stage procedure needs per-gate acknowledgement: --human-done keeps
         # its previous "all pending" meaning, --human-step <id> acknowledges exactly
@@ -706,7 +738,11 @@ def run_tutorial(
             }
             continue
         if step.kind == "read":
-            step_results[sid] = execute_read_probe(step.probe, allow_shell=allow_shell_probes)
+            override = probe_override_map.get(sid)
+            result = execute_read_probe(override or step.probe, allow_shell=allow_shell_probes)
+            if override is not None:
+                result = dict(result, probe_source="override")
+            step_results[sid] = result
             continue
         if dry_run or not yes:
             links = list(step.bang_links)

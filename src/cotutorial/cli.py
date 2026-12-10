@@ -138,6 +138,8 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Allow OQL PROBE shell steps to execute (default: fail closed)")
     p_run.add_argument("--cmd", dest="cmd", action="append", default=[], metavar="COMMAND|STEP_ID=COMMAND",
                        help="Exact step command to allow (repeatable); STEP_ID=COMMAND binds one step")
+    p_run.add_argument("--probe", dest="probe", action="append", default=[], metavar="STEP_ID=JSON",
+                       help="Supply a read-step probe at run time (repeatable), e.g. step-4={\"type\":\"git_ref\",\"ref\":\"HEAD\"}")
     p_run.add_argument("--yes", action="store_true", help="Authorize mutating machine steps")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
@@ -349,6 +351,8 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Allow OQL PROBE shell steps to execute (default: fail closed)")
     p_reg_run.add_argument("--cmd", dest="cmd", action="append", default=[], metavar="COMMAND|STEP_ID=COMMAND",
                            help="Exact step command to allow (repeatable); STEP_ID=COMMAND binds one step")
+    p_reg_run.add_argument("--probe", dest="probe", action="append", default=[], metavar="STEP_ID=JSON",
+                           help="Supply a read-step probe at run time (repeatable)")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
     p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
     p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
@@ -540,6 +544,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
             allow_shell_probes=args.allow_shell_probes,
             executor=args.executor, allowed_commands=tuple(args.cmd),
+            probe_overrides=tuple(args.probe),
         )
         tw_res = None
         if args.twinerd:
@@ -1037,7 +1042,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
-            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step), receipt_out=args.receipt_out, allow_shell_probes=args.allow_shell_probes, executor=args.executor, allowed_commands=tuple(args.cmd))
+            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step), receipt_out=args.receipt_out, allow_shell_probes=args.allow_shell_probes, executor=args.executor, allowed_commands=tuple(args.cmd), probe_overrides=tuple(args.probe))
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
