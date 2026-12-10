@@ -35,6 +35,34 @@ class TutorialStep:
         return asdict(self)
 
 
+def _registry_command_actions(item: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Lift a registry `steps[*].command` onto the executable `actions[*].cmd` slot.
+
+    `cotutorial registry save --cmd C` publishes `{"command": C}` per step, while the shell
+    executor reads `actions[*].cmd`. Mapping one to the other keeps a saved registry tutorial
+    runnable without the registry payload having to change shape.
+    """
+    raw = item.get("command")
+    if isinstance(raw, str):
+        text = raw.strip()
+        return [{"cmd": text}] if text else []
+    if isinstance(raw, list):
+        return [{"cmd": str(entry).strip()} for entry in raw if str(entry).strip()]
+    return []
+
+
+def _registry_kind(item: Dict[str, Any]) -> str:
+    """A step that declares a command but no kind must run, not be read as a probe.
+
+    Defaulting such a step to `read` sent it to the probe engine, where a missing probe
+    reports "No automated probe configured" and the step looked passed without running.
+    Assuming `write` keeps it on the executor path, behind `--yes`.
+    """
+    if str(item.get("actor") or "machine") == "human":
+        return "manual"
+    return "write" if _registry_command_actions(item) else "read"
+
+
 @dataclass
 class Tutorial:
     id: str
@@ -97,7 +125,7 @@ class Tutorial:
                 id=str(item["id"]),
                 title=str(item.get("title") or item["id"]),
                 actor=str(item.get("actor") or "machine"),
-                kind=str(item.get("kind") or ("manual" if item.get("actor") == "human" else "read")),
+                kind=str(item.get("kind") or _registry_kind(item)),
                 description=str(item.get("description") or ""),
                 depends_on=[str(d) for d in (item.get("depends_on") or [])],
                 probe=item.get("probe"),
@@ -107,7 +135,8 @@ class Tutorial:
                 requires_grant=bool(item.get("requires_grant", False)),
                 status=str(item.get("status") or "pending"),
                 human_input=dict(item.get("human_input") or {}) if isinstance(item.get("human_input"), dict) else {},
-                actions=[dict(a) for a in (item.get("actions") or []) if isinstance(a, dict)],
+                actions=[dict(a) for a in (item.get("actions") or []) if isinstance(a, dict)]
+                + _registry_command_actions(item),
                 triggers=[dict(t) for t in (item.get("triggers") or []) if isinstance(t, dict)],
                 sensors=[dict(sr) for sr in (item.get("sensors") or []) if isinstance(sr, dict)],
             )
