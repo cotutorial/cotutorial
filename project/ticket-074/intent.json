@@ -1,0 +1,92 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-074",
+  "summary": "Document the operations contract and cut 0.10.0",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-074/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/**",
+    "VERSION",
+    "pyproject.toml",
+    "dockuri.json",
+    "uriprocess.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "d317153de13a9fc3298338583e3e7ab6b196d212",
+    "targetBranch": "main",
+    "outcome": "Cut 0.10.0 across the packaging manifests and document the operations contract (probes, allowlists, executors, receipts) in docs/OPERATIONS.md.",
+    "nonGoals": [
+      "Change product behaviour or tests beyond documentation and version metadata."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 40,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Documentation and version metadata only; no runtime behaviour changes.",
+      "components": [
+        {
+          "name": "operations-docs",
+          "paths": [
+            "docs/**"
+          ]
+        },
+        {
+          "name": "release-metadata",
+          "paths": [
+            "VERSION",
+            "pyproject.toml",
+            "dockuri.json",
+            "uriprocess.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit; manifests and docs carry no runtime state."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "grep -c PROBE docs/OPERATIONS.md"
+        ],
+        "evidence": "ops doc states probe declarations and expectations"
+      },
+      {
+        "criterion": "AC-04",
+        "commands": [
+          "grep -h version pyproject.toml",
+          "cat VERSION"
+        ],
+        "evidence": "manifests and authoritative VERSION both report 0.10.0"
+      }
+    ]
+  }
+}
