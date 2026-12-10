@@ -433,8 +433,9 @@ def oql_to_tutorial(
         TutorialStep(
             id="step-final-safety-review",
             title="Potwierdzenie stanu bezpiecznego i raportu" if is_pl else "Confirm safe end-state and protocol report",
-            actor="machine",
-            kind="read",
+            actor="human",
+            kind="manual",
+            boundary_code="final_safety_review",
             depends_on=list(prev_deps),
             description=(
                 f"Zakończono {len(runnable)} bloków OQL v{parsed['version']}. "
