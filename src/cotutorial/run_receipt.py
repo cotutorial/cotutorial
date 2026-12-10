@@ -35,6 +35,15 @@ def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -
     for step in tutorial.steps:
         result = (run.step_results or {}).get(step.id) or {}
         probe = step.probe if isinstance(step.probe, dict) else {}
+        executed = [
+            {
+                "command": entry.get("command"),
+                "exit": entry.get("exit"),
+                "stdoutSha256": entry.get("stdoutSha256"),
+            }
+            for entry in (result.get("commands") or [])
+            if isinstance(entry, dict)
+        ]
         steps.append(
             {
                 "id": step.id,
@@ -44,6 +53,10 @@ def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -
                 "outcome": str(result.get("status") or step.status),
                 "message": result.get("message"),
                 "probeStatus": (result.get("probe") or {}).get("status") if isinstance(result.get("probe"), dict) else None,
+                # Executed commands are carried as evidence: command text, exit status and the
+                # digest of stdout. Raw stdout is deliberately absent so a receipt can be shared
+                # without leaking whatever a command happened to print.
+                "commands": executed or None,
             }
         )
     receipt = {

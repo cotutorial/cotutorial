@@ -67,6 +67,35 @@ def test_receipt_records_declared_actor(monkeypatch) -> None:
     assert receipt["steps"][0]["outcome"] == "pending"
 
 
+def test_receipt_carries_executed_commands_without_raw_stdout(monkeypatch) -> None:
+    tutorial = _tutorial()
+    run = type(
+        "R",
+        (),
+        {
+            "run_id": "run_cmd",
+            "plan_hash": "abc",
+            "overall_status": "completed",
+            "step_results": {
+                "probe": {
+                    "status": "passed",
+                    "message": "1 step command(s) exited 0.",
+                    "executor": "shell",
+                    "commands": [
+                        {"command": "git status", "exit": 0, "stdout": "## main", "stdoutSha256": "a" * 64}
+                    ],
+                }
+            },
+        },
+    )()
+    receipt = build_run_receipt(tutorial, run)
+
+    executed = receipt["steps"][0]["commands"]
+    assert executed == [{"command": "git status", "exit": 0, "stdoutSha256": "a" * 64}]
+    assert "stdout" not in executed[0]
+    assert receipt["steps"][1]["commands"] is None
+
+
 def test_receipt_refuses_symlink(tmp_path: Path) -> None:
     link = tmp_path / "link.json"
     link.symlink_to(tmp_path / "real.json")
