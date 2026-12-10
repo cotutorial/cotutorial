@@ -39,6 +39,41 @@ def test_registry_command_list_maps_to_several_actions() -> None:
     assert tutorial.steps[0].actions == [{"cmd": "echo one"}, {"cmd": "echo two"}]
 
 
+def test_registry_normalized_action_payload_is_executable(monkeypatch) -> None:
+    tutorial = Tutorial.from_dict(
+        {
+            "id": "registry-norm",
+            "title": "Registry normalized",
+            "steps": [
+                {
+                    "id": "s1",
+                    "title": "S1",
+                    "kind": "write",
+                    "actions": [
+                        {"uri": "shell://local/exec", "payload": {"command": "echo from-payload", "shell": True}}
+                    ],
+                },
+                {
+                    "id": "s2",
+                    "title": "S2",
+                    "kind": "write",
+                    "actions": [{"uri": "sensor://c2004/oql-store/x", "payload": {"command": "not-a-command"}}],
+                },
+            ],
+        }
+    )
+    monkeypatch.setattr(runner, "_resolve_tutorial", lambda *a, **k: tutorial)
+
+    _, run = runner.run_tutorial(
+        "registry-norm", yes=True, executor="shell", allowed_commands=("echo from-payload",)
+    )
+
+    assert run.step_results["s1"]["commands"][0]["stdout"].strip() == "from-payload"
+    # A non-shell action payload is data, never a command.
+    assert run.step_results["s2"]["status"] == "skipped"
+    assert run.step_results["s2"]["declared_commands"] == []
+
+
 def test_registry_saved_tutorial_runs_through_the_shell_executor(monkeypatch) -> None:
     tutorial = Tutorial.from_dict(REGISTRY_PAYLOAD)
     monkeypatch.setattr(runner, "_resolve_tutorial", lambda *a, **k: tutorial)
