@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
+import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -238,9 +241,139 @@ def _probe_oql_scenario_store(probe: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def execute_read_probe(probe: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _probe_expectation_failures(
+    probe: Dict[str, Any], *, exit_code: int, stdout: str, stderr: str
+) -> List[str]:
+    """Return one message per failed EXPECT clause declared on the probe."""
+    expect = probe.get("expect") or {}
+    if not isinstance(expect, dict):
+        return ["expect must be an object of EXPECT keys"]
+    failures: List[str] = []
+    if "exit" in expect:
+        try:
+            wanted = int(expect["exit"])
+        except (TypeError, ValueError):
+            failures.append("EXPECT exit is not an integer")
+        else:
+            if exit_code != wanted:
+                failures.append(f"EXPECT exit {wanted}, got {exit_code}")
+    for key, haystack in (("stdout_matches", stdout), ("stderr_matches", stderr)):
+        if key not in expect:
+            continue
+        pattern = str(expect.get(key) or "")
+        if not pattern:
+            failures.append(f"EXPECT {key} is empty")
+        elif re.search(pattern, haystack, re.MULTILINE) is None:
+            failures.append(f"{key.split('_')[0]} does not match {pattern!r}")
+    if "stdout_contains" in expect:
+        needle = str(expect.get("stdout_contains") or "")
+        if not needle:
+            failures.append("EXPECT stdout_contains is empty")
+        elif needle not in stdout:
+            failures.append(f"stdout does not contain {needle!r}")
+    return failures
+
+
+def _probe_shell(probe: Dict[str, Any], *, allow_shell: bool = False) -> Dict[str, Any]:
+    """Run one declared verification command and judge it against its EXPECT clauses.
+
+    The command is split with `shlex` and never handed to a shell interpreter, and it runs
+    only when the caller passed `--allow-shell-probes`. Without that opt-in the probe fails
+    closed: an unverified step must not be reported as passed.
+    """
+    command = str(probe.get("command") or "").strip()
+    if not command:
+        return {"status": "failed", "probe": "shell", "message": "shell probe missing command"}
+    if not allow_shell:
+        return {
+            "status": "failed",
+            "probe": "shell",
+            "message": "--allow-shell-probes is required to run shell probes; refusing to report an unverified step as passed.",
+        }
+    argv = shlex.split(command)
+    if not argv:
+        return {"status": "failed", "probe": "shell", "message": "shell probe command is empty after parsing"}
+    try:
+        timeout = int(probe.get("timeout") or 20)
+    except (TypeError, ValueError):
+        timeout = 20
+    try:
+        res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"status": "failed", "probe": "shell", "message": f"shell probe did not run: {type(exc).__name__}"}
+    stdout, stderr = res.stdout or "", res.stderr or ""
+    result: Dict[str, Any] = {
+        "probe": "shell",
+        "exit": res.returncode,
+        "stdout": stdout[:2000],
+        "stdoutSha256": hashlib.sha256(stdout.encode("utf-8")).hexdigest(),
+    }
+    failures = _probe_expectation_failures(probe, exit_code=res.returncode, stdout=stdout, stderr=stderr)
+    if failures:
+        result.update({"status": "failed", "message": "; ".join(failures)})
+        return result
+    result.update({
+        "status": "passed",
+        "message": f"shell probe exited {res.returncode} ({len(stdout)} B stdout).",
+    })
+    return result
+
+
+def _probe_file_contains(probe: Dict[str, Any]) -> Dict[str, Any]:
+    path = str(probe.get("path") or "").strip()
+    needle = str(probe.get("text") or "")
+    if not path:
+        return {"status": "failed", "probe": "file_contains", "message": "file_contains probe missing path"}
+    if not needle:
+        return {"status": "failed", "probe": "file_contains", "message": "file_contains probe missing text"}
+    try:
+        data = Path(path).expanduser().read_text(encoding="utf-8", errors="replace")[:1_048_576]
+    except OSError as exc:
+        return {"status": "failed", "probe": "file_contains", "message": f"{path} unreadable: {type(exc).__name__}"}
+    found = re.search(needle, data, re.MULTILINE) is not None if probe.get("regex") else needle in data
+    if not found:
+        return {"status": "failed", "probe": "file_contains", "path": path, "message": f"{path} does not contain {needle!r}"}
+    return {
+        "status": "passed",
+        "probe": "file_contains",
+        "path": path,
+        "bytes": len(data.encode("utf-8")),
+        "message": f"{path} contains {needle!r}.",
+    }
+
+
+def _probe_git_ref(probe: Dict[str, Any]) -> Dict[str, Any]:
+    repo = str(probe.get("repo") or ".").strip()
+    ref = str(probe.get("ref") or "HEAD").strip()
+    expected = str(probe.get("expected") or "").strip()
+    res = subprocess.run(
+        ["git", "-C", repo, "rev-parse", "--verify", ref],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if res.returncode != 0:
+        return {
+            "status": "failed",
+            "probe": "git_ref",
+            "message": f"git -C {repo} rev-parse {ref} failed: {redact_secrets((res.stderr or '').strip()[:200])}",
+        }
+    sha = (res.stdout or "").strip()
+    if expected and not sha.startswith(expected):
+        return {
+            "status": "failed",
+            "probe": "git_ref",
+            "ref": ref,
+            "expected": expected,
+            "actual": sha,
+            "message": f"{ref} is {sha[:12]} but {expected[:12]} was expected",
+        }
+    return {"status": "passed", "probe": "git_ref", "ref": ref, "sha": sha, "message": f"{ref} resolves to {sha[:12]}."}
+
+
+def execute_read_probe(probe: Optional[Dict[str, Any]], *, allow_shell: bool = False) -> Dict[str, Any]:
     if not probe or not isinstance(probe, dict):
         return {"status": "passed", "message": "No automated probe configured."}
+    if str(probe.get("type") or "") == "shell":
+        return _probe_shell(probe, allow_shell=allow_shell)
     handlers = {
         "gh_org_installations": _probe_gh_org_installations,
         "lockerless_entry_exists": _probe_lockerless_entry,
@@ -251,6 +384,8 @@ def execute_read_probe(probe: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "oqllm_ready": _probe_oqllm_ready,
         "twinerd_vm_probe": _probe_twinerd_vm,
         "oql_scenario_store": _probe_oql_scenario_store,
+        "file_contains": _probe_file_contains,
+        "git_ref": _probe_git_ref,
     }
     fn = handlers.get(str(probe.get("type") or ""))
     return fn(probe) if fn is not None else {"status": "failed", "message": f"Unsupported read probe type: {probe.get('type')}"}
@@ -404,6 +539,7 @@ def run_tutorial(
     mark_human_done: bool = False,
     human_steps: tuple[str, ...] = (),
     receipt_out: Optional[str] = None,
+    allow_shell_probes: bool = False,
     use_llm: bool = True,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
@@ -454,7 +590,7 @@ def run_tutorial(
             }
             continue
         if step.kind == "read":
-            step_results[sid] = execute_read_probe(step.probe)
+            step_results[sid] = execute_read_probe(step.probe, allow_shell=allow_shell_probes)
             continue
         if dry_run or not yes:
             links = list(step.bang_links)
