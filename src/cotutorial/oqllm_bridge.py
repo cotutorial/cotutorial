@@ -332,8 +332,9 @@ def generate_tutorial(
                  "description": f"Verify local CLI, PersonAuth, OQLLM and Lockerless status for: {safe_problem}", "probe": {"type": "oqllm_ready"}},
                 {"id": "step-2-human-action", "title": "Perform owner-only permission or configuration action", "actor": "human", "kind": "manual",
                  "depends_on": ["step-1-machine-context"], "boundary_code": "owner_action_required", "description": safe_problem, "bang_commands": ["cotutorial doctor"]},
-                {"id": "step-3-verify-outcome", "title": "Re-verify operational state after owner action", "actor": "machine", "kind": "read",
-                 "depends_on": ["step-2-human-action"], "description": "Confirm target service and permissions are active.", "probe": {"type": "oqllm_ready"}},
+                {"id": "step-3-verify-outcome", "title": "Confirm the action took effect", "actor": "human", "kind": "manual",
+                 "depends_on": ["step-2-human-action"], "boundary_code": "owner_effect_confirmed",
+                 "description": "Only the owner can confirm the effect of the action: state what changed and how it was observed. A machine re-read of the readiness probe cannot verify an effect it never measured."},
             ],
         }
     else:
