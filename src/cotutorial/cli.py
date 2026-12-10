@@ -8,6 +8,7 @@ import shlex
 import sys
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import urlparse
 
 from cotutorial._compiled import render_tutorial_markdown
 from cotutorial.auth import (
@@ -252,7 +253,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_tw_seal = tw_sub.add_parser("seal-clipboard", help="Print or execute zero-exposure VM clipboard seal into Lockerless & wipe")
     p_tw_seal.add_argument("--vm", default="default")
-    p_tw_seal.add_argument("--name", required=True, help="Vault entry name (e.g. openrouter)")
+    p_tw_seal.add_argument("--name", required=True, help="Lockerless entry name; `lockerless import --from browser` names entries after the origin domain, e.g. openrouter.ai")
     p_tw_seal.add_argument("--origin", required=True, help="Target origin URL (https://...)")
     p_tw_seal.add_argument("--field", default="api_key", choices=("api_key", "token", "password", "client_secret", "private_key", "totp_secret"))
     p_tw_seal.add_argument("--display", default=":101")
@@ -262,7 +263,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_share = tw_sub.add_parser("share-service", help="Share OQLLM service via TellMesh to Codex/agents backed by Lockerless lease")
     p_tw_share.add_argument("--service", default="oqllm")
     p_tw_share.add_argument("--target", default="codex", help="Target AI tool (codex, opencode, aider, claude, shell)")
-    p_tw_share.add_argument("--secret-name", default="openrouter")
+    p_tw_share.add_argument("--secret-name", default="", help="Lockerless entry to lease; defaults to the --origin hostname (e.g. openrouter.ai), which is how `lockerless import` names entries")
     p_tw_share.add_argument("--origin", default="https://openrouter.ai")
     p_tw_share.add_argument("--vm", default="default")
     p_tw_share.add_argument("--device-id", default="")
@@ -774,8 +775,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"!{res['verify_command']}")
             return 0
         if args.tw_command == "share-service":
+            # `lockerless import --from browser` names entries after the origin domain, so a
+            # provider-specific default silently pointed at an entry the flow never wrote.
+            secret_name = args.secret_name or (urlparse(args.origin).hostname or "")
             res = build_service_share_plan(
-                service=args.service, target_agent=args.target, secret_name=args.secret_name,
+                service=args.service, target_agent=args.target, secret_name=secret_name,
                 origin=args.origin, vm_name=args.vm, device_id=args.device_id,
             )
             if args.json:
