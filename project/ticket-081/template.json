@@ -1,0 +1,79 @@
+{
+  "id": "policy-disabled-lease-cascade",
+  "title": "A disabled idle-takeover policy turns every pull request red — turn it into one owner decision",
+  "summary": "A repository that sets coordination.maxActiveTicketsPerWorkstream but omits coordination.idleTakeover keeps abandoned tickets active forever. rejectActiveScopeOverlap then fires on every new change, including dependency bots, and the takeover tool answers POLICY_DISABLED. Measured on semcod/mcp: 15 x GOV-WORKSTREAM-004 on a Dependabot bump, and five tickets still claimed by agents whose leases expired weeks earlier. The machine can prove the cascade and retire the tickets once allowed; only the owner can switch the policy.",
+  "tags": [
+    "governance",
+    "change-lease",
+    "policy",
+    "workstreams",
+    "scope-overlap",
+    "dependency-bot",
+    "personauth",
+    "owner"
+  ],
+  "steps": [
+    {
+      "id": "step-1-prove-the-cascade",
+      "title": "Prove that the red pull request comes from the policy, not from its own diff",
+      "actor": "machine",
+      "kind": "read",
+      "description": "Shows the two halves that together explain the failure: the manifest has no coordination.idleTakeover, and the gate reports acting-ticket overlaps that name tickets nobody is working on. Without both halves the report reads as 'the bots are broken again'.",
+      "sensors": [
+        {
+          "uri": "sensor://uribus/repo/{{repo}}/coordination-policy",
+          "description": "maxActiveTicketsPerWorkstream, rejectActiveScopeOverlap and idleTakeover as configured"
+        },
+        {
+          "uri": "sensor://github/{{repo}}/pull/{{pr}}/checks",
+          "description": "Verdicts, including the overlap error codes on a bot-authored pull request"
+        }
+      ],
+      "bang_commands": [
+        "python3 -c \"import json;print(json.load(open('.governance/manifest.json'))['coordination'].get('idleTakeover'))\"",
+        "python3 .governance/idle_takeover.py observe",
+        "gh pr checks {{pr}} --repo {{repo}}"
+      ]
+    },
+    {
+      "id": "step-2-enable-idle-takeover",
+      "title": "Enable coordination.idleTakeover so an idle ticket can be reclaimed",
+      "actor": "human",
+      "kind": "manual",
+      "depends_on": ["step-1-prove-the-cascade"],
+      "requires_grant": true,
+      "boundary_code": "idle_takeover_policy_enablement",
+      "description": "Adding {\"idleTakeover\": {\"enabled\": true, \"idleMinutes\": 30, \"leaseMinutes\": 60}} beside maxActiveTicketsPerWorkstream. idleMinutes must stay within 5-240 and leaseMinutes within 15-480; the schema rejects anything else. The alternative the owner may prefer is coordination.rejectActiveScopeOverlap = false, which stops reporting overlaps altogether and therefore hides real ones too."
+    },
+    {
+      "id": "step-3-retire-and-recheck",
+      "title": "Take over the dead tickets, retire them, and re-run the blocked pull requests",
+      "actor": "machine",
+      "kind": "write",
+      "depends_on": ["step-2-enable-idle-takeover"],
+      "requires_grant": true,
+      "description": "Takes over each ticket whose holder is gone, settles it with a receipt, and re-runs the gate. The evidence that the cascade is gone is the bot pull request turning green without its diff changing at all.",
+      "sensors": [
+        {
+          "uri": "sensor://uribus/repo/{{repo}}/autonomy-board",
+          "description": "Per-ticket disposition after the sweep"
+        }
+      ],
+      "bang_commands": [
+        "python3 .governance/idle_takeover.py takeover --ticket {{ticket}} --actor {{agent}} --session {{session}}",
+        "python3 .governance/idle_takeover.py observe",
+        "gh pr checks {{pr}} --repo {{repo}}"
+      ]
+    },
+    {
+      "id": "step-4-decide-lone-required-check",
+      "title": "Decide whether a repository whose only required check is unsatisfiable adopts or narrows",
+      "actor": "human",
+      "kind": "manual",
+      "depends_on": ["step-3-retire-and-recheck"],
+      "requires_grant": true,
+      "boundary_code": "check_shape_decision",
+      "description": "When the single required context demands standard-managed files the repository never adopted, the two options are not equivalent: adopting is a project, and narrowing leaves the branch with no merge protection at all. Both are shape decisions, so the owner picks; the machine only measures the cost with a dry run and never removes the last gate on its own."
+    }
+  ]
+}
