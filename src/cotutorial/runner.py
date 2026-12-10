@@ -369,6 +369,22 @@ def _probe_git_ref(probe: Dict[str, Any]) -> Dict[str, Any]:
     return {"status": "passed", "probe": "git_ref", "ref": ref, "sha": sha, "message": f"{ref} resolves to {sha[:12]}."}
 
 
+
+def _probe_needs_probe(probe: Dict[str, Any]) -> Dict[str, Any]:
+    """Refuse to verify: the shipped template cannot know what to observe here.
+
+    This is the honest placeholder for a verification step that depends on the operator's
+    repository, PR number or URL. It fails closed and names the exact way to supply the probe,
+    instead of reporting an unverified step that looks done.
+    """
+    reason = str(probe.get("reason") or "").strip()
+    message = "this step needs an operator probe"
+    if reason:
+        message += f" ({reason})"
+    message += ": pass --probe STEP_ID=<json probe spec> or declare a probe in the tutorial"
+    return {"status": "failed", "needs_human": True, "probe": "needs_probe", "message": message}
+
+
 def execute_read_probe(probe: Optional[Dict[str, Any]], *, allow_shell: bool = False) -> Dict[str, Any]:
     if not probe or not isinstance(probe, dict):
         # A read step that observes nothing must not report success. `unverified` is not one
@@ -390,6 +406,7 @@ def execute_read_probe(probe: Optional[Dict[str, Any]], *, allow_shell: bool = F
         "oqllm_ready": _probe_oqllm_ready,
         "twinerd_vm_probe": _probe_twinerd_vm,
         "oql_scenario_store": _probe_oql_scenario_store,
+        "needs_probe": _probe_needs_probe,
         "file_contains": _probe_file_contains,
         "git_ref": _probe_git_ref,
     }
