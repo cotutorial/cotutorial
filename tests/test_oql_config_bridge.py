@@ -116,10 +116,13 @@ def test_nl_config_to_oql_patch_uses_oqllm_fallback_when_needed(monkeypatch):
         return {"changes": [{"key": "runtime.stacknet.pump.pwm_frequency_hz", "value": "1019"}]}
 
     monkeypatch.setattr("cotutorial.oql_config_bridge._chat_completion_json", _fake_llm)
+    monkeypatch.setattr("cotutorial.oql_config_bridge.resolve_oqllm_token", lambda: None)
     res = nl_config_to_oql_patch(
         "dostosuj driver do wyższej częstotliwości zgodnej ze StackNetem",
         SAMPLE_STACKNET_CFG,
         use_oqllm=True,
+        # Explicit test key: the fallback must not depend on host OQLLM credentials.
+        oqllm_api_key="test-key",
     )
     assert res["compiler"] == "oqllm"
     assert res["changes"][0]["key"] == "runtime.stacknet.pump.pwm_frequency_hz"
