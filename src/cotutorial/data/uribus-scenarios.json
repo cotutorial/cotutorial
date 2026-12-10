@@ -947,6 +947,94 @@
           ]
         }
       ]
+    },
+    {
+      "id": "quarantine-triage",
+      "title": "Triage quarantined worktrees until allocations unblock",
+      "summary": "Quarantined agent worktrees hold scope reservations that block every new ticket in their repository. Measured today: 23 directories in subactor/.worktrees/.quarantine belong to seven different repositories and every one of them carries uncommitted work, so neither bulk deletion nor a silent keep is acceptable. One human step decides per directory; the machine steps inventory, execute and prove the reservation is gone.",
+      "tags": [
+        "governance",
+        "worktree",
+        "quarantine",
+        "change-lease",
+        "planfile",
+        "personauth",
+        "owner"
+      ],
+      "steps": [
+        {
+          "id": "step-1-inventory-quarantine",
+          "title": "Map every quarantined directory to its repository, branch and uncommitted work",
+          "actor": "machine",
+          "kind": "read",
+          "description": "A worktree keeps its metadata in a .git file, so detection must use rev-parse and not a directory test. For each directory the common git dir names the owning repository, and the porcelain status counts what would be lost by a removal.",
+          "sensors": [
+            {
+              "uri": "sensor://uribus/quarantine/inventory",
+              "description": "Directory to repository, branch and dirty-file mapping"
+            }
+          ],
+          "bang_commands": [
+            "for d in /home/tom/github/subactor/.worktrees/.quarantine/*/; do git -C \"$d\" rev-parse --git-common-dir 2>/dev/null && git -C \"$d\" status --porcelain | wc -l; done",
+            "git -C /home/tom/github/subactor/.worktrees/.quarantine rev-parse --is-inside-work-tree"
+          ]
+        },
+        {
+          "id": "step-2-decide-per-directory",
+          "title": "Decide commit as work in progress, retire with a receipt, or keep for {{repo}}",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-inventory-quarantine"
+          ],
+          "requires_grant": true,
+          "boundary_code": "quarantine_triage_decision",
+          "description": "The only human step, and it is per directory rather than per batch: each one holds work the agent never committed. Commit keeps the work and clears the reservation after merge, retire discards it and records why, keep leaves the reservation in place and therefore keeps the repository blocked."
+        },
+        {
+          "id": "step-3-commit-or-retire",
+          "title": "Execute the decision under the owning repository lease",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-decide-per-directory"
+          ],
+          "requires_grant": true,
+          "description": "A commit needs the writer actor, session, revision and fencing token of the owning ticket, because a copied holder identity is refused. A retirement removes the worktree and writes a receipt instead of leaving a silent gap.",
+          "bang_commands": [
+            "git -C {{worktree}} add -A && git -C {{worktree}} commit -m \"wip({{ticket}}): preserve quarantined work before retirement\"",
+            "git -C {{repo_root}} worktree remove --force {{worktree}}",
+            "python3 {{repo_root}}/.governance/terminal_lease_release.py --help"
+          ]
+        },
+        {
+          "id": "step-4-prove-allocation-unblocked",
+          "title": "Prove the reservation is gone, not just the directory",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-commit-or-retire"
+          ],
+          "description": "Removing a directory is not the goal: the goal is that a new ticket can be allocated again. The lease board and the worktree list are read back for the owning repository, and a still-blocked board means a reservation survived somewhere else.",
+          "bang_commands": [
+            "python3 {{repo_root}}/.governance/idle_takeover.py observe",
+            "git -C {{repo_root}} worktree list"
+          ]
+        },
+        {
+          "id": "step-5-report",
+          "title": "Publish the triage receipt per repository",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-4-prove-allocation-unblocked"
+          ],
+          "description": "One receipt per repository with counted outcomes (committed, retired, kept) so the next sweep can tell what was deliberate from what was forgotten.",
+          "bang_commands": [
+            "gh pr list --repo {{repo}} --state merged --limit 5"
+          ]
+        }
+      ]
     }
   ]
 }

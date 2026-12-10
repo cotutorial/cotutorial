@@ -60,7 +60,7 @@ def test_hint_names_executor_yes_cmd_and_human_done() -> None:
 def test_hint_round_trips_commands_with_quotes_through_a_shell() -> None:
     import shlex
 
-    nested = """python3 -c "print('a b'); print(\\"$HOME\\")""""
+    nested = 'python3 -c "print(' + "'a b'" + '); print(\\"$HOME\\")"'
     tutorial = Tutorial.from_dict(
         {"id": "q", "title": "t", "steps": [{"id": "step-1", "title": "S1", "command": nested}]}
     )
