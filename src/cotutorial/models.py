@@ -43,11 +43,19 @@ def _registry_command_actions(item: Dict[str, Any]) -> List[Dict[str, Any]]:
     runnable without the registry payload having to change shape.
     """
     raw = item.get("command")
+    raw_expect = item.get("expect_exit")
+    try:
+        expect_exit = int(raw_expect) if raw_expect is not None else None
+    except (TypeError, ValueError):
+        expect_exit = None
+    # `--expect-exit 2` lets a step declare a pause (`run` returns 2 for awaiting_human) instead
+    # of being reported as a failure it never was.
+    extra = {"expect": {"exit": expect_exit}} if expect_exit is not None else {}
     if isinstance(raw, str):
         text = raw.strip()
-        return [{"cmd": text}] if text else []
+        return [{"cmd": text, **extra}] if text else []
     if isinstance(raw, list):
-        return [{"cmd": str(entry).strip()} for entry in raw if str(entry).strip()]
+        return [{"cmd": str(entry).strip(), **extra} for entry in raw if str(entry).strip()]
     return []
 
 

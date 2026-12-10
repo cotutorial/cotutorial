@@ -362,6 +362,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_save.add_argument("--title", required=True)
     p_reg_save.add_argument("--summary", default="")
     p_reg_save.add_argument("--cmd", action="append", default=[], help="Repeatable shell/URL step command")
+    p_reg_save.add_argument("--expect-exit", dest="expect_exit", type=int, default=None,
+                            help="Exit code the saved command(s) must return (default 0; use 2 when a step pauses on a human gate)")
     p_reg_save.add_argument("--visibility", choices=("private", "shared"), default="private")
     p_reg_save.add_argument("--scope", default="")
     p_reg_save.add_argument("--category", default="custom")
@@ -384,6 +386,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--json", action="store_true")
 
     return parser
+
+
+def _registry_invocation_hint(target: str, tut, args) -> str:
+    """Return the invocation that actually runs a saved registry task, flags included."""
+    from cotutorial.runner import _declared_step_commands
+
+    commands = [entry["command"] for step in tut.steps for entry in _declared_step_commands(step)]
+    if not commands:
+        return f"!cotutorial registry run {target} --executor standard"
+    flags = " ".join(f'--cmd "{command}"' for command in commands)
+    if any(step.actor == "human" for step in tut.steps):
+        flags += " --human-done"
+    if getattr(args, "allow_shell_probes", False):
+        flags += " --allow-shell-probes"
+    return f"!cotutorial registry run {target} --executor shell --yes {flags}"
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1003,9 +1020,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
+            if not args.json and run.overall_status != "completed":
+                print(_registry_invocation_hint(args.target, tut, args))
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         if args.reg_command == "save":
-            steps = [{"id": f"step-{i + 1}", "title": f"Step {i + 1}", "command": c} for i, c in enumerate(args.cmd or ["cotutorial doctor --json"])]
+            steps = [
+                {
+                    "id": f"step-{i + 1}",
+                    "title": f"Step {i + 1}",
+                    "command": c,
+                    **({"expect_exit": args.expect_exit} if args.expect_exit is not None else {}),
+                }
+                for i, c in enumerate(args.cmd or ["cotutorial doctor --json"])
+            ]
             saved = save_user_registry_tutorial(
                 {"id": args.id, "title": args.title, "summary": args.summary or args.title, "steps": steps},
                 visibility=args.visibility,

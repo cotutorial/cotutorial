@@ -556,28 +556,38 @@ def _parse_command_allowlist(entries: tuple[str, ...]) -> tuple[List[str], Dict[
     return global_allowed, per_step
 
 
-def _declared_step_commands(step: TutorialStep) -> List[str]:
-    """Collect a step's executable commands from both supported action shapes.
+def _declared_step_commands(step: TutorialStep) -> List[Dict[str, Any]]:
+    """Collect a step's executable commands with their expected exit code.
 
     `actions[*].cmd` is what ticket-051 executes. Registry normalization instead publishes
     `actions[*] = {"uri": "shell://local/exec", "payload": {"command": …}}`, so that shape is
     accepted too — but only behind a `shell://` uri, so a sensor action is never mistaken for
-    a command.
+    a command. `actions[*].expect.exit` (from `registry save --expect-exit`) states which exit
+    code counts as success, defaulting to 0.
     """
-    commands: List[str] = []
+    commands: List[Dict[str, Any]] = []
+
+    def _expected(action: Dict[str, Any], payload: Optional[Dict[str, Any]] = None) -> int:
+        for candidate in (action.get("expect"), (payload or {}).get("expect")):
+            if isinstance(candidate, dict):
+                value = candidate.get("exit")
+                if isinstance(value, int):
+                    return value
+        return 0
+
     for action in step.actions or []:
         if not isinstance(action, dict):
             continue
         direct = str(action.get("cmd") or "").strip()
         if direct:
-            commands.append(direct)
+            commands.append({"command": direct, "expect_exit": _expected(action)})
             continue
         payload = action.get("payload")
         uri = str(action.get("uri") or "")
         if isinstance(payload, dict) and uri.startswith("shell://"):
             text = str(payload.get("command") or "").strip()
             if text:
-                commands.append(text)
+                commands.append({"command": text, "expect_exit": _expected(action, payload)})
     return commands
 
 
@@ -585,13 +595,14 @@ def _execute_step_commands(
     step: TutorialStep, *, global_allowed: List[str], per_step: Dict[str, List[str]]
 ) -> Dict[str, Any]:
     """Run one approved step command set, or refuse loudly. Never shell-interpreted."""
-    bound = list(per_step.get(step.id) or [])
-    declared = _declared_step_commands(step)
+    bound = [{"command": cmd, "expect_exit": 0} for cmd in (per_step.get(step.id) or [])]
+    declared_entries = _declared_step_commands(step)
+    declared = [entry["command"] for entry in declared_entries]
     if bound:
         approved, refused = bound, []
     else:
-        approved = [cmd for cmd in declared if cmd in global_allowed]
-        refused = [cmd for cmd in declared if cmd not in global_allowed]
+        approved = [entry for entry in declared_entries if entry["command"] in global_allowed]
+        refused = [entry["command"] for entry in declared_entries if entry["command"] not in global_allowed]
     if refused:
         return {
             "status": "awaiting_human",
@@ -608,23 +619,24 @@ def _execute_step_commands(
             "declared_commands": declared,
         }
     executed: List[Dict[str, Any]] = []
-    for command in approved:
+    for entry in approved:
+        expected_exit = int(entry.get("expect_exit") or 0)
         outcome = _probe_shell(
-            {"type": "shell", "command": command, "expect": {"exit": 0}, "timeout": 30},
+            {"type": "shell", "command": entry["command"], "expect": {"exit": expected_exit}, "timeout": 30},
             allow_shell=True,
         )
-        executed.append({"command": command, **outcome})
+        executed.append({"command": entry["command"], **outcome})
         if outcome.get("status") != "passed":
             return {
                 "status": "failed",
                 "executor": "shell",
-                "message": f"Step command failed: {command} ({outcome.get('message')})",
+                "message": f"Step command failed: {entry['command']} ({outcome.get('message')})",
                 "commands": executed,
             }
     return {
         "status": "passed",
         "executor": "shell",
-        "message": f"{len(approved)} step command(s) exited 0.",
+        "message": f"{len(approved)} step command(s) exited as expected.",
         "commands": executed,
     }
 
