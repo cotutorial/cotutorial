@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -25,13 +26,45 @@ from cotutorial.runner import runs_directory
 DEFAULT_API_BASE = "https://api.cotutorial.com"
 
 
+_COMMAND_KEYS = {"command", "cmd", "shell"}
+_IDENTITY_KEYS = {"id", "step_id", "name", "entry_id"}
+
+
+def _redact_command(text: str) -> str:
+    """Redact secret-looking arguments while keeping the command name intact.
+
+    A stored registry step is only runnable when argv[0] survives verbatim. Redacting the
+    whole string rewrites the program name (``plesk-keygen-api-vault`` became
+    ``ple[REDACTED:API_KEY]``) and every later run dies with exit 127. Secrets can only
+    appear in arguments, so only arguments are redacted.
+    """
+    raw = str(text)
+    try:
+        argv = shlex.split(raw)
+    except ValueError:
+        return redact_secrets(raw)
+    if not argv:
+        return redact_secrets(raw)
+    return shlex.join([argv[0]] + [redact_secrets(token) for token in argv[1:]])
+
+
 def _redact_obj(val: Any) -> Any:
     if isinstance(val, str):
         return redact_secrets(val)
     if isinstance(val, list):
         return [_redact_obj(x) for x in val]
     if isinstance(val, dict):
-        return {str(k): _redact_obj(v) for k, v in val.items()}
+        out: Dict[str, Any] = {}
+        for key, item in val.items():
+            name = str(key)
+            lowered = name.lower()
+            if lowered in _IDENTITY_KEYS and isinstance(item, str):
+                out[name] = item  # identifiers address the entry; redaction breaks lookups
+            elif lowered in _COMMAND_KEYS and isinstance(item, str):
+                out[name] = _redact_command(item)
+            else:
+                out[name] = _redact_obj(item)
+        return out
     return val
 
 
