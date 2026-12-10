@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from cotutorial.run_receipt import build_run_receipt, verify_run_receipt, write_run_receipt
-from tests.test_run_receipt import _tutorial
+from .test_run_receipt import _tutorial
 
 
 def _receipt_file(tmp_path: Path) -> Path:
