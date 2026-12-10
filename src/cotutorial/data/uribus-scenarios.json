@@ -522,6 +522,104 @@
           ]
         }
       ]
+    },
+    {
+      "id": "governance-standard-refresh",
+      "title": "Refresh a repository to the published governance standard, then merge the adoption",
+      "summary": "Adoption pull requests go stale the moment a newer standard ships: the freshness check stops at \"Verify published stable targets\" and the branch is left open for weeks. One human step picks the target version; the machine steps adopt it with wellman, prove it locally and merge.",
+      "tags": [
+        "governance",
+        "wellmanifest",
+        "standard",
+        "adoption",
+        "freshness",
+        "pull-request",
+        "personauth"
+      ],
+      "steps": [
+        {
+          "id": "step-1-read-versions",
+          "title": "Compare the pinned standard of {{repo}} with the published stable",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Reads the adopted version from .governance/manifest.json, the newest published tag of wellmanifest/new-project and the failing freshness check, so the target is a measured version and not a guess.",
+          "sensors": [
+            {
+              "uri": "sensor://wellmanifest/new-project/published-version",
+              "description": "Newest published governance standard tag"
+            },
+            {
+              "uri": "sensor://github/{{repo}}/pull/{{pr}}/freshness",
+              "description": "Freshness check state for the adoption pull request"
+            }
+          ],
+          "bang_commands": [
+            "python3 -c 'import json; print(json.load(open(\".governance/manifest.json\"))[\"standard\"])'",
+            "git -C ~/github/wellmanifest/new-project tag --sort=-v:refname | head -3",
+            "gh pr checks {{pr}} --repo {{repo}}"
+          ]
+        },
+        {
+          "id": "step-2-approve-target-version",
+          "title": "Approve adopting {{standard_version}} in {{repo}}",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-read-versions"
+          ],
+          "requires_grant": true,
+          "boundary_code": "standard_upgrade_approval",
+          "description": "The only human step. A standard upgrade rewrites governance tooling, so the owner names the target version and accepts the delta; everything after this runs as machine work."
+        },
+        {
+          "id": "step-3-adopt-and-verify",
+          "title": "Adopt the standard and prove it locally before touching the branch",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-approve-target-version"
+          ],
+          "requires_grant": true,
+          "description": "Dry-run first, then the real adoption, then the repository governance gate and the pinned-version check. A failure here stops before anything is pushed.",
+          "bang_commands": [
+            "wellman adopt --root . --dry-run --json",
+            "wellman adopt --root .",
+            "bash project/governance-check.sh",
+            "wellman check --root ."
+          ]
+        },
+        {
+          "id": "step-4-publish-branch",
+          "title": "Commit and push the adoption under the ticket lease",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-3-adopt-and-verify"
+          ],
+          "requires_grant": true,
+          "description": "Writes the writer actor, session, lease revision and fencing token that the repository hook expects; a copied holder identity is refused.",
+          "bang_commands": [
+            "git add -A",
+            "git commit -m 'Adopt governance standard {{standard_version}} ({{ticket}})'",
+            "git push --force-with-lease origin HEAD:{{branch}}"
+          ]
+        },
+        {
+          "id": "step-5-merge",
+          "title": "Merge once the freshness check describes the new pin",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-4-publish-branch"
+          ],
+          "requires_grant": true,
+          "description": "The freshness failure disappears only when the adopted version is the published stable; any other red check is triaged as infrastructure before merging.",
+          "bang_commands": [
+            "gh pr checks {{pr}} --repo {{repo}}",
+            "gh pr merge {{pr}} --repo {{repo}} --squash"
+          ]
+        }
+      ]
     }
   ]
 }
