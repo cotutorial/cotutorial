@@ -1077,7 +1077,11 @@
           "bang_commands": [
             "python3 -c \"import json;print(json.load(open('project/{{ticket}}/intent.json'))['allowedPaths'])\"",
             "uv run --python 3.10 --frozen pytest -q -p no:wellmanifest_governance {{failing_test}}"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-prove-the-path-is-outside-scope' depends on operator-supplied ticket intent and a CI run of the failing job"
+          }
         },
         {
           "id": "step-2-approve-widened-scope",
