@@ -1043,6 +1043,86 @@
           ]
         }
       ]
+    },
+    {
+      "id": "ticket-scope-expansion",
+      "title": "Widen a ticket's allowed paths so the fix that its check needs can land",
+      "summary": "A pull request can be blocked by a file its own ticket never allowed. Measured on semcod/planfile#498: the 3.10 job fails on tests/test_delivery_plan_multi_repo_bundle.py, which is outside ticket-347's allowedPaths, so the owner either widens the scope or the check can never turn green.",
+      "tags": [
+        "governance",
+        "intent",
+        "allowed-paths",
+        "scope",
+        "pull-request",
+        "personauth",
+        "owner"
+      ],
+      "steps": [
+        {
+          "id": "step-1-prove-the-path-is-outside-scope",
+          "title": "Prove which file the failing check needs and that the intent does not allow it",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Reads allowedPaths from the ticket intent, runs the failing test under the interpreter the CI uses, and states the exact path that would have to be added. Without this the request is a feeling; with it the request is one line.",
+          "sensors": [
+            {
+              "uri": "sensor://uribus/repo/{{repo}}/ticket/{{ticket}}/allowed-paths",
+              "description": "Approved scope of the ticket"
+            },
+            {
+              "uri": "sensor://github/{{repo}}/pull/{{pr}}/checks/test-3.10",
+              "description": "Verdict of the interpreter that fails"
+            }
+          ],
+          "bang_commands": [
+            "python3 -c \"import json;print(json.load(open('project/{{ticket}}/intent.json'))['allowedPaths'])\"",
+            "uv run --python 3.10 --frozen pytest -q -p no:wellmanifest_governance {{failing_test}}"
+          ]
+        },
+        {
+          "id": "step-2-approve-widened-scope",
+          "title": "Approve adding {{path}} to the scope of {{ticket}}",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-prove-the-path-is-outside-scope"
+          ],
+          "requires_grant": true,
+          "boundary_code": "ticket_scope_expansion_approval",
+          "description": "Scope is what a human approved, so only a human widens it. The step names one path and the reason it is needed; a widening that lists several unrelated paths is a different ticket in disguise."
+        },
+        {
+          "id": "step-3-record-and-verify",
+          "title": "Record the widened intent and re-run the gate under the new scope",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-approve-widened-scope"
+          ],
+          "requires_grant": true,
+          "description": "Writes the path into the intent, then runs the repository gate against the merge base plus the interpreter-specific test. Both must pass before anything is pushed, because a scope change that breaks the gate is worse than the failing check it was meant to fix.",
+          "bang_commands": [
+            "base=$(git merge-base HEAD origin/main); bash project/governance-check.sh --base \"$base\"",
+            "uv run --python 3.10 --frozen pytest -q -p no:wellmanifest_governance {{failing_test}}"
+          ]
+        },
+        {
+          "id": "step-4-publish-and-close",
+          "title": "Push under the ticket lease and merge once the interpreter job is green",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-3-record-and-verify"
+          ],
+          "requires_grant": true,
+          "description": "The same job that was red must turn green; an unrelated red check is triaged as infrastructure before merging. This is what closes the loop opened in step 1.",
+          "bang_commands": [
+            "git push --force-with-lease origin HEAD:{{branch}}",
+            "gh pr checks {{pr}} --repo {{repo}}",
+            "gh pr merge {{pr}} --repo {{repo}} --squash"
+          ]
+        }
+      ]
     }
   ]
 }
