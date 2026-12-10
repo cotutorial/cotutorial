@@ -629,11 +629,23 @@ def _execute_step_commands(
             "declared_commands": declared,
         }
     if not approved:
+        # `bang_commands` are display hints, not executable declarations: the template shows the
+        # operator which command would do the work, but only `--cmd` authorises running it. Naming
+        # them here turns a silent skip into the next action.
+        hints = [str(hint).strip() for hint in (step.bang_commands or []) if str(hint).strip()]
+        message = "Step declares no executable command; nothing was run."
+        if hints:
+            message = (
+                "Step declares no executable command; nothing was run. Suggested: "
+                + " | ".join(hints)
+                + f'. Authorize one with --cmd {step.id}="<command>"'
+            )
         return {
             "status": "skipped",
             "executor": "shell",
-            "message": "Step declares no executable command; nothing was run.",
+            "message": message,
             "declared_commands": declared,
+            "suggested_commands": hints,
         }
     executed: List[Dict[str, Any]] = []
     for entry in approved:
