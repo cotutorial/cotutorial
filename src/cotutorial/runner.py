@@ -403,6 +403,7 @@ def run_tutorial(
     resume_run_id: Optional[str] = None,
     mark_human_done: bool = False,
     human_steps: tuple[str, ...] = (),
+    receipt_out: Optional[str] = None,
     use_llm: bool = True,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
@@ -481,6 +482,10 @@ def run_tutorial(
         step_results=step_results, waves=waves, oqllm_analysis=analysis,
     )
     save_run(run, tut)
+    if receipt_out:
+        from cotutorial.run_receipt import build_run_receipt, write_run_receipt
+
+        write_run_receipt(receipt_out, build_run_receipt(tut, run))
     return tut, run
 
 
