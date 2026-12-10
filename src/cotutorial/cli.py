@@ -388,6 +388,25 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _unused_allowlist_entries(tut, allowed) -> List[str]:
+    """Return `--cmd` entries that match no declared step command.
+
+    A typo in an allowlist entry is invisible today: the step simply keeps waiting and the
+    operator believes it authorised something. The split matches the executor's own parser
+    (`_parse_command_allowlist`), so a `STEP=CMD` binding with an unknown step id is reported
+    too.
+    """
+    from cotutorial.runner import _declared_step_commands, _parse_command_allowlist
+
+    declared = {entry["command"] for step in tut.steps for entry in _declared_step_commands(step)}
+    step_ids = {step.id for step in tut.steps}
+    global_allowed, per_step = _parse_command_allowlist(tuple(allowed or ()))
+    unused = [command for command in global_allowed if command not in declared]
+    unused.extend(f"{step_id}={command}" for step_id, commands in per_step.items()
+                  if step_id not in step_ids for command in commands)
+    return unused
+
+
 def _registry_invocation_hint(target: str, tut, args) -> str:
     """Return the invocation that actually runs a saved registry task, flags included."""
     from cotutorial.runner import _declared_step_commands
@@ -542,6 +561,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
             print(format_run_report(tut, run))
+            for entry in _unused_allowlist_entries(tut, args.cmd):
+                print(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
             if portal_sync_res is not None:
                 print(f"!{portal_sync_res['run']['reuse_url']}")
             if tw_res:
@@ -1022,6 +1043,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
             if not args.json and run.overall_status != "completed":
                 print(_registry_invocation_hint(args.target, tut, args))
+            if not args.json:
+                for entry in _unused_allowlist_entries(tut, args.cmd):
+                    print(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         if args.reg_command == "save":
             steps = [
