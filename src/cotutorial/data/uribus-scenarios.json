@@ -788,6 +788,125 @@
           ]
         }
       ]
+    },
+    {
+      "id": "owner-approval-sweep",
+      "title": "One owner sweep: approvals, pins, leases and the one adoption decision",
+      "summary": "An agent can prepare work but cannot grant it: GitHub refuses self-approval, external pins are approved by registering digests against a source revision, and a change lease belongs to whoever holds it. This scenario collects every such decision in one place, has the owner take them in four short steps, then hands the machine work back.",
+      "tags": [
+        "governance",
+        "approval",
+        "review",
+        "pins",
+        "change-lease",
+        "personauth",
+        "owner"
+      ],
+      "steps": [
+        {
+          "id": "step-1-collect-pending-decisions",
+          "title": "Collect what is waiting on the owner, with the reason for each",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Lists pull requests that need a second identity, external checks that refuse digests, and leases held by an agent that is gone. Each item arrives with the evidence that makes the decision cheap: diff size, check verdict, lease owner and idle time.",
+          "sensors": [
+            {
+              "uri": "sensor://uribus/repos/pending-owner-decisions",
+              "description": "Every item that cannot progress without the owner"
+            }
+          ],
+          "bang_commands": [
+            "gh search prs --state=open --author=@me --json repository,number,title --limit 100",
+            "gh search prs --state=open --review-required --limit 50",
+            "python3 .governance/idle_takeover.py observe"
+          ]
+        },
+        {
+          "id": "step-2-approve-pull-requests",
+          "title": "Approve the pull requests that only need a second identity",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-collect-pending-decisions"
+          ],
+          "requires_grant": true,
+          "boundary_code": "pull_request_approval",
+          "description": "GitHub answers \"Can not approve your own pull request\" for the account that authored the branch, and branch protection wants one approving review from someone else. Approve from the second identity; where a required external check is failing, approving is not enough and the check has to be fixed first.",
+          "actions": [
+            {
+              "uri": "browser://cdp/page/command/navigate",
+              "payload": {
+                "url": "https://github.com/pulls/review-requested"
+              }
+            }
+          ]
+        },
+        {
+          "id": "step-3-register-protected-pins",
+          "title": "Register the protected pins that refuse the change",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-2-approve-pull-requests"
+          ],
+          "requires_grant": true,
+          "boundary_code": "protected_pin_approval",
+          "description": "PLANFILE_DEPENDENCY_PIN_MISMATCH wants sha256(pyproject.toml) and sha256(uv.lock) inside a registered input set bound to a source revision; DOCS_PROTECTED_CONTENT_MISMATCH wants the documentation digest registered. Registering the digests is the approval itself, so it stays with the owner.",
+          "bang_commands": [
+            "sha256sum pyproject.toml uv.lock",
+            "gh pr checks {{planfile_pr}} --repo semcod/planfile",
+            "gh pr checks {{strategy_pr}} --repo subactor/strategy"
+          ]
+        },
+        {
+          "id": "step-4-hand-off-change-leases",
+          "title": "Hand off the leases whose holder is gone",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-3-register-protected-pins"
+          ],
+          "requires_grant": true,
+          "boundary_code": "change_lease_handoff_approval",
+          "description": "A repository hook refuses a copied holder identity (GOV-CHANGE-LEASE-002), and some manifests disable idle takeover altogether, so the owner either approves a takeover or transfers the lease. Until then the branch can be rebased but never pushed.",
+          "bang_commands": [
+            "python3 .governance/idle_takeover.py takeover --ticket {{ticket}} --actor {{agent}} --session {{session}}",
+            "python3 .governance/owner_handoff.py --help"
+          ]
+        },
+        {
+          "id": "step-5-decide-standard-adoption",
+          "title": "Decide the one repository that never adopted the standard",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-4-hand-off-change-leases"
+          ],
+          "requires_grant": true,
+          "boundary_code": "standard_upgrade_approval",
+          "description": "A repository without .governance/manifest.json and without project/new-ticket.sh cannot satisfy a check that requires the standard-managed files. Either adopt the standard with wellman adopt, or narrow the external check so it only inspects that repository's own scope. Both are owner decisions about shape, not fixes.",
+          "bang_commands": [
+            "ls .governance/manifest.json .governance/standard_pack_check.py project/new-ticket.sh",
+            "wellman adopt --root . --dry-run --json"
+          ]
+        },
+        {
+          "id": "step-6-resume-machine-work",
+          "title": "Resume: refresh targets, merge what was approved, publish receipts",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-5-decide-standard-adoption"
+          ],
+          "requires_grant": true,
+          "description": "After the decisions the machine half runs on its own: adopt the published stable instead of a stale target, merge the approved pull requests, and record a receipt for every item that ended without a material change.",
+          "bang_commands": [
+            "wellman adopt --root . --json",
+            "gh pr checks {{pr}} --repo {{repo}}",
+            "gh pr merge {{pr}} --repo {{repo}} --squash"
+          ]
+        }
+      ]
     }
   ]
 }
