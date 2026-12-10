@@ -318,6 +318,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_dec.add_argument("--offline", action="store_true")
     p_dec.add_argument("--json", action="store_true")
 
+    p_receipt = sub.add_parser("receipt", help="Inspect a cotutorial.run-receipt/v1 evidence file")
+    receipt_sub = p_receipt.add_subparsers(dest="receipt_command", required=True)
+    p_receipt_verify = receipt_sub.add_parser(
+        "verify", help="Re-derive a receipt's digest and structure without trusting its emitter"
+    )
+    p_receipt_verify.add_argument("path", help="Path to a cotutorial.run-receipt/v1 JSON file")
+    p_receipt_verify.add_argument("--json", action="store_true", help="Emit the verification report as JSON")
+
     p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / A2A / MCP / GBNF / JSON-Schema catalog")
     p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "gbnf", "a2a", "mcp", "json-schema", "federated"), default="poa")
 
@@ -913,6 +921,21 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "config-nl":
         return handle_config_nl(args)
+
+    if args.command == "receipt":
+        from cotutorial.run_receipt import verify_run_receipt
+
+        report = verify_run_receipt(args.path)
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            status = "OK" if report.get("ok") else "FAILED"
+            print(f"[{status}] {report.get('path')}")
+            print(f"digestMatches={report.get('digestMatches')} schemaMatches={report.get('schemaMatches')} steps={report.get('steps')} actor={report.get('actor')}")
+            for error in report.get("errors") or []:
+                print(f"  - {error}")
+            print(report.get("note"))
+        return 0 if report.get("ok") else 1
 
     if args.command == "catalog":
         from cotutorial.contracts import (

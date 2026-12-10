@@ -75,6 +75,72 @@ def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -
     return receipt
 
 
+def verify_run_receipt(path: str | Path) -> Dict[str, Any]:
+    """Re-derive a receipt's own digest and structure without trusting the emitter.
+
+    `ok` means the body still matches its digest, the schema is the known one, and every step
+    entry carries the fields a consumer needs. It never means approval: an unsigned receipt is
+    the expected case, and a receipt that *claims* a signature is reported as unverifiable here
+    rather than believed.
+    """
+    target = Path(path).expanduser()
+    report: Dict[str, Any] = {
+        "schema": "cotutorial.run-receipt-verification/v1",
+        "path": str(target),
+        "digestMatches": False,
+        "schemaMatches": False,
+        "steps": 0,
+        "actor": None,
+        "errors": [],
+        "note": "integrity and structure only; this is never approval",
+    }
+    errors = report["errors"]
+    if target.is_symlink():
+        errors.append("receipt path is a symlink")
+    try:
+        doc = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        errors.append(f"unreadable receipt: {type(exc).__name__}")
+        report["ok"] = False
+        return report
+    if not isinstance(doc, dict):
+        errors.append("receipt body is not an object")
+        report["ok"] = False
+        return report
+
+    body = {key: value for key, value in doc.items() if key != "digest"}
+    declared = str(doc.get("digest") or "")
+    recomputed = "sha256:" + hashlib.sha256(_canonical(body)).hexdigest()
+    report["declaredDigest"] = declared
+    report["recomputedDigest"] = recomputed
+    report["digestMatches"] = declared == recomputed
+    if not report["digestMatches"]:
+        errors.append("digest mismatch: the receipt body does not match its declared digest")
+    report["schemaMatches"] = doc.get("schema") == RECEIPT_SCHEMA
+    if not report["schemaMatches"]:
+        errors.append(f"unexpected schema: {doc.get('schema')!r}")
+    actor = doc.get("actor")
+    report["actor"] = actor.get("identity") if isinstance(actor, dict) else None
+
+    steps = doc.get("steps")
+    if not isinstance(steps, list):
+        errors.append("steps must be a list")
+    else:
+        report["steps"] = len(steps)
+        for index, entry in enumerate(steps):
+            if not isinstance(entry, dict):
+                errors.append(f"step {index} is not an object")
+                continue
+            missing = [key for key in ("id", "actor", "kind", "outcome") if not entry.get(key)]
+            if missing:
+                errors.append(f"step {index} missing {', '.join(missing)}")
+    if doc.get("signature") is not None:
+        errors.append("receipt claims a signature; this verifier does not validate signatures")
+
+    report["ok"] = not errors
+    return report
+
+
 def write_run_receipt(path: str | Path, receipt: Dict[str, Any]) -> Path:
     """Write the receipt as JSON, refusing to follow a symlink."""
     target = Path(path).expanduser()
