@@ -136,7 +136,7 @@ def test_builtin_maskservice_template_and_cli_from_oql(tmp_path: Path, capsys) -
     assert out_json.is_file()
 
     # Verify dry-run Twinerd KVM demo yields cleanly at PROMPT step
-    from test_cotutorial import FakeTwinerdMcp
+    from .test_cotutorial import FakeTwinerdMcp
 
     tut = oql_to_tutorial(SAMPLE_MASK_OQL, connect_url="http://localhost:8100/connect-scenario?scenario=dragerfps7000-pelnytestmaski")
     demo = run_twinerd_demo(tut, dry_run=True, use_llm=False, mcp_client=FakeTwinerdMcp())  # type: ignore[arg-type]
