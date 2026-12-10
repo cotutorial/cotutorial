@@ -977,7 +977,11 @@
           "bang_commands": [
             "for d in /home/tom/github/subactor/.worktrees/.quarantine/*/; do git -C \"$d\" rev-parse --git-common-dir 2>/dev/null && git -C \"$d\" status --porcelain | wc -l; done",
             "git -C /home/tom/github/subactor/.worktrees/.quarantine rev-parse --is-inside-work-tree"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-inventory-quarantine' depends on operator-supplied parameters (the repositories to inventory)"
+          }
         },
         {
           "id": "step-2-decide-per-directory",
@@ -1019,7 +1023,11 @@
           "bang_commands": [
             "python3 {{repo_root}}/.governance/idle_takeover.py observe",
             "git -C {{repo_root}} worktree list"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-4-prove-allocation-unblocked' depends on operator-supplied parameters (the owning repository and its ticket allocator)"
+          }
         },
         {
           "id": "step-5-report",
