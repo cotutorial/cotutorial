@@ -402,6 +402,7 @@ def run_tutorial(
     grant_receipt: Optional[str] = None,
     resume_run_id: Optional[str] = None,
     mark_human_done: bool = False,
+    human_steps: tuple[str, ...] = (),
     use_llm: bool = True,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
@@ -414,12 +415,26 @@ def run_tutorial(
 
     waves = tut.validate()
     step_map = {s.id: s for s in tut.steps}
-    if mark_human_done:
+    if mark_human_done or human_steps:
+        # A multi-stage procedure needs per-gate acknowledgement: --human-done keeps
+        # its previous "all pending" meaning, --human-step <id> acknowledges exactly
+        # the named boundaries and fails closed on anything that is not a human step.
+        wanted = None if mark_human_done else set(human_steps)
+        human_ids = {s.id for s in tut.steps if s.actor == "human"}
+        if wanted is not None:
+            unknown = sorted(wanted - human_ids)
+            if unknown:
+                raise ValueError(
+                    "--human-step refers to unknown or non-human step(s): " + ", ".join(unknown)
+                )
         for s in tut.steps:
-            if s.actor == "human":
-                deps_ok = all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in s.depends_on)
-                if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
-                    step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
+            if s.actor != "human":
+                continue
+            if wanted is not None and s.id not in wanted:
+                continue
+            deps_ok = all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in s.depends_on)
+            if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
+                step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
 
     for item in waves:
         sid = item["id"]
