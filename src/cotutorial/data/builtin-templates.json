@@ -269,9 +269,9 @@
           "depends_on": ["step-3-human-login-and-2fa-relay"],
           "boundary_code": "lockerless_clipboard_seal",
           "security_input_kind": "api_key",
-          "description": "Copy the newly created provider API key inside the VM browser, then click Seal VM Clipboard -> Lockerless (pipes `xclip -o` into `lockerless put --value-stdin` and wipes X11 clipboard).",
+          "description": "Copy the newly created provider API key inside the VM browser, then click Seal VM Clipboard -> Lockerless (pipes `xclip -o` into `lockerless put --value-stdin` and wipes X11 clipboard). The entry is `openrouter.ai` because `lockerless import --from browser --only openrouter.ai` names imported entries after the origin domain, so sealing into `openrouter` would create a duplicate the next step never reads.",
           "bang_commands": [
-            "cotutorial twinerd seal-clipboard --vm dev-onboarding --name openrouter --origin https://openrouter.ai"
+            "cotutorial twinerd seal-clipboard --vm dev-onboarding --name openrouter.ai --origin https://openrouter.ai"
           ]
         },
         {
@@ -281,12 +281,12 @@
           "kind": "write",
           "requires_grant": true,
           "depends_on": ["step-4-seal-generated-api-key"],
-          "description": "Leases the sealed key inside OQLLM via `proc://lockerless/leases/issue`, exposes the model endpoint over TellMesh (`group=oqllm`), and binds Codex with `oqllm setup codex` + `oqllm shares create`.",
+          "description": "Leases the sealed key (`--secret-name openrouter.ai`, the entry the seal step wrote) inside OQLLM via `proc://lockerless/leases/issue`, exposes the model endpoint over TellMesh (`group=oqllm`), and binds Codex with `oqllm setup codex` + `oqllm shares create`.",
           "bang_links": [
             "https://tellmesh.com/login/connect.html?portal=user-cotutorial-com&scope=resources&ttl=7d&group=oqllm"
           ],
           "bang_commands": [
-            "cotutorial twinerd share-service --service oqllm --target codex --secret-name openrouter --vm dev-onboarding"
+            "cotutorial twinerd share-service --service oqllm --target codex --secret-name openrouter.ai --vm dev-onboarding"
           ]
         }
       ]
