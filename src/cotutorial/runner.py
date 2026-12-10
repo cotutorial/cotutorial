@@ -528,6 +528,80 @@ def verify_tutorial(target: str, *, template_id: Optional[str] = None, use_llm: 
     return run_tutorial(target, template_id=template_id, dry_run=True, yes=False, use_llm=use_llm)
 
 
+def _parse_command_allowlist(entries: tuple[str, ...]) -> tuple[List[str], Dict[str, List[str]]]:
+    """Split `--cmd` entries into global allowlist strings and per-step bindings.
+
+    `--cmd "make test"` permits that exact command string for a step that declares it;
+    `--cmd step-3="make deploy"` binds one command to one step id. Matching is exact string
+    equality — never a prefix or a wildcard — so approval cannot silently widen.
+    """
+    global_allowed: List[str] = []
+    per_step: Dict[str, List[str]] = {}
+    for raw in entries or ():
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        step_id, sep, command = text.partition("=")
+        step_id, command = step_id.strip(), command.strip()
+        if sep and step_id and command and not any(ch in step_id for ch in " \t"):
+            per_step.setdefault(step_id, []).append(command)
+            continue
+        global_allowed.append(text)
+    return global_allowed, per_step
+
+
+def _execute_step_commands(
+    step: TutorialStep, *, global_allowed: List[str], per_step: Dict[str, List[str]]
+) -> Dict[str, Any]:
+    """Run one approved step command set, or refuse loudly. Never shell-interpreted."""
+    bound = list(per_step.get(step.id) or [])
+    declared = [
+        str(action.get("cmd")).strip()
+        for action in (step.actions or [])
+        if isinstance(action, dict) and str(action.get("cmd") or "").strip()
+    ]
+    if bound:
+        approved, refused = bound, []
+    else:
+        approved = [cmd for cmd in declared if cmd in global_allowed]
+        refused = [cmd for cmd in declared if cmd not in global_allowed]
+    if refused:
+        return {
+            "status": "awaiting_human",
+            "executor": "shell",
+            "message": "Declared step command(s) are not allowlisted; pass --cmd with the exact string: "
+            + "; ".join(refused),
+            "declared_commands": declared,
+        }
+    if not approved:
+        return {
+            "status": "skipped",
+            "executor": "shell",
+            "message": "Step declares no executable command; nothing was run.",
+            "declared_commands": declared,
+        }
+    executed: List[Dict[str, Any]] = []
+    for command in approved:
+        outcome = _probe_shell(
+            {"type": "shell", "command": command, "expect": {"exit": 0}, "timeout": 30},
+            allow_shell=True,
+        )
+        executed.append({"command": command, **outcome})
+        if outcome.get("status") != "passed":
+            return {
+                "status": "failed",
+                "executor": "shell",
+                "message": f"Step command failed: {command} ({outcome.get('message')})",
+                "commands": executed,
+            }
+    return {
+        "status": "passed",
+        "executor": "shell",
+        "message": f"{len(approved)} step command(s) exited 0.",
+        "commands": executed,
+    }
+
+
 def run_tutorial(
     target: str,
     *,
@@ -540,6 +614,8 @@ def run_tutorial(
     human_steps: tuple[str, ...] = (),
     receipt_out: Optional[str] = None,
     allow_shell_probes: bool = False,
+    executor: str = "standard",
+    allowed_commands: tuple[str, ...] = (),
     use_llm: bool = True,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
@@ -552,6 +628,7 @@ def run_tutorial(
 
     waves = tut.validate()
     step_map = {s.id: s for s in tut.steps}
+    global_allowed, per_step_allowed = _parse_command_allowlist(allowed_commands)
     if mark_human_done or human_steps:
         # A multi-stage procedure needs per-gate acknowledgement: --human-done keeps
         # its previous "all pending" meaning, --human-step <id> acknowledges exactly
@@ -609,6 +686,11 @@ def run_tutorial(
                 }
                 continue
             verify_grant_receipt(grant_receipt, required_effect="exec")
+        if executor == "shell":
+            step_results[sid] = _execute_step_commands(
+                step, global_allowed=global_allowed, per_step=per_step_allowed
+            )
+            continue
         step_results[sid] = {"status": "passed", "message": "Authorized mutating step plan ready."}
 
     reduced = reduce_run_state(tut.to_dict(), step_results)
