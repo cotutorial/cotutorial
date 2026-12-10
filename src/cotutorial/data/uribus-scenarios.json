@@ -620,6 +620,174 @@
           ]
         }
       ]
+    },
+    {
+      "id": "protected-pin-registration",
+      "title": "Register a protected pin so an external check can accept the change",
+      "summary": "Some red checks are not about the diff: planfile compares sha256(pyproject.toml) and sha256(uv.lock) against registered input sets bound to a source revision, and strategy protects a hash of its documentation. Nothing in the repository can satisfy them; the pin has to be registered by the owner.",
+      "tags": [
+        "governance",
+        "pins",
+        "onedev",
+        "planfile",
+        "strategy",
+        "personauth",
+        "release"
+      ],
+      "steps": [
+        {
+          "id": "step-1-collect-observations",
+          "title": "Read the failing external check and the hashes it refuses",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Collects the check name, the error code (PLANFILE_DEPENDENCY_PIN_MISMATCH, DOCS_PROTECTED_CONTENT_MISMATCH) and the exact digests of the protected files, so the request names a version instead of a branch.",
+          "sensors": [
+            {
+              "uri": "sensor://onedev/{{repo}}/pull/{{pr}}/local-verify",
+              "description": "External verification verdict for the pull request"
+            },
+            {
+              "uri": "sensor://uribus/repo/{{repo}}/protected-digests",
+              "description": "sha256 of every protected dependency and documentation file"
+            }
+          ],
+          "bang_commands": [
+            "sha256sum pyproject.toml uv.lock 2>/dev/null",
+            "git -C . log -1 --format=%H"
+          ]
+        },
+        {
+          "id": "step-2-approve-pin",
+          "title": "Approve registering {{pr}} as the new protected pin for {{repo}}",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-collect-observations"
+          ],
+          "requires_grant": true,
+          "boundary_code": "protected_pin_approval",
+          "description": "The owner approves the digests and the source revision they belong to. This is the only step an agent cannot do, because registering a pin is the approval itself."
+        },
+        {
+          "id": "step-3-register-pin",
+          "title": "Record the pin in the external controller",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-approve-pin"
+          ],
+          "requires_grant": true,
+          "description": "Submits the approved digests with the source revision to the controller that owns the check inputs. When no material delta remains, it emits a no-change receipt instead of a commit.",
+          "bang_commands": [
+            "python3 .governance/change_lease_check.py --format json trace HEAD"
+          ]
+        },
+        {
+          "id": "step-4-reverify",
+          "title": "Re-run the external verification against the new pin",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-register-pin"
+          ],
+          "description": "Confirms the check now names the pull request instead of refusing it; a still-refused pin means the registered revision and the branch head disagree.",
+          "bang_commands": [
+            "gh pr checks {{pr}} --repo {{repo}}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "governance-gate-completion",
+      "title": "Finish a governance adoption until the new gate passes",
+      "summary": "An adoption pull request can raise the standard and still fail its own gate. Measured on wellmanifest/wellm#10: the branch tripped GOV-DOCKER-002 (images not pinned to sha256), GOV-PACKAGING-001 (no tool.wellmanifest block) and GOV-PACKAGING-003 (pytest addopts misses -p wellmanifest_governance).",
+      "tags": [
+        "governance",
+        "adoption",
+        "docker",
+        "pytest",
+        "wellmanifest",
+        "pull-request",
+        "personauth"
+      ],
+      "steps": [
+        {
+          "id": "step-1-run-the-gate-on-the-branch",
+          "title": "Run the repository gate against the merge base, not against nothing",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Without --base the same gate answers GOV-PASS on a branch that CI rejects, so the merge base is computed first. This is the step that turns an empty CI log into a list of errors with remediations.",
+          "sensors": [
+            {
+              "uri": "sensor://uribus/repo/{{repo}}/governance-gate",
+              "description": "Gate verdict for the branch compared with its merge base"
+            }
+          ],
+          "bang_commands": [
+            "base=$(git merge-base HEAD origin/main); bash project/governance-check.sh --base \"$base\""
+          ]
+        },
+        {
+          "id": "step-2-approve-completion",
+          "title": "Approve completing the adoption scope of {{ticket}}",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-run-the-gate-on-the-branch"
+          ],
+          "requires_grant": true,
+          "boundary_code": "governance_gate_completion_approval",
+          "description": "Pinning images and binding the gate touch packaging and deployment, so the owner approves the completion rather than an open-ended fix."
+        },
+        {
+          "id": "step-3-pin-images",
+          "title": "Pin every external image to an immutable digest",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-approve-completion"
+          ],
+          "requires_grant": true,
+          "description": "Resolves each mutable tag once and writes name@sha256:<digest>; a Compose service that only builds locally drops image entirely, which is what the remediation allows.",
+          "bang_commands": [
+            "docker buildx imagetools inspect {{image}} | grep -i digest",
+            "grep -rn \"image:\" Dockerfile* compose*.yml"
+          ]
+        },
+        {
+          "id": "step-4-bind-the-gate",
+          "title": "Declare tool.wellmanifest and bind the gate to pytest",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-3-pin-images"
+          ],
+          "requires_grant": true,
+          "description": "Adds the adopted standard version, revision and gate to the package metadata and appends -p wellmanifest_governance to tool.pytest.ini_options.addopts so the gate runs unprompted.",
+          "bang_commands": [
+            "wellman adopt --root . --json",
+            "grep -n -A6 \"tool.wellmanifest\" pyproject.toml",
+            "grep -n \"addopts\" pyproject.toml"
+          ]
+        },
+        {
+          "id": "step-5-reverify-and-merge",
+          "title": "Prove the gate passes, publish under the lease and merge",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-4-bind-the-gate"
+          ],
+          "requires_grant": true,
+          "description": "The same gate that listed the errors must answer GOV-PASS before anything is pushed; then commit, push with the controller fencing and merge.",
+          "bang_commands": [
+            "base=$(git merge-base HEAD origin/main); bash project/governance-check.sh --base \"$base\"",
+            "git add -A",
+            "git push --force-with-lease origin HEAD:{{branch}}",
+            "gh pr merge {{pr}} --repo {{repo}} --squash"
+          ]
+        }
+      ]
     }
   ]
 }
