@@ -353,6 +353,175 @@
           ]
         }
       ]
+    },
+    {
+      "id": "stale-change-lease-handoff-to-merge",
+      "title": "Hand off a stale change lease, verify the rebased pull request and merge it",
+      "summary": "A pull request whose branch is behind main needs a rebase and a push, but the change lease still names an agent that is gone. The owner approves the handoff in one human step; every other step is machine work with Lockerless-held credentials and TellMesh devices.",
+      "tags": [
+        "governance",
+        "change-lease",
+        "handoff",
+        "pull-request",
+        "lockerless",
+        "personauth",
+        "github"
+      ],
+      "steps": [
+        {
+          "id": "step-1-inspect-lease-board",
+          "title": "Read the lease board and the branch delta for {{repo}}",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Classifies every ticket of {{repo}} (ACTIVE / IDLE_TAKEOVER_ELIGIBLE / POLICY_DISABLED) and prints how far the branch of {{pr}} sits behind main.",
+          "sensors": [
+            {
+              "uri": "sensor://uribus/repo/{{repo}}/lease-board",
+              "description": "State of every change lease in the repository"
+            },
+            {
+              "uri": "sensor://github/{{repo}}/pull/{{pr}}/mergeable",
+              "description": "Mergeable state of the pull request"
+            }
+          ],
+          "bang_commands": [
+            "python3 .governance/idle_takeover.py observe",
+            "gh pr view {{pr}} --repo {{repo}} --json mergeable,mergeStateStatus"
+          ]
+        },
+        {
+          "id": "step-2-approve-handoff",
+          "title": "Approve the handoff of {{ticket}} from {{previous_actor}} to {{agent}}",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-inspect-lease-board"
+          ],
+          "requires_grant": true,
+          "boundary_code": "change_lease_handoff_approval",
+          "description": "The only human step. Copied holder identity is refused by the repository hook (GOV-CHANGE-LEASE-002), so the owner either approves an idle takeover or hands the lease over explicitly. Pauses when the agent that holds the lease is still active."
+        },
+        {
+          "id": "step-3-takeover-and-push",
+          "title": "Take over the lease, rebase and push the branch of {{pr}}",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-approve-handoff"
+          ],
+          "requires_grant": true,
+          "description": "Runs the sanctioned takeover, replays the ticket commits on main, and force-pushes with the new revision and fencing token from the controller.",
+          "bang_commands": [
+            "python3 .governance/idle_takeover.py takeover --ticket {{ticket}} --actor {{agent}} --session {{session}}",
+            "git rebase origin/main",
+            "git push --force-with-lease origin HEAD:{{branch}}"
+          ]
+        },
+        {
+          "id": "step-4-verify-checks",
+          "title": "Verify the checks that the rebase actually changed",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-takeover-and-push"
+          ],
+          "description": "Separates real failures from infrastructure failures: a pinned checker commit that no longer exists, or a transient GitHub API error, must not block a verified change.",
+          "bang_commands": [
+            "gh pr checks {{pr}} --repo {{repo}}"
+          ]
+        },
+        {
+          "id": "step-5-merge",
+          "title": "Merge {{pr}} once the checks describe the change, not the runner",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-4-verify-checks"
+          ],
+          "requires_grant": true,
+          "description": "Squash merge with the ticket id in the commit message; stops when a required check fails for a reason the rebase introduced.",
+          "bang_commands": [
+            "gh pr merge {{pr}} --repo {{repo}} --squash"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "oqllm-deepseek-1017-route-health",
+      "title": "Keep the local OQLLM route to DeepSeek V4.1 Flash 1017 answering",
+      "summary": "heyasa reaches deepseek-v4.1-flash-1017 through subllm -> :11437 oqllm-proxy -> :11435 subllm-proxy -> CometAPI. When the route degrades, heyasa silently falls back to openrouter. This scenario probes the route, rotates the gateway key through Lockerless and arms the watchdog timer.",
+      "tags": [
+        "oqllm",
+        "deepseek",
+        "subllm",
+        "lockerless",
+        "cometapi",
+        "monitoring",
+        "personauth",
+        "heyasa"
+      ],
+      "steps": [
+        {
+          "id": "step-1-probe-route",
+          "title": "Probe {{endpoint}} with a token budget that fits a reasoning model",
+          "actor": "machine",
+          "kind": "read",
+          "description": "The model spends the whole budget on reasoning_content when max_tokens is small; an empty content then looks like a failed candidate. The probe therefore asks for 512 tokens and requires visible content, not just HTTP 200.",
+          "probe": {
+            "type": "oqllm_ready"
+          },
+          "sensors": [
+            {
+              "uri": "sensor://oqllm/{{endpoint}}/models/deepseek-v4.1-flash-1017",
+              "description": "Route reachability for the DeepSeek 1017 model"
+            }
+          ],
+          "bang_commands": [
+            "curl -s -m 90 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{\"model\":\"deepseek-v4.1-flash-1017\",\"messages\":[{\"role\":\"user\",\"content\":\"Name two colors, one per line.\"}],\"max_tokens\":512}' {{endpoint}}/v1/chat/completions"
+          ]
+        },
+        {
+          "id": "step-2-approve-lockerless-grant",
+          "title": "Approve the Lockerless lease of {{entry}} for {{agent}}",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-probe-route"
+          ],
+          "requires_grant": true,
+          "boundary_code": "lockerless_grant_approval",
+          "description": "The owner confirms that the gateway credential may be leased to the agent for this origin only. The secret itself never leaves Lockerless; the agent receives a short-lived lease."
+        },
+        {
+          "id": "step-3-store-gateway-key",
+          "title": "Store the rotated CometAPI key through a pipe (no stdout echo)",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-approve-lockerless-grant"
+          ],
+          "requires_grant": true,
+          "description": "Writes the new key straight into Lockerless from stdin, so it never appears in the terminal history, in an argument list or in a log.",
+          "bang_commands": [
+            "xclip -o -selection clipboard | lockerless put --name {{entry}} --origin https://api.cometapi.com --type api_token --api-key-stdin"
+          ]
+        },
+        {
+          "id": "step-4-arm-watchdog",
+          "title": "Arm the route watchdog so a silent fallback to openrouter is visible",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-3-store-gateway-key"
+          ],
+          "description": "Runs the same probe every five minutes from a systemd user timer; a non-200 answer (or an empty content) lands in the journal under a dedicated unit name.",
+          "bang_commands": [
+            "systemctl --user daemon-reload",
+            "systemctl --user enable --now oqllm-deepseek-1017-probe.timer",
+            "journalctl --user -u oqllm-deepseek-1017-probe.service -n 5 --no-pager"
+          ]
+        }
+      ]
     }
   ]
 }
