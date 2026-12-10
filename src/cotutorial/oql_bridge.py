@@ -145,6 +145,64 @@ def parse_oql_blocks(source: str, filename: str = "<cotutorial>") -> Dict[str, A
     return fallback
 
 
+_PROBE_PASSTHROUGH_KINDS = {
+    "http_json", "http_origin", "dns_a", "oql_scenario_store", "personauth_device_probe",
+    "oqllm_ready", "twinerd_vm_probe", "gh_org_installations", "lockerless_entry_exists",
+}
+
+
+def _parse_probe_clause(tokens: List[str]) -> Dict[str, Any]:
+    """Translate one `PROBE <kind> <args...>` line into a runner probe declaration."""
+    kind = str(tokens[0] if tokens else "").strip().lower()
+    rest = [str(t).strip() for t in tokens[1:]]
+    if not kind:
+        return {}
+    if kind == "shell":
+        return {"type": "shell", "command": " ".join(t for t in rest if t)}
+    if kind == "file_contains":
+        probe: Dict[str, Any] = {"type": "file_contains"}
+        if rest:
+            probe["path"] = rest[0]
+        if len(rest) > 1:
+            probe["text"] = " ".join(rest[1:])
+        return probe
+    if kind == "git_ref":
+        probe = {"type": "git_ref"}
+        if rest:
+            probe["repo"] = rest[0]
+        if len(rest) > 1:
+            probe["ref"] = rest[1]
+        if len(rest) > 2:
+            probe["expected"] = rest[2]
+        return probe
+    if kind in _PROBE_PASSTHROUGH_KINDS:
+        probe = {"type": kind}
+        if rest:
+            probe["url"] = rest[0] if kind not in ("dns_a",) else ""
+        if kind == "dns_a":
+            probe["hosts"] = rest
+        return probe
+    return {"type": kind}
+
+
+def _parse_expect_clause(tokens: List[str]) -> Dict[str, Any]:
+    """Translate one `EXPECT <key> <value>` line into a single expectation entry."""
+    key = str(tokens[0] if tokens else "").strip().lower()
+    if not key:
+        return {}
+    # Values keep their exact spelling: an EXPECT pattern such as '^## ' is anchored on a
+    # trailing space and must not be silently trimmed into a different expression.
+    value = " ".join(str(t) for t in tokens[1:])
+    if key == "exit":
+        try:
+            return {"exit": int(value)}
+        except (TypeError, ValueError):
+            return {"exit": value}
+    if key in ("stdout_matches", "stdout_contains", "stderr_matches"):
+        return {key: value}
+    return {key: value}
+
+
 def _describe_block_human(block: Dict[str, Any], lang: str = "pl") -> Dict[str, Any]:
     """Build deterministic human-readable explanation and actor classification for an OQL block."""
     btype = block["type"]
@@ -156,11 +214,32 @@ def _describe_block_human(block: Dict[str, Any], lang: str = "pl") -> Dict[str, 
     notes: List[str] = []
     prompts: List[str] = []
     actuates_hw = False
+    probe_decl: Dict[str, Any] = {}
+    expect_decl: Dict[str, Any] = {}
 
     for c in cmds:
         op = c["cmd"]
         toks = c.get("tokens") or []
         args = c.get("args") or {}
+        if op == "PROBE" and toks:
+            parsed_probe = _parse_probe_clause(toks)
+            probe_decl.update(parsed_probe)
+            if parsed_probe:
+                notes.append(
+                    (f"Weryfikacja maszynowa (PROBE {parsed_probe.get('type')}): {c['raw']}")
+                    if is_pl else f"Machine verification (PROBE {parsed_probe.get('type')}): {c['raw']}"
+                )
+            continue
+        if op == "EXPECT" and toks:
+            parsed_expect = _parse_expect_clause(toks)
+            expect_decl.update(parsed_expect)
+            if parsed_expect:
+                expect_key = next(iter(parsed_expect))
+                notes.append(
+                    (f"Oczekiwanie {expect_key} = {parsed_expect[expect_key]!r}")
+                    if is_pl else f"Expectation {expect_key} = {parsed_expect[expect_key]!r}"
+                )
+            continue
         if op in _HARDWARE_CMDS:
             actuates_hw = True
         if op == "PROMPT":
@@ -204,6 +283,8 @@ def _describe_block_human(block: Dict[str, Any], lang: str = "pl") -> Dict[str, 
         notes.append((f"Wykonaj blok {btype}: {name} ({', '.join(cmd_names[:6])}).") if is_pl else f"Run {btype}: {name}.")
 
     is_human = bool(prompts)
+    if probe_decl and expect_decl:
+        probe_decl = dict(probe_decl, expect=dict(expect_decl))
     return {
         "name": name,
         "type": btype,
@@ -213,6 +294,7 @@ def _describe_block_human(block: Dict[str, Any], lang: str = "pl") -> Dict[str, 
         "boundary_code": "operator_oql_prompt" if is_human else None,
         "description": " ".join(notes),
         "commands": cmd_names,
+        "probe": probe_decl or None,
     }
 
 
@@ -334,6 +416,7 @@ def oql_to_tutorial(
                 description=human_desc,
                 boundary_code=spec["boundary_code"],
                 requires_grant=spec["requires_grant"],
+                probe=spec.get("probe"),
                 bang_links=[connect_url] if connect_url else [],
                 bang_commands=(
                     [f"cotutorial twinerd demo oql-{_slug(sid)} --dry-run"]
