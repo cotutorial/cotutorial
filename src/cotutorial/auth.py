@@ -305,6 +305,39 @@ def _resolve_lockerless_auth() -> tuple[str, Optional[str]]:
     return env_base, env_tok
 
 
+_CREDENTIAL_TYPES_CACHE: Dict[str, Any] = {"value": None}
+
+
+def lockerless_credential_types() -> Dict[str, Dict[str, Any]]:
+    """Credential-type schema (required/optional fields per type), read once per process.
+
+    Metadata only: no secret value is read. An empty mapping means the schema is unknown,
+    so callers degrade to a plain message instead of guessing which fields a type accepts.
+    """
+    cached = _CREDENTIAL_TYPES_CACHE.get("value")
+    if isinstance(cached, dict):
+        return cached
+    result: Dict[str, Dict[str, Any]] = {}
+    try:
+        res = subprocess.run(["lockerless", "types"], capture_output=True, text=True, timeout=10, check=False)
+        if res.returncode == 0 and res.stdout.strip():
+            data = json.loads(res.stdout)
+            for item in data.get("types") or []:
+                if not isinstance(item, dict):
+                    continue
+                type_id = str(item.get("id") or "").strip()
+                if not type_id:
+                    continue
+                result[type_id] = {
+                    "required": [str(f) for f in (item.get("required") or [])],
+                    "optional": [str(f) for f in (item.get("optional") or [])],
+                }
+    except (OSError, ValueError, subprocess.SubprocessError):
+        result = {}
+    _CREDENTIAL_TYPES_CACHE["value"] = result
+    return result
+
+
 def list_lockerless_metadata() -> Dict[str, Any]:
     """List Lockerless secret entry names/fields/origins without reading secret values."""
     base, tok = _resolve_lockerless_auth()

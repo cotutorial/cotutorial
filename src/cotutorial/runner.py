@@ -27,6 +27,7 @@ from cotutorial.auth import (
     build_tellmesh_permission_url,
     list_lockerless_metadata,
     load_credentials,
+    lockerless_credential_types,
     verify_grant_receipt,
     verify_userinfo,
 )
@@ -125,7 +126,31 @@ def _probe_lockerless_entry(probe: Dict[str, Any]) -> Dict[str, Any]:
             missing = sorted(req_fields - set(item.get("fields") or []))
             if not missing:
                 return {"status": "passed", "message": f"Lockerless entry '{entry_name}' has required fields {sorted(req_fields)}."}
-            return {"status": "failed", "needs_human": True, "message": f"Lockerless entry '{entry_name}' missing fields: {missing}"}
+            # A probe can require a field the credential type does not define at all (a generated
+            # tutorial asked for `app_id` on an `oauth_client` entry). Naming that difference is
+            # the difference between "store the value" and "fix the probe".
+            cred_type = str(item.get("credential_type") or "").strip()
+            supported: List[str] = []
+            unsupported: List[str] = []
+            if cred_type:
+                schema = lockerless_credential_types().get(cred_type) or {}
+                supported = sorted(set(schema.get("required") or []) | set(schema.get("optional") or []))
+                if supported:
+                    unsupported = [field for field in missing if field not in supported]
+            if unsupported:
+                return {
+                    "status": "failed",
+                    "needs_human": True,
+                    "message": (
+                        f"Lockerless entry '{entry_name}' is credential_type '{cred_type}', which does not "
+                        f"support field(s) {unsupported}; supported fields: {supported}. "
+                        "The probe and the vault schema disagree: fix required_fields or store a supported field."
+                    ),
+                }
+            detail = f"Lockerless entry '{entry_name}' missing fields: {missing}"
+            if supported:
+                detail += f" (credential_type '{cred_type}' supports: {supported})"
+            return {"status": "failed", "needs_human": True, "message": detail}
     return {"status": "failed", "needs_human": True, "message": f"Lockerless entry '{entry_name}' not found (metadata-only check)."}
 
 
