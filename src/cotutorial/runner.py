@@ -310,7 +310,17 @@ def _probe_shell(probe: Dict[str, Any], *, allow_shell: bool = False) -> Dict[st
     }
     failures = _probe_expectation_failures(probe, exit_code=res.returncode, stdout=stdout, stderr=stderr)
     if failures:
-        result.update({"status": "failed", "message": "; ".join(failures)})
+        # The command usually says why it failed on stderr; without it the operator only sees
+        # "EXPECT exit 0, got 1". Redacted and truncated so a failure message stays shareable.
+        tail = redact_secrets(stderr.strip())[-300:].strip()
+        message = "; ".join(failures)
+        if tail:
+            message += f" | stderr: {tail}"
+        result.update({
+            "status": "failed",
+            "message": message,
+            "stderrSha256": hashlib.sha256(stderr.encode("utf-8")).hexdigest(),
+        })
         return result
     result.update({
         "status": "passed",
