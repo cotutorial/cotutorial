@@ -179,7 +179,11 @@
           "bang_links": [
             "https://user.oqllm.com/#models",
             "https://app.heyasa.com/panel/apx.html?uri=proc%3A%2F%2Fdevice%2F{{device_id}}%2Fllm%2Fmodels%2Fv1"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-5-verify-orin-in-oqllm-models' depends on operator-supplied parameters"
+          }
         }
       ]
     },
@@ -204,7 +208,11 @@
           "description": "Confirms active Lockerless person session before rotating Plesk API credentials.",
           "bang_commands": [
             "lockerless doctor --json"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-check-lockerless-auth' depends on operator-supplied parameters"
+          }
         },
         {
           "id": "step-2-mint-plesk-key-in-memory",
@@ -245,7 +253,11 @@
           "description": "Proves end-to-end that Lockerless leases the rotated key and Plesk accepts it with HTTP 200.",
           "bang_commands": [
             "lockerless exec --name plesk-runtime --origin {{plesk_origin}} --field api_key --as PLESK_API_KEY -- sh -c 'curl -sS -o /dev/null -w \"%{http_code}\" -H \"X-API-Key: $PLESK_API_KEY\" {{plesk_origin}}/api/v2/server'"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-4-verify-plesk-http-200' depends on operator-supplied parameters"
+          }
         }
       ]
     },
@@ -387,7 +399,11 @@
           "bang_commands": [
             "python3 .governance/idle_takeover.py observe",
             "gh pr view {{pr}} --repo {{repo}} --json mergeable,mergeStateStatus"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-inspect-lease-board' depends on operator-supplied parameters"
+          }
         },
         {
           "id": "step-2-approve-handoff",
@@ -428,7 +444,11 @@
           "description": "Separates real failures from infrastructure failures: a pinned checker commit that no longer exists, or a transient GitHub API error, must not block a verified change.",
           "bang_commands": [
             "gh pr checks {{pr}} --repo {{repo}}"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-4-verify-checks' depends on operator-supplied parameters"
+          }
         },
         {
           "id": "step-5-merge",
@@ -557,7 +577,11 @@
             "python3 -c 'import json; print(json.load(open(\".governance/manifest.json\"))[\"standard\"])'",
             "git -C ~/github/wellmanifest/new-project tag --sort=-v:refname | head -3",
             "gh pr checks {{pr}} --repo {{repo}}"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-read-versions' depends on operator-supplied parameters"
+          }
         },
         {
           "id": "step-2-approve-target-version",
@@ -654,7 +678,11 @@
           "bang_commands": [
             "sha256sum pyproject.toml uv.lock 2>/dev/null",
             "git -C . log -1 --format=%H"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-collect-observations' depends on operator-supplied parameters"
+          }
         },
         {
           "id": "step-2-approve-pin",
@@ -693,7 +721,11 @@
           "description": "Confirms the check now names the pull request instead of refusing it; a still-refused pin means the registered revision and the branch head disagree.",
           "bang_commands": [
             "gh pr checks {{pr}} --repo {{repo}}"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-4-reverify' depends on operator-supplied parameters"
+          }
         }
       ]
     },
@@ -725,7 +757,11 @@
           ],
           "bang_commands": [
             "base=$(git merge-base HEAD origin/main); bash project/governance-check.sh --base \"$base\""
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-run-the-gate-on-the-branch' depends on operator-supplied parameters"
+          }
         },
         {
           "id": "step-2-approve-completion",
@@ -819,7 +855,11 @@
             "gh search prs --state=open --author=@me --json repository,number,title --limit 100",
             "gh search prs --state=open --review-required --limit 50",
             "python3 .governance/idle_takeover.py observe"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-collect-pending-decisions' depends on operator-supplied parameters"
+          }
         },
         {
           "id": "step-2-approve-pull-requests",
