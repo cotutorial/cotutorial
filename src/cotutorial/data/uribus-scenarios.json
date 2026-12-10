@@ -1163,7 +1163,11 @@
             "python3 -c \"import json;print(json.load(open('.governance/manifest.json'))['coordination'].get('idleTakeover'))\"",
             "python3 .governance/idle_takeover.py observe",
             "gh pr checks {{pr}} --repo {{repo}}"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-prove-the-cascade' reads the repository coordination policy and the pull request checks, which the tutorial cannot observe by itself"
+          }
         },
         {
           "id": "step-2-enable-idle-takeover",
