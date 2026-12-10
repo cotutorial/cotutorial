@@ -1,0 +1,113 @@
+{
+  "id": "owner-decision-execution",
+  "title": "Execute an owner decision through PersonAuth, TellMesh and Lockerless instead of a shell full of tokens",
+  "summary": "Owner-only work is where agents break their own rules: a grant needs a human identity, a mutation needs a credential, and the credential must never be pasted into a shell. This scenario wires the three: PersonAuth supplies the human subject, TellMesh records the grant as a receipt before anything changes, and Lockerless holds the token so each command borrows it at exec time. The decision stays human; the machine only executes what the receipt covers.",
+  "tags": [
+    "governance",
+    "personauth",
+    "tellmesh",
+    "lockerless",
+    "owner",
+    "grant-receipt",
+    "zero-secret",
+    "change-lease"
+  ],
+  "steps": [
+    {
+      "id": "step-1-establish-the-human-identity",
+      "title": "Establish which human is granting, before any decision is taken",
+      "actor": "machine",
+      "kind": "read",
+      "description": "PersonAuth is the only place that says who the owner is. A verified `whoami` (subject, email, client) becomes the grant's beneficiary, so the decision is attributable instead of a boolean in a ticket.",
+      "sensors": [
+        {
+          "uri": "sensor://personauth/{{issuer}}/whoami",
+          "description": "Verified human subject from the PersonAuth device grant"
+        }
+      ],
+      "bang_commands": [
+        "cotutorial whoami",
+        "cotutorial login --issuer {{issuer}} --client-id cotutorial-cli"
+      ]
+    },
+    {
+      "id": "step-2-collect-the-decisions-and-their-evidence",
+      "title": "Collect each waiting decision with the command that proves it",
+      "actor": "machine",
+      "kind": "read",
+      "description": "A decision is cheap only if it arrives with evidence: the policy row that says the ticket is disabled, the overlap codes on the blocked pull request, the pack check that refuses the repository. Nothing is mutated here.",
+      "sensors": [
+        {
+          "uri": "sensor://uribus/repo/{{repo}}/autonomy-board",
+          "description": "Per-ticket disposition and idle time"
+        },
+        {
+          "uri": "sensor://github/{{repo}}/pull/{{pr}}/checks",
+          "description": "Verdict of the pull request the decision would unblock"
+        }
+      ],
+      "bang_commands": [
+        "python3 .governance/idle_takeover.py observe",
+        "gh pr checks {{pr}} --repo {{repo}}",
+        "python3 .governance/standard_pack_check.py --root ."
+      ]
+    },
+    {
+      "id": "step-3-grant-the-decision-through-tellmesh",
+      "title": "Grant exactly one decision, with a receipt that names its scope",
+      "actor": "human",
+      "kind": "manual",
+      "depends_on": ["step-1-establish-the-human-identity", "step-2-collect-the-decisions-and-their-evidence"],
+      "requires_grant": true,
+      "boundary_code": "owner_decision_grant",
+      "description": "The owner opens the TellMesh permission page for one URI and one effect, for example `https://tellmesh.com/login/permissions.html?uri={{decision_uri}}&effect=exec&reason={{reason}}`, signs in with PersonAuth, and returns the `tmrcpt1.` grant receipt. One receipt covers one decision: discarding branches is a different grant from adopting a standard, and a receipt whose reason does not match the mutation is not authority."
+    },
+    {
+      "id": "step-4-hold-the-credential-in-lockerless",
+      "title": "Put the mutation credential in Lockerless and never echo it",
+      "actor": "machine",
+      "kind": "write",
+      "depends_on": ["step-3-grant-the-decision-through-tellmesh"],
+      "requires_grant": true,
+      "description": "The token is written once into Lockerless and afterwards only borrowed for one command via `lockerless exec`. `lockerless doctor --json` must be healthy first, because a secret store that cannot be inspected is not a secret store. No step may print the value.",
+      "sensors": [
+        {
+          "uri": "sensor://lockerless/{{profile}}/doctor",
+          "description": "Lockerless health and origin binding"
+        }
+      ],
+      "bang_commands": [
+        "lockerless doctor --json",
+        "lockerless put --name {{profile}} --origin {{origin}} --field token --value <in-memory-secret>",
+        "lockerless exec --name {{profile}} --origin {{origin}} --field token --as GH_TOKEN -- sh -c 'gh auth status'"
+      ]
+    },
+    {
+      "id": "step-5-execute-only-what-the-receipt-covers",
+      "title": "Execute the granted mutation and file the terminal receipt",
+      "actor": "machine",
+      "kind": "write",
+      "depends_on": ["step-4-hold-the-credential-in-lockerless"],
+      "requires_grant": true,
+      "description": "Destructive steps name their object explicitly: one command per branch, per repository, per receipt. The managed policy accepts only `merged` and `no-change` outcomes and verifies both by Git ancestry, so a retirement must first remove the branch that is ahead of the target, otherwise no honest receipt can verify.",
+      "bang_commands": [
+        "lockerless exec --name {{profile}} --field token --as GH_TOKEN -- gh api -X DELETE repos/{{repo}}/git/refs/heads/{{branch}}",
+        "python3 .governance/ticket_activity.py record --receipt {{receipt}}",
+        "python3 .governance/terminal_lease_release.py --request {{request}} --apply"
+      ]
+    },
+    {
+      "id": "step-6-prove-the-cascade-is-gone",
+      "title": "Prove the effect on the pull request that was red, not on a summary",
+      "actor": "machine",
+      "kind": "read",
+      "depends_on": ["step-5-execute-only-what-the-receipt-covers"],
+      "description": "The receipt is re-derived independently, the autonomy board must show no disabled rows, and the pull request that was blocked must turn green without its diff changing. If the diff changed, the evidence is worthless.",
+      "bang_commands": [
+        "cotutorial receipt verify {{receipt}}",
+        "python3 .governance/idle_takeover.py observe",
+        "gh pr checks {{pr}} --repo {{repo}}"
+      ]
+    }
+  ]
+}
