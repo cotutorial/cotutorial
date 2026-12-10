@@ -42,7 +42,15 @@ from cotutorial.portal_sync import (
     save_executed_run_to_portal,
     save_user_registry_tutorial,
 )
-from cotutorial.runner import format_run_report, load_run, plan_tutorial, run_tutorial, serve_stdio, verify_tutorial
+from cotutorial.runner import (
+    TutorialNotFoundError,
+    format_run_report,
+    load_run,
+    plan_tutorial,
+    run_tutorial,
+    serve_stdio,
+    verify_tutorial,
+)
 from cotutorial.secret_relay import (
     build_browser_clone_plan,
     build_seal_clipboard_plan,
@@ -429,6 +437,14 @@ def _registry_invocation_hint(target: str, tut, args) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    try:
+        return _main(argv)
+    except TutorialNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
@@ -1071,11 +1087,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                 category=args.category,
                 api_base=args.api_base,
             )
+            stored_id = str((saved or {}).get("id") or "").strip()
+            if stored_id and stored_id != args.id:
+                print(
+                    f"warning: the registry stored this tutorial as '{stored_id}', not '{args.id}'. "
+                    "The server redacts secret-looking substrings (an 'sk-' fragment) in identifiers, "
+                    "so the entry is not addressable by the id you asked for (REG-001). "
+                    "Re-save with an id that avoids an 'sk-' fragment, e.g. underscores.",
+                    file=sys.stderr,
+                )
+            effective_id = stored_id or args.id
             if args.json:
                 print(json.dumps(saved, indent=2, ensure_ascii=False))
             else:
-                print(f"Saved registry tutorial: {args.id} ({args.visibility})")
-                print(f"!cotutorial run {args.id}")
+                print(f"Saved registry tutorial: {effective_id} ({args.visibility})")
+                print(f"!cotutorial run {effective_id}")
             return 0
 
     if args.command == "mcp":

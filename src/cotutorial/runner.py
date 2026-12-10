@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import hashlib
 import os
@@ -531,6 +532,45 @@ def _resolve_target_from_url(target: str) -> str:
     return raw
 
 
+_REGISTRY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,}$")
+
+
+class TutorialNotFoundError(RuntimeError):
+    """A registry-id-shaped target is absent; never replace it with a generated tutorial.
+
+    Generating a tutorial from an unknown id is how `cotutorial run <typo>` silently ran a
+    completely different flow. A slug-shaped target is an identifier, so a miss must fail.
+    """
+
+
+def _looks_like_registry_id(text: str) -> bool:
+    value = str(text or "").strip()
+    if not value or value.startswith(("http://", "https://")):
+        return False
+    if any(ch.isspace() for ch in value) or "/" in value or "\\" in value:
+        return False
+    return _REGISTRY_ID_RE.match(value) is not None
+
+
+def _unknown_tutorial_message(target: str) -> str:
+    suggestions: List[str] = []
+    try:
+        from cotutorial.portal_sync import list_user_registry_tutorials
+
+        ids = [str(item.get("id") or "").strip() for item in list_user_registry_tutorials()]
+        suggestions = difflib.get_close_matches(target, [i for i in ids if i], n=3, cutoff=0.6)
+    except Exception:
+        suggestions = []
+    hint = f" Closest registry ids: {', '.join(suggestions)}." if suggestions else ""
+    return (
+        f"No tutorial named '{target}' in the PersonAuth registry.{hint} "
+        "Registry ids are matched exactly and a slug-shaped target is never generated "
+        "implicitly; pass a file path, an id from `cotutorial registry list`, or ask for a "
+        "generated tutorial explicitly with `cotutorial generate`. "
+        "Ids containing an 'sk-' fragment may be stored redacted (REG-001)."
+    )
+
+
 def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm: bool = True) -> Tutorial:
     resolved = _resolve_target_from_url(target)
     if resolved and not resolved.startswith(("http://", "https://")):
@@ -549,6 +589,8 @@ def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm
     reg_doc = get_user_registry_tutorial(target if target.startswith(("http://", "https://")) else resolved)
     if reg_doc is not None:
         return Tutorial.from_dict(tutorial_from_registry_doc(reg_doc))
+    if _looks_like_registry_id(resolved):
+        raise TutorialNotFoundError(_unknown_tutorial_message(resolved))
     return generate_tutorial(resolved, template_id=template_id, use_llm=use_llm)
 
 
