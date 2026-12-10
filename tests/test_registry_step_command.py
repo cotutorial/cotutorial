@@ -87,8 +87,7 @@ def test_registry_saved_tutorial_runs_through_the_shell_executor(monkeypatch) ->
 
     assert run.step_results["step-1"]["status"] == "passed"
     assert run.step_results["step-1"]["commands"][0]["stdout"].strip() == "registry"
-    # A blank or absent command leaves the step as a probe-less `read` step, which still
-    # reports the legacy "No automated probe configured." pass. That residual is a separate
-    # defect, stated in the ticket card, and deliberately asserted here rather than hidden.
-    assert run.step_results["step-2"]["message"] == "No automated probe configured."
-    assert run.step_results["step-3"]["message"] == "No automated probe configured."
+    # A blank or absent command leaves the step as a probe-less `read` step, which since
+    # ticket-053 reports `unverified` instead of a silent pass.
+    assert run.step_results["step-2"]["status"] == "unverified"
+    assert run.step_results["step-3"]["status"] == "unverified"

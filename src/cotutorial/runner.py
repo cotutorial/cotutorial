@@ -371,7 +371,13 @@ def _probe_git_ref(probe: Dict[str, Any]) -> Dict[str, Any]:
 
 def execute_read_probe(probe: Optional[Dict[str, Any]], *, allow_shell: bool = False) -> Dict[str, Any]:
     if not probe or not isinstance(probe, dict):
-        return {"status": "passed", "message": "No automated probe configured."}
+        # A read step that observes nothing must not report success. `unverified` is not one
+        # of the statuses that count as completed, so the run stops claiming it is green and
+        # any dependent step stays blocked until a probe is declared.
+        return {
+            "status": "unverified",
+            "message": "No probe configured; this step is not verified.",
+        }
     if str(probe.get("type") or "") == "shell":
         return _probe_shell(probe, allow_shell=allow_shell)
     handlers = {
