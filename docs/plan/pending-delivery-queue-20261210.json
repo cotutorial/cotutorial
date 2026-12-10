@@ -1,0 +1,163 @@
+{
+  "schema": "cotutorial.pending-delivery-queue/v1",
+  "generated": "2026-12-10",
+  "context": "Every backlog item still open after the 2026-12-10 sweep, as a ticket payload ready to be filed the moment its blocker clears. Machine-readable so an unblock becomes mechanical: read `unblock`, then file with `title`, `workstream`, `allowed_paths`.",
+  "owner_gated": [
+    {
+      "id": "mcp-enable-idle-takeover",
+      "repo": "semcod/mcp",
+      "unblocks": [
+        "#60",
+        "#61",
+        "#64",
+        "#65",
+        "#66",
+        "mcp-manager#29"
+      ],
+      "blocker": "coordination.idleTakeover is absent, so idle_takeover.py takeover answers POLICY_DISABLED; a new governance ticket is refused with GOV-WORK-START-001 reason=scope-reservation because ticket-034 still reserves .governance/**",
+      "unblock": "add \"idleTakeover\": {\"enabled\": true, \"idleMinutes\": 30, \"leaseMinutes\": 60} inside coordination of .governance/manifest.json",
+      "done_when": "python3 .governance/idle_takeover.py observe shows no POLICY_DISABLED row",
+      "ticket": {
+        "title": "retire the five abandoned tickets so every pull request stops reporting overlapping scopes",
+        "workstream": "governance",
+        "allowed_paths": [
+          "project/ticket-014/**",
+          "project/ticket-017/**",
+          "project/ticket-032/**",
+          "project/ticket-033/**",
+          "project/ticket-034/**"
+        ],
+        "deliverable": "settlement receipts for the five tickets plus a gate run proving the 15 x GOV-WORKSTREAM-004 are gone"
+      }
+    },
+    {
+      "id": "get-oqllm-com-adopt",
+      "repo": "oqllm/get-oqllm-com",
+      "unblocks": [
+        "#3",
+        "#2"
+      ],
+      "blocker": "onedev/local-verify requires .governance/standard_pack_check.py and the repository never adopted governance (GOV-MANIFEST-MISSING)",
+      "unblock": "decide adopt or narrow. Adoption measured: copy the standard-pack checker (sha256 e5bee4c152ab2951, byte-identical to the copies already adopted elsewhere), run wellman adopt wellmanifest/new-project (writes manifest.json and standard-packs.json), then author .governance/standard-adoption.json",
+      "done_when": "python3 .governance/standard_pack_check.py --root . reports 0 findings",
+      "ticket": {
+        "title": "adopt native governance so the external verification can inspect a standard-managed pack",
+        "workstream": "governance",
+        "allowed_paths": [
+          ".governance/**"
+        ],
+        "deliverable": ".governance/{standard_pack_check.py,manifest.json,standard-packs.json,standard-adoption.json} with a passing pack check"
+      }
+    },
+    {
+      "id": "wellm-conformance-fix",
+      "repo": "wellmanifest/wellm",
+      "unblocks": [
+        "#10"
+      ],
+      "blocker": "lease agent:claude-code revision 7 expired 2026-12-10T17:06Z; no project/new-ticket.sh, and .githooks exist only at the pull-request head",
+      "unblock": "supply NEW_PROJECT_WRITER_ACTOR, NEW_PROJECT_WRITER_SESSION, NEW_PROJECT_LEASE_REVISION=7, NEW_PROJECT_FENCING_TOKEN=7",
+      "done_when": "a commit in that repository no longer answers GOV-CHANGE-LEASE-001",
+      "ticket": {
+        "title": "check each shipped script with its declared interpreter instead of dash",
+        "deliverable": "scripts/verify.sh tail replaced so bash scripts get bash -n, with the A/B over all 10 scripts at the pull-request head",
+        "evidence": ".subactor/recovery/wellm-10-conformance-sh-syntax-20261210/"
+      }
+    },
+    {
+      "id": "urirun-plesk-ci-ignore-deps",
+      "repo": "urirun-connectors/urirun-connector-plesk",
+      "unblocks": [
+        "#18"
+      ],
+      "blocker": "lease agent:codex-mobile-20261111 revision 1 expired 2026-11-11T19:23Z; the repository has no project/new-ticket.sh because PR #18 itself adds it",
+      "unblock": "hand off the four launcher variables, or decide to land #18 with the staged .gitignore change",
+      "done_when": "the Python 3.10 and 3.13 jobs stop reporting GOV-SCOPE-001 on _deps/urirun",
+      "ticket": {
+        "title": "ignore the CI-only _deps checkout so the governance gate stops reading it as a change",
+        "deliverable": ".gitignore entry _deps/ (staged; A/B 3 GOV errors and exit 3 -> 159 passed)"
+      }
+    },
+    {
+      "id": "env2llm-standard-refresh",
+      "repo": "env2llm",
+      "unblocks": [
+        "#14"
+      ],
+      "blocker": "lease agent:claude; the branch targets 0.20.162 while 0.20.171 is published",
+      "unblock": "lease handoff plus the governance-standard-refresh scenario",
+      "done_when": "the adoption merges against the published stable",
+      "ticket": {
+        "title": "adopt the published governance stable instead of the stale target",
+        "workstream": "governance"
+      }
+    },
+    {
+      "id": "redup-adopt",
+      "repo": "semcod/redup",
+      "unblocks": [
+        "#39"
+      ],
+      "blocker": "rebase ready at cf5a75f but the push is refused by the older GOV-CHANGE-LEASE-001 repositoryRef contract; no takeover tool",
+      "unblock": "lease handoff, or a fresh ticket once that repository ships standard tooling",
+      "done_when": "the rebased adoption pushes and merges",
+      "ticket": {
+        "title": "adopt new-project 0.20.162 on top of the current main",
+        "workstream": "governance"
+      }
+    },
+    {
+      "id": "onedev-agent-pin-refresh",
+      "repo": "subactor/onedev-agent",
+      "unblocks": [],
+      "blocker": "pyproject.toml and uv.lock digests are hard-coded from 2026-09-19, so onedev/local-verify fails on any dependency change in every consumer",
+      "unblock": "regenerate the digests per release, or stop pinning dependency files",
+      "done_when": "a dependency-only pull request passes onedev/local-verify outside planfile",
+      "ticket": {
+        "title": "stop pinning dependency digests from a fixed date",
+        "workstream": "infrastructure"
+      }
+    }
+  ],
+  "machine_ready": [
+    {
+      "id": "goal-dependabot-runs",
+      "repo": "semcod/goal",
+      "items": [
+        "#248",
+        "#249",
+        "#250",
+        "#251"
+      ],
+      "blocker": "the goal-main-required-gates ruleset fails; no owner decision is involved",
+      "next": "read the failing gate, decide whether the bump or the gate is wrong, then deliver through that repository's ticket flow",
+      "owner_action": false
+    },
+    {
+      "id": "subllm-deepseek-patch",
+      "repo": "subactor/subllm",
+      "blocker": "peer agent:claude is active on ticket-290 and ticket-291; taking the live lease is refused",
+      "next": "deliver .subactor/recovery/oqllm-deepseek-1017-empty-content-20261210/ once the peer releases; it also unblocks heyasa -e willman",
+      "owner_action": false
+    },
+    {
+      "id": "planfile-closed",
+      "repo": "semcod/planfile",
+      "blocker": "none: zero open pull requests after #499",
+      "next": "nothing; the decoupled required-check list is recorded in .subactor/recovery/onedev-required-check-decouple-20261210/",
+      "owner_action": false
+    }
+  ],
+  "order": [
+    "mcp-enable-idle-takeover",
+    "get-oqllm-com-adopt",
+    "wellm-conformance-fix",
+    "urirun-plesk-ci-ignore-deps",
+    "env2llm-standard-refresh",
+    "redup-adopt",
+    "onedev-agent-pin-refresh",
+    "goal-dependabot-runs",
+    "subllm-deepseek-patch",
+    "planfile-closed"
+  ]
+}
