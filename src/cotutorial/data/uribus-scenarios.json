@@ -1247,7 +1247,11 @@
           "bang_commands": [
             "cotutorial whoami",
             "cotutorial login --issuer {{issuer}} --client-id cotutorial-cli"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-1-establish-the-human-identity' needs the operator's own PersonAuth session, which the tutorial cannot observe by itself"
+          }
         },
         {
           "id": "step-2-collect-the-decisions-and-their-evidence",
@@ -1269,7 +1273,11 @@
             "python3 .governance/idle_takeover.py observe",
             "gh pr checks {{pr}} --repo {{repo}}",
             "python3 .governance/standard_pack_check.py --root ."
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-2-collect-the-decisions-and-their-evidence' reads the owner's waiting decisions and their evidence, which the tutorial cannot observe by itself"
+          }
         },
         {
           "id": "step-3-grant-the-decision-through-tellmesh",
@@ -1335,7 +1343,11 @@
             "cotutorial receipt verify {{receipt}}",
             "python3 .governance/idle_takeover.py observe",
             "gh pr checks {{pr}} --repo {{repo}}"
-          ]
+          ],
+          "probe": {
+            "type": "needs_probe",
+            "reason": "'step-6-prove-the-cascade-is-gone' reads the pull request checks and the repository coordination policy, which the tutorial cannot observe by itself"
+          }
         }
       ]
     }
