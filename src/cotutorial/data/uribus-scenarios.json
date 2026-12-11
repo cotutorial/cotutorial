@@ -1350,6 +1350,94 @@
           }
         }
       ]
+    },
+    {
+      "id": "terminal-lease-settlement",
+      "title": "Settle the change leases this repository's controller reports, behind one owner gate",
+      "summary": "A merged delivery leaves a change lease behind until something releases it. The adopted controller releases a lease only against a verified merged receipt, and reports what it would settle before it does anything. This scenario shows that plan to the owner, stops, and applies exactly the plan that was acknowledged, then proves the controller has nothing left to settle.",
+      "tags": [
+        "governance",
+        "change-lease",
+        "terminal-receipt",
+        "owner-gate",
+        "verification"
+      ],
+      "steps": [
+        {
+          "id": "step-1-plan-the-settlement",
+          "title": "Ask the controller what it would settle, and why it refuses the rest",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Runs terminal_lease_release.py in plan mode, which writes nothing. The report lists under \"settled\" every lease the controller would release, each bound to a verified merged receipt, and under \"skipped\" every lease it refuses, with the controller's own reason. The report is printed under \"Observed output\" below, so the plan is read here and not trusted.",
+          "probe": {
+            "type": "shell",
+            "command": "python3 .governance/terminal_lease_release.py --root . --settle-verified",
+            "expect": {
+              "exit": 0
+            },
+            "timeout": 120
+          }
+        },
+        {
+          "id": "step-2-owner-reviews-the-plan",
+          "title": "Review the plan; acknowledge only deliveries that are really merged",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-plan-the-settlement"
+          ],
+          "boundary_code": "terminal_lease_settlement_approval",
+          "description": "Read \"settled\" above. Each entry is a lease that step 3 will release. Confirm for each that its pull request is merged and that nobody still works in that worktree; read \"skipped\" for what stays and why. Nothing is released before this step is acknowledged. If \"settled\" is empty there is nothing to do and the run can simply stop here."
+        },
+        {
+          "id": "step-3-apply-the-acknowledged-plan",
+          "title": "Release exactly what the controller planned",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-owner-reviews-the-plan"
+          ],
+          "description": "Runs the controller again with --apply and no ticket filter, so it releases only what it plans again at run time and refuses anything that changed since step 1. Refused leases stay claimed and are listed under \"skipped\". Every release writes a journal receipt under .subactor/receipts/terminal-owner-release/. Worktrees are not removed. It runs only with --yes and this exact command allowlisted with --cmd.",
+          "bang_commands": [
+            "python3 .governance/terminal_lease_release.py --root . --settle-verified --apply"
+          ],
+          "actions": [
+            {
+              "cmd": "python3 .governance/terminal_lease_release.py --root . --settle-verified --apply"
+            }
+          ]
+        },
+        {
+          "id": "step-4-prove-nothing-remains-planned",
+          "title": "Prove the controller now plans nothing",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-apply-the-acknowledged-plan"
+          ],
+          "description": "Asks for the plan again and requires \"settled\" to be empty. The exit code of step 3 is not taken as proof: if a lease became settleable in the meantime, or a release did not happen, this step fails and shows the plan that remains.",
+          "probe": {
+            "type": "shell",
+            "command": "python3 .governance/terminal_lease_release.py --root . --settle-verified",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "\"settled\": []"
+            },
+            "timeout": 120
+          }
+        },
+        {
+          "id": "step-5-owner-confirms-the-effect",
+          "title": "Confirm what the releases mean for the people holding those worktrees",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-4-prove-nothing-remains-planned"
+          ],
+          "boundary_code": "owner_effect_confirmed",
+          "description": "Only the owner can confirm the effect. State how many leases step 3 released and name one journal receipt under .subactor/receipts/terminal-owner-release/. An empty plan proves the controller is satisfied; it cannot prove that releasing was the right thing to do."
+        }
+      ]
     }
   ]
 }

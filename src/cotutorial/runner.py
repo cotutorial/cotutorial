@@ -930,9 +930,47 @@ def run_tutorial(
     return tut, run
 
 
+OBSERVED_EXCERPT_CHARS = 1200
+
+
+def _observed_output_lines(tut: Tutorial, run: TutorialRun) -> List[str]:
+    """What each step actually observed, so a plan is read in the report instead of trusted.
+
+    The checklist prints a byte count for a shell probe ("exited 0 (859 B stdout)") and leaves the
+    stdout in the saved run state. An operator asked to approve a plan cannot approve what the
+    report never shows. Bounded, and redacted only as far as the run's redaction reaches: known
+    token prefixes, bearer tokens and PEM blocks. A probe that prints any other secret would be
+    shown, so the header says so instead of promising a clean output. The run state keeps at most
+    2000 characters of a probe's stdout, and this shows at most OBSERVED_EXCERPT_CHARS of that.
+    """
+    lines: List[str] = []
+    for step in tut.steps:
+        result = run.step_results.get(step.id) or {}
+        if not isinstance(result, dict):
+            continue
+        kept: List[tuple[str, str]] = []
+        stdout = result.get("stdout")
+        if isinstance(stdout, str) and stdout.strip():
+            kept.append((step.id, stdout))
+        for index, command in enumerate(result.get("commands") or [], start=1):
+            out = command.get("stdout") if isinstance(command, dict) else None
+            if isinstance(out, str) and out.strip():
+                label = f"{step.id}, command {index}: {str(command.get('command') or '')[:80]}"
+                kept.append((label, out))
+        for label, observed in kept:
+            shown = min(len(observed.strip()), OBSERVED_EXCERPT_CHARS)
+            note = f"{len(observed.strip())} chars kept by the run, {shown} shown"
+            lines.append(f"  {label} ({note}):")
+            lines.extend("      " + row for row in redact_secrets(observed.strip())[:OBSERVED_EXCERPT_CHARS].splitlines())
+    if lines:
+        lines.insert(0, "Observed output (known token patterns redacted; a step must not print other secrets):")
+    return lines
+
+
 def format_run_report(tut: Tutorial, run: TutorialRun) -> str:
     text = render_terminal_view(tut.to_dict(), run.step_results)
-    lines = [text, f"Run ID: {run.run_id} | Plan SHA-256: {run.plan_hash}"]
+    lines = [text, *_observed_output_lines(tut, run),
+             f"Run ID: {run.run_id} | Plan SHA-256: {run.plan_hash}"]
     if run.overall_status == "awaiting_human":
         lines.append(f"Resume after human step: !cotutorial run --resume {run.run_id} --human-done")
     if run.oqllm_analysis:
