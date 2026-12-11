@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlparse
 
+from cotutorial import redact_secrets
 from cotutorial._compiled import render_tutorial_markdown
 from cotutorial.auth import (
     DEFAULT_CLIENT_ID,
@@ -23,6 +24,7 @@ from cotutorial.auth import (
 )
 from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
 from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures, tutorial_to_taskand_dag
+from cotutorial.env_to_lockerless import format_env_import_report, import_env_to_lockerless, parse_name_map
 from cotutorial.oql_bridge import oql_to_tutorial
 from cotutorial.oql_config_bridge import handle_config_nl, handle_from_oql_uribus, handle_to_oql
 from cotutorial.oqllm_bridge import (
@@ -259,6 +261,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_seal.add_argument("--display", default=":101")
     p_tw_seal.add_argument("--execute", action="store_true", help="Read VM clipboard, execute lockerless put --value-stdin, and wipe clipboard")
     p_tw_seal.add_argument("--json", action="store_true")
+
+    p_tw_env = tw_sub.add_parser(
+        "env-to-lockerless", help="Plan moving the secrets of an env file into Lockerless; writes only with --apply"
+    )
+    p_tw_env.add_argument("env_file", help="Env file to read, for example .env")
+    p_tw_env.add_argument("--host", default="", help="Origin each entry is bound to (https://service.example); defaults to LOCKERLESS_HOST")
+    p_tw_env.add_argument("--map", action="append", default=[], metavar="KEY=ENTRY", help="Name one key's entry yourself; repeatable")
+    p_tw_env.add_argument("--username", default="", help="Login name stored with a password entry")
+    p_tw_env.add_argument("--apply", action="store_true", help="Write the planned entries; the default only plans")
+    p_tw_env.add_argument("--json", action="store_true")
 
     p_tw_share = tw_sub.add_parser("share-service", help="Share OQLLM service via TellMesh to Codex/agents backed by Lockerless lease")
     p_tw_share.add_argument("--service", default="oqllm")
@@ -694,7 +706,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         print(f"!{t['novnc_url']}")
                 print(f"!{st['tellmesh_connect_url']}")
             return 0
-        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "share-service", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
+        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "env-to-lockerless", "share-service", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
             tut = None
         else:
             tut, _ = plan_tutorial(args.target)
@@ -773,6 +785,43 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"Seal VM Clipboard -> Lockerless ({res['vault_name']} @ {res['origin']}):")
                     print(f"!{res['seal_command']}")
                     print(f"!{res['verify_command']}")
+            return 0
+        if args.tw_command == "env-to-lockerless":
+            try:
+                env_import = import_env_to_lockerless(
+                    args.env_file, host=args.host, apply=bool(args.apply),
+                    name_map=parse_name_map(args.map), username=args.username,
+                )
+            except (FileNotFoundError, ValueError, RuntimeError) as exc:
+                message = redact_secrets(str(exc))
+                if args.json:
+                    print(
+                        json.dumps(
+                            {"schema": "cotutorial.env-to-lockerless/v1", "status": "blocked", "error": message},
+                            indent=2,
+                            ensure_ascii=False,
+                        )
+                    )
+                print(f"Env import [blocked]: {message}", file=sys.stderr)
+                return 2
+            if args.json:
+                print(json.dumps(env_import, indent=2, ensure_ascii=False))
+            else:
+                print(format_env_import_report(env_import))
+            # In --json mode stdout is the document, so the one-line reason for a non-zero exit goes
+            # to stderr: a probe that fails shows why without anyone opening the document.
+            if env_import["status"] == "blocked":
+                if args.json:
+                    print(f"Env import [blocked]: {env_import.get('hint')}", file=sys.stderr)
+                return 2
+            if env_import["status"] == "failed":
+                # A refused entry is not an exit-0 outcome: the caller must not read it as stored.
+                if args.json:
+                    print(
+                        f"Env import [failed]: {env_import['failed']} entry(ies) were refused by Lockerless",
+                        file=sys.stderr,
+                    )
+                return 1
             return 0
         if args.tw_command == "share-service":
             # `lockerless import --from browser` names entries after the origin domain, so a
