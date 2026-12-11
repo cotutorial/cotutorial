@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-092",
+  "summary": "import env file secrets into lockerless behind an owner gate",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-092/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "src/cotutorial/env_to_lockerless.py",
+    "tests/test_env_to_lockerless.py",
+    "tests/test_env_to_lockerless_scenario.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

@@ -1438,6 +1438,94 @@
           "description": "Only the owner can confirm the effect. State how many leases step 3 released and name one journal receipt under .subactor/receipts/terminal-owner-release/. An empty plan proves the controller is satisfied; it cannot prove that releasing was the right thing to do."
         }
       ]
+    },
+    {
+      "id": "env-secrets-to-lockerless",
+      "title": "Move the secrets of an env file into Lockerless, behind one owner gate",
+      "summary": "A secret that lives in an env file is readable by everything that can read the checkout, and it gets copied into shells, logs and conversations. This scenario reads the file once and shows which lines would become Lockerless entries and why the rest is left alone, stops, writes exactly that plan after the owner acknowledges it, and proves by planning again that nothing importable is left in the file. The file itself is never changed or removed by the importer.",
+      "tags": [
+        "lockerless",
+        "secrets",
+        "env-file",
+        "owner-gate",
+        "verification"
+      ],
+      "steps": [
+        {
+          "id": "step-1-plan-the-import",
+          "title": "List which lines of the env file would become Lockerless entries",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Runs the importer in plan mode, which writes nothing. The report is printed under \"Observed output\" and names, for each line, the entry it would create or the reason it is left alone: a placeholder, a path, a reference to another variable, a comment or multiline block, a key that names configuration, or an entry that already exists. Values are never printed, only their length. The step fails when the env file, the lockerless command or the host is missing, and says which. Set LOCKERLESS_HOST before the run: the entry names and the origin that may later lease them depend on it, and the importer refuses to plan without it.",
+          "probe": {
+            "type": "shell",
+            "command": "cotutorial twinerd env-to-lockerless .env --json",
+            "expect": {
+              "exit": 0
+            },
+            "timeout": 120
+          }
+        },
+        {
+          "id": "step-2-owner-reviews-the-plan",
+          "title": "Review the plan; acknowledge only values that are really secrets",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-1-plan-the-import"
+          ],
+          "boundary_code": "env_import_approval",
+          "description": "Read the report above. Each \"would\" line is a value that step 3 will copy into Lockerless under the named entry, bound to the host in the report. Confirm for each that it is a secret and that the host is the origin that should be allowed to lease it. Read the \"skip\" lines too: a connection string, a key stored as a multiline block or a line that is not KEY=VALUE stays in the file for you to move by hand. Nothing is written before this step is acknowledged."
+        },
+        {
+          "id": "step-3-apply-the-acknowledged-plan",
+          "title": "Write exactly the entries that were planned",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-owner-reviews-the-plan"
+          ],
+          "description": "Runs the same command again with --apply, so it classifies the file again at run time and writes only what is still planned. Each value travels on standard input to lockerless put, never as an argument, and is stored as a sensitive entry. An entry that exists is left as it is; the importer never overwrites one. An entry the vault refuses is reported and does not stop the others. It runs only with --yes and this exact command allowlisted with --cmd.",
+          "bang_commands": [
+            "cotutorial twinerd env-to-lockerless .env --json --apply"
+          ],
+          "actions": [
+            {
+              "cmd": "cotutorial twinerd env-to-lockerless .env --json --apply"
+            }
+          ]
+        },
+        {
+          "id": "step-4-prove-nothing-remains-planned",
+          "title": "Prove the importer now plans nothing",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-apply-the-acknowledged-plan"
+          ],
+          "description": "Asks for the plan again and requires the report to say that nothing is left to import. The exit code of step 3 is not taken as proof: if an entry was refused, or a line changed in the meantime, this step fails and shows what remains.",
+          "probe": {
+            "type": "shell",
+            "command": "cotutorial twinerd env-to-lockerless .env --json",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "\"would_import\": 0"
+            },
+            "timeout": 120
+          }
+        },
+        {
+          "id": "step-5-owner-decides-about-the-env-file",
+          "title": "Decide what happens to the env file and to the values it exposed",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-4-prove-nothing-remains-planned"
+          ],
+          "boundary_code": "env_file_removal_confirmed",
+          "description": "The importer did not touch the file, so every imported value is now in two places. Only the owner decides when the env file is removed, which processes read it until then, and which values must be rotated because they already reached a shell history, a log or a conversation. Name the values you will rotate, or say that the file stays and why."
+        }
+      ]
     }
   ]
 }
