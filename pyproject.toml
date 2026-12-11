@@ -4,7 +4,7 @@ build-backend = "sorust.backend"
 
 [project]
 name = "cotutorial"
-version = "0.10.0"
+version = "0.11.0"
 description = "Hybrid human + AI operational tutorial CLI, Twinerd noVNC + KVM connector runner, MCP server, and library for Heyasa, PersonAuth, TellMesh, and OQLLM"
 readme = "README.md"
 requires-python = ">=3.11"

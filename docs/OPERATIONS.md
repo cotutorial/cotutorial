@@ -85,3 +85,81 @@ cotutorial registry run  ops-x --executor shell --yes --cmd "<command>"
 
 A saved step that declares a command is classed `write`, so it runs behind `--yes`. When a run ends
 incomplete, the CLI prints the invocation that actually works, flags included.
+
+## 8. What a run report shows
+
+The run report has an **Observed output** section. Under each step id it prints the stdout of every
+read probe and of every executed step command. The run keeps 2000 characters of a probe's stdout and
+the report shows 1200, and says how many it kept and how many it showed.
+
+Redaction reaches known token prefixes, bearer tokens and PEM blocks only. The section header says
+so; it is not a promise that the output is clean. A value the redactor does not recognise is shown
+as it was, which is why a probe prints what it observed and never a secret.
+
+## 9. Moving the secrets of an env file into Lockerless
+
+```
+export LOCKERLESS_HOST=https://service.example       # or pass --host
+cotutorial twinerd env-to-lockerless .env            # plan: writes nothing
+cotutorial twinerd env-to-lockerless .env --apply    # write exactly that plan
+```
+
+What a green plan proves:
+
+- Each line is either an entry that would be written, under its name, or a line left in the file
+  with the reason: a placeholder, whitespace, a reference to another variable, a path, a number, too
+  short, a key that names configuration, a duplicate key, not `KEY=VALUE`, or an entry that already
+  exists.
+- The report carries key names and value lengths only. A value reaches `lockerless put` on
+  standard input and is never a command argument.
+- Nothing is planned without a host. The entry names and the origin that may later lease them
+  depend on it, so a plan made without one would show other names than a later apply writes.
+  Exit 2, and the vault is not asked.
+- `--apply` classifies the file again and writes only what is still planned. An existing entry is
+  never overwritten, every entry is stored as sensitive, and a refused entry fails the run with
+  exit 1 without stopping the others. In `--json` mode stdout is the document and the one-line
+  reason for a non-zero exit is on stderr.
+- The env file is neither changed nor removed. After an import every value is in two places;
+  removing the file and rotating what already leaked is an owner decision.
+
+A connection string, a value followed by a comment and a multiline block are left alone on purpose:
+the importer cannot be sure it holds the whole value. A password key is imported only with
+`--username`.
+
+Prove an entry with a lease, not with `lockerless get`:
+
+```
+lockerless exec --name <entry> --origin <host> --field password -- <consumer command>
+```
+
+## 10. Scenarios added since 0.10.0
+
+| Scenario | What it is for |
+| --- | --- |
+| `env-secrets-to-lockerless` | section 9, behind one owner gate |
+| `terminal-lease-settlement` | read what the lease controller would settle, acknowledge, apply exactly that plan, prove nothing remains |
+| `ticket-scope-expansion` | widen a ticket's allowed paths so the fix its check needs can land |
+| `policy-disabled-lease-cascade` | a disabled idle-takeover policy that turns every pull request red becomes one owner decision |
+| `owner-decision-execution` | execute an owner decision through PersonAuth, TellMesh and Lockerless instead of a shell |
+
+Three rules these scenarios follow:
+
+- Every machine `read` step declares a probe (section 1). The scenarios that shipped without one
+  (#78, #82, #87) broke `main` and were repaired by #80, #84 and #89.
+- Every mutating step depends, directly or through another step, on a human step.
+- `terminal-lease-settlement` and `env-secrets-to-lockerless` go further. Each has one mutating
+  step, it declares exactly the plan command plus `--apply`, and the step after it plans again
+  instead of trusting the exit code of the apply step. Both bind nothing machine-specific: no
+  home directory and, for the import, no origin.
+
+Smaller changes in the same release:
+
+- The browser-clone template and the `seal-clipboard` and `share-service` plans use the origin
+  hostname as the vault entry name, which is how `lockerless import --from browser` names an entry
+  (#81, #83).
+- A `lockerless_entry_exists` probe that meets a vault document of another shape reports the schema
+  mismatch instead of a bare missing field (#86).
+- `registry save` redacts each `bang_commands` element on its own, so the program name survives
+  (#88).
+- `docs/plan/` holds the remaining-work plan and the queued ticket payloads for every blocked
+  delivery (#85).

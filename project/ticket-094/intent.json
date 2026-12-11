@@ -1,0 +1,102 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-094",
+  "summary": "document the observed output and the env file import and cut 0.11.0",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-094/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "dockuri.json",
+    "docs/OPERATIONS.md",
+    "docs/README.md",
+    "pyproject.toml",
+    "uriprocess.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "b5ad664d66f9ae44a6cd577666108c006134f485",
+    "targetBranch": "main",
+    "outcome": "Cut 0.11.0 across the packaging manifests and document in docs/OPERATIONS.md what changed since 0.10.0: the observed output of a run, moving the secrets of an env file into Lockerless, and the scenarios added since 0.10.0.",
+    "nonGoals": [
+      "Change product behaviour, tests or templates; record the changelog, which ticket-095 owns."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Documentation and version metadata only; no runtime behaviour changes.",
+      "components": [
+        {
+          "name": "operations-docs",
+          "paths": [
+            "docs/**"
+          ]
+        },
+        {
+          "name": "release-metadata",
+          "paths": [
+            "VERSION",
+            "pyproject.toml",
+            "dockuri.json",
+            "uriprocess.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit; manifests and docs carry no runtime state."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "cat VERSION",
+          "grep -h ^version pyproject.toml",
+          "grep -h version dockuri.json uriprocess.json"
+        ],
+        "evidence": "the four files report 0.11.0"
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "grep -c ^## docs/OPERATIONS.md"
+        ],
+        "evidence": "the operations contract has ten sections"
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "wellman run --root . -- python -m pytest -q",
+          "./project/governance-check.sh --base origin/main --head HEAD"
+        ],
+        "evidence": "full suite green and governance passes"
+      }
+    ]
+  }
+}
