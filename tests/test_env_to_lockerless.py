@@ -6,7 +6,6 @@ Every credential in this file is a placeholder that says so; none of them would 
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from unittest.mock import patch
 
@@ -37,7 +36,7 @@ AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
 APP_NAME=svc-abcdefghijklmnopqrstuvwxyz
 SIGNING_KEY=${{SIGNING_KEY_FROM_CI}}
 CLIENT_SECRET=live-${{OTHER_TOKEN}}
-SSH_KEY="-----BEGIN PRIVATE KEY-----"
+SSH_KEY="line one of a block line two"
 API_TOKEN=short
 DB_PASSWORD={LOGIN_PLACEHOLDER}
 1BAD_KEY=value
@@ -257,7 +256,6 @@ def test_an_http_origin_is_refused_unless_it_is_loopback(tmp_path) -> None:
     assert any("https origin" in warning for warning in loopback["warnings"])
 
 
-@pytest.mark.skipif(os.name == "nt", reason="needs a POSIX shell")
 def test_a_real_process_receives_the_value_on_stdin_only(tmp_path) -> None:
     fake = tmp_path / "lockerless"
     fake.write_text(
@@ -267,7 +265,8 @@ def test_a_real_process_receives_the_value_on_stdin_only(tmp_path) -> None:
     fake.chmod(0o755)
     env = _env_file(tmp_path, f"OPENAI_API_KEY={KEY_PLACEHOLDER}\n")
 
-    # No mock: this is a real child process, as it will be in use.
+    # No mock: this is a real child process, as it will be in use. Like the rest of the suite it
+    # runs where the suite runs, on a POSIX host with the kernel built in tree.
     result = import_env_to_lockerless(str(env), host=HOST, apply=True, lockerless_bin=str(fake), existing_names=())
 
     argv_line, stdin_line = (tmp_path / "lockerless.log").read_text(encoding="utf-8").splitlines()
