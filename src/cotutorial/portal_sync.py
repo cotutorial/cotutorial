@@ -26,7 +26,7 @@ from cotutorial.runner import runs_directory
 DEFAULT_API_BASE = "https://api.cotutorial.com"
 
 
-_COMMAND_KEYS = {"command", "cmd", "shell"}
+_COMMAND_KEYS = {"command", "cmd", "shell", "bang_commands", "commands"}
 _IDENTITY_KEYS = {"id", "step_id", "name", "entry_id"}
 
 
@@ -62,6 +62,13 @@ def _redact_obj(val: Any) -> Any:
                 out[name] = item  # identifiers address the entry; redaction breaks lookups
             elif lowered in _COMMAND_KEYS and isinstance(item, str):
                 out[name] = _redact_command(item)
+            elif lowered in _COMMAND_KEYS and isinstance(item, list):
+                # A list of commands (bang_commands) is several argv[0]s, not one blob:
+                # redacting each element as a whole rewrote program names.
+                out[name] = [
+                    _redact_command(element) if isinstance(element, str) else _redact_obj(element)
+                    for element in item
+                ]
             else:
                 out[name] = _redact_obj(item)
         return out

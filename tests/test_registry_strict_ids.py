@@ -76,3 +76,19 @@ def test_cli_reports_unknown_id_with_exit_two(monkeypatch, capsys) -> None:
     code = cli.main(["verify", "nope-id"])
     assert code == 2
     assert "No tutorial named 'nope-id'" in capsys.readouterr().err
+
+
+def test_bang_commands_keep_their_program_names() -> None:
+    redacted = _redact_obj(
+        {"bang_commands": ["plesk-key-verify", "MODE=api rotate-plesk-key", "oqllm shares list"]}
+    )
+    assert redacted["bang_commands"][0].startswith("plesk-key-verify")
+    assert redacted["bang_commands"][1].startswith("MODE=api rotate-plesk-key")
+    assert redacted["bang_commands"][2].startswith("oqllm")
+
+
+def test_bang_commands_still_redact_arguments() -> None:
+    key = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV1234567890"
+    redacted = _redact_obj({"bang_commands": [f"curl -H 'X-API-Key: {key}' https://example.test"]})
+    assert redacted["bang_commands"][0].startswith("curl")
+    assert key not in redacted["bang_commands"][0]
