@@ -935,6 +935,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 display=args.display, execute=bool(args.execute),
             )
             print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"{res['status']}: {res['command']}")
+            if res.get("status") == "cdp_ready_target_missing":
+                # CDP answers, but the page this call asked for never opened: say so and fail closed.
+                diagnostics = res.get("cdp_diagnostics") or {}
+                print(
+                    f"launch-browser: CDP answers on {res.get('cdp_url')} but no page on "
+                    f"{res.get('requested_origin') or 'about:blank'} is open; "
+                    f"{diagnostics.get('next_action') or 'open the page yourself'}",
+                    file=sys.stderr,
+                )
+                return 3
             return 0
 
     if args.command == "analyze":

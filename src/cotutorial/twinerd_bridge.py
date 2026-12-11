@@ -9,6 +9,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -629,6 +630,44 @@ def _resolve_vm_cdp_candidates(
     return candidates
 
 
+def _url_origin(value: str) -> str:
+    """`scheme://host[:port]` of a URL, or an empty string when it has no origin (about:blank)."""
+    parsed = urllib.parse.urlparse((value or "").strip())
+    if not parsed.scheme or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def _same_origin(left: str, right: str) -> bool:
+    return bool(left) and bool(right) and _url_origin(left) == _url_origin(right)
+
+
+def _inspect_open_targets(cdp_url: str, requested_origin: str) -> tuple[List[str], bool]:
+    """Read /json/list and say whether a page on the requested origin is open.
+
+    CDP answering on a port proves an endpoint is alive, not that this call opened the page it asked
+    for: an older browser instance can hold both the port and the profile and ignore the new launch.
+    """
+    base = cdp_url.rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{base}/json/list", timeout=1.0) as resp:
+            if int(getattr(resp, "status", 200)) != 200:
+                return [], False
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return [], False
+    if not isinstance(payload, list):
+        return [], False
+    targets = [
+        str(item.get("url"))[:200]
+        for item in payload
+        if isinstance(item, dict) and item.get("type") == "page" and item.get("url")
+    ]
+    if not requested_origin:
+        # `about:blank` and friends: any open page satisfies the request.
+        return targets, bool(targets)
+    return targets, any(_same_origin(target, requested_origin) for target in targets)
+
 def launch_vm_browser_with_cdp(
     *,
     vm: str = "default",
@@ -728,20 +767,52 @@ def launch_vm_browser_with_cdp(
         except Exception:
             devtools_active_port = "unreadable"
 
+    requested_origin = _url_origin(url)
+    open_targets: List[str] = []
+    requested_open = False
+    if cdp_version:
+        open_targets, requested_open = _inspect_open_targets(cdp_url, requested_origin)
+
     out["cdp_url"] = cdp_url
     out["launched_via"] = launched_via
     out["cdp_version"] = cdp_version
-    out["status"] = "ready" if cdp_version else "launched_cdp_pending"
+    out["requested_url"] = url
+    out["requested_origin"] = requested_origin
+    out["url_open"] = requested_open
+    if not cdp_version:
+        out["status"] = "launched_cdp_pending"
+    elif requested_open:
+        out["status"] = "ready"
+    else:
+        # An older instance can hold the port and the profile and ignore this launch, so CDP answers
+        # while the page this call asked for was never opened. Reporting that as ready was the defect.
+        out["status"] = "cdp_ready_target_missing"
+    status = str(out["status"])
+    cdp_base = cdp_url.rstrip("/")
     out["cdp_diagnostics"] = {
         "probed_urls": probed_urls,
+        "open_targets": open_targets,
         "devtools_active_port": devtools_active_port,
         "app_launch_error": app_launch_error,
         "cdp_proxy_tunnel_cmd": f"ssh -N -L {int(cdp_port)}:127.0.0.1:{int(cdp_port)} <vm-host>",
         "fallback_uri": "browser://kvm/page/command/navigate",
+        "next_action": (
+            ""
+            if status == "ready"
+            else (
+                f"curl -s -X PUT '{cdp_base}/json/new?{url}'"
+                if status == "cdp_ready_target_missing"
+                else f"open noVNC {resolved_novnc_url or resolved_display}"
+            )
+        ),
         "fallback_hint": (
-            f"CDP ready on {cdp_url}"
-            if cdp_version
-            else f"CDP unreachable on {cdp_url}; use browser://kvm/* or open noVNC {resolved_novnc_url or resolved_display}"
+            f"CDP ready on {cdp_url} and the requested page is open"
+            if status == "ready"
+            else (
+                f"CDP answers on {cdp_url} but no page on {requested_origin or 'about:blank'} is open"
+                if status == "cdp_ready_target_missing"
+                else f"CDP unreachable on {cdp_url}; use browser://kvm/* or open noVNC {resolved_novnc_url or resolved_display}"
+            )
         ),
     }
     return out
