@@ -366,8 +366,11 @@ def test_launch_vm_browser_cdp_proxy_and_tunnel_diagnostics(tmp_path: Path, monk
     class _FakeResp:
         status = 200
 
+        def __init__(self, payload) -> None:
+            self._payload = payload
+
         def read(self) -> bytes:
-            return json.dumps({"Browser": "Chrome/132"}).encode("utf-8")
+            return json.dumps(self._payload).encode("utf-8")
 
         def __enter__(self):
             return self
@@ -375,14 +378,24 @@ def test_launch_vm_browser_cdp_proxy_and_tunnel_diagnostics(tmp_path: Path, monk
         def __exit__(self, *_a):
             return None
 
+    def _fake_cdp(url, timeout=0.6):
+        text = str(url)
+        if "19222" not in text:
+            raise OSError("closed")
+        if text.endswith("/json/list"):
+            return _FakeResp([{"type": "page", "url": "about:blank"}])
+        return _FakeResp({"Browser": "Chrome/132"})
+
     monkeypatch.setattr("cotutorial.twinerd_bridge.subprocess.Popen", _FakePopen)
-    monkeypatch.setattr("cotutorial.twinerd_bridge.urllib.request.urlopen", lambda url, timeout=0.6: _FakeResp() if "19222" in str(url) else (_ for _ in ()).throw(OSError("closed")))
+    monkeypatch.setattr("cotutorial.twinerd_bridge.urllib.request.urlopen", _fake_cdp)
     monkeypatch.setattr("time.sleep", lambda _s: None)
 
     ready = launch_vm_browser_with_cdp(
         vm="vm-p", snapshot_dir=str(snap_dir), cdp_port=9222, cdp_proxy_url="http://127.0.0.1:19222", execute=True,
     )
     assert ready["status"] == "ready"
+    assert ready["url_open"] is True
+    assert ready["cdp_diagnostics"]["open_targets"] == ["about:blank"]
     assert ready["cdp_url"] == "http://127.0.0.1:19222"
     assert ready["cdp_diagnostics"]["fallback_uri"] == "browser://kvm/page/command/navigate"
 
