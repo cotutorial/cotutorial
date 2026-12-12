@@ -1,0 +1,76 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-105",
+  "summary": "Pin the uribus query backend to an exact release",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-105/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/query.md",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "019fa877798d81c7a2bbc332142943bd32086a0f",
+    "targetBranch": "main",
+    "outcome": "Pin the optional query backend to the exact uritime/uribus revision and document the install.",
+    "nonGoals": [
+      "Make uritime-uribus a mandatory runtime dependency",
+      "Change query behavior"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 1
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Use the exact merged Git revision in the existing optional extra; no runtime code change.",
+      "components": [
+        {
+          "name": "query-pin",
+          "paths": [
+            "pyproject.toml",
+            "docs/query.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore uritime-uribus>=0.1 or remove the extra."
+    },
+    "runtimeDependencies": [
+      "uritime-uribus (pinned)"
+    ],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pip install uritime-uribus@151d9be"
+        ],
+        "evidence": "Fresh venv installs from the pin and cotutorial query runs without COTUTORIAL_URIBUS_SRC."
+      }
+    ]
+  }
+}
