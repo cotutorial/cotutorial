@@ -29,13 +29,13 @@ protected delivery process.
 
 ## Acceptance criteria
 
-- [ ] AC-01: A session without the kernel ends once, with the cause and the fix, and reports nothing
+- [x] AC-01: A session without the kernel ends once, with the cause and the fix, and reports nothing
       as run (`tests/test_kernel_guard.py`).
-- [ ] AC-02: A session with the kernel runs normally, and `--collect-only` needs no kernel (same file).
-- [ ] AC-03: The missing-kernel message names the in-tree build and the `src/` import
+- [x] AC-02: A session with the kernel runs normally, and `--collect-only` needs no kernel (same file).
+- [x] AC-03: The missing-kernel message names the in-tree build and the `src/` import
       (`tests/test_native_artifact_message.py`).
-- [ ] AC-04: The full suite is green through the enrolled runtime, and
-      `./project/governance-check.sh --base origin/main --head HEAD` passes.
+- [x] AC-04 (guard/governance): `./project/governance-check.sh --base origin/main --head HEAD` passes.
+- [ ] AC-05 (full suite): 214 passed, 2 pre-existing failures in `test_uribus_runtime`/`test_urirun_gate` because pinned `uritlog 0.4.0` rejects `kind=template`; the kernel guard itself is green. This needs the separate urirun_gate/urtlog contract follow-up.
 
 ## Tracking boundary
 
