@@ -1,0 +1,72 @@
+{
+  "schema": "wellman.standard-requirements/v1",
+  "profiles": [
+    "baseline"
+  ],
+  "requirements": [
+    {
+      "id": "wellmanifest/dockuri",
+      "minimumLevel": "S3"
+    },
+    {
+      "id": "wellmanifest/docs",
+      "minimumLevel": "S3"
+    },
+    {
+      "id": "wellmanifest/git-lifecycle",
+      "minimumLevel": "S4"
+    },
+    {
+      "id": "wellmanifest/lifecycle",
+      "minimumLevel": "S4"
+    },
+    {
+      "id": "wellmanifest/logs",
+      "minimumLevel": "S3"
+    },
+    {
+      "id": "wellmanifest/mcp",
+      "minimumLevel": "S4"
+    },
+    {
+      "id": "wellmanifest/merge",
+      "minimumLevel": "S4"
+    },
+    {
+      "id": "wellmanifest/new-project",
+      "minimumLevel": "S4"
+    },
+    {
+      "id": "wellmanifest/python",
+      "minimumLevel": "S1"
+    },
+    {
+      "id": "wellmanifest/scope",
+      "minimumLevel": "S1"
+    },
+    {
+      "id": "wellmanifest/semver",
+      "minimumLevel": "S1"
+    },
+    {
+      "id": "wellmanifest/sorust",
+      "minimumLevel": "S1"
+    },
+    {
+      "id": "wellmanifest/ticket-lifecycle",
+      "minimumLevel": "S3"
+    },
+    {
+      "id": "wellmanifest/uriprocess",
+      "minimumLevel": "S1"
+    },
+    {
+      "id": "wellmanifest/validation-attestation",
+      "minimumLevel": "S4"
+    },
+    {
+      "id": "wellmanifest/worktrees",
+      "minimumLevel": "S3"
+    }
+  ]
+}
