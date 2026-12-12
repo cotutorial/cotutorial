@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-104",
+  "summary": "Parameterize the duplicated scenario probe test",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-104/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "tests/test_builtin_scenario_probes.py",
+    "tests/test_env_to_lockerless_scenario.py",
+    "tests/test_terminal_lease_settlement.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
