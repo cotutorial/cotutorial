@@ -1,0 +1,83 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-098",
+  "summary": "Document and declare the cotutorial query dependency",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-098/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "pyproject.toml",
+    "docs/query.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "623e52e84f1d620f35efc1823424dc3b9588dd26",
+    "targetBranch": "main",
+    "outcome": "Document the cotutorial query/TUI surface and declare its optional uritime-uribus backend.",
+    "nonGoals": [
+      "Change query behavior",
+      "Make uritime-uribus a hard runtime dependency",
+      "Publish a new backend package"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Integration-only docs and an optional dependency extra; no runtime path changes.",
+      "components": [
+        {
+          "name": "query-docs",
+          "paths": [
+            "docs/query.md",
+            "pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Remove the optional extra and docs/query.md."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "test -f docs/query.md",
+          "grep -q 'cotutorial query' docs/query.md"
+        ],
+        "evidence": "The query grammar, filters, formats, env override and TUI controls are documented."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -c \"import tomllib; d=tomllib.load(open('pyproject.toml','rb')); assert 'query' in d['project']['optional-dependencies']\""
+        ],
+        "evidence": "The optional query extra is declared without changing base dependencies."
+      }
+    ]
+  }
+}
