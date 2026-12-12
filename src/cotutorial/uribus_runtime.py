@@ -27,6 +27,15 @@ from cotutorial.runner import execute_read_probe, load_run, save_run
 from cotutorial.secret_relay import build_browser_clone_plan, execute_browser_clone_snapshot
 from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp
 from cotutorial.urirun_gate import evaluate_urirun_acceptance, mirror_records_to_urtlog
+from cotutorial.uribus_compat import clean_segment, format_us, normalize_ref, now_us, parse_uri_parts, time_path
+
+# Compatibility aliases for existing private imports (watcher, external users).
+_now_us = now_us
+_format_utc_us = format_us
+_time_path = time_path
+_clean_seg = clean_segment
+_parse_uri_parts = parse_uri_parts
+_normalize_ref = normalize_ref
 
 URTLOG_RECORD_SCHEMA = "uritime.urtlog.record/v2"
 DSL_KIND_PREFIXES = {
@@ -43,75 +52,6 @@ _DEFAULT_STATUS_BY_KIND = {
     "trigger": "armed",
     "sensor": "ok",
 }
-
-
-def _now_us() -> int:
-    return int(datetime.now(timezone.utc).timestamp() * 1_000_000)
-
-
-def _format_utc_us(ts_us: int) -> str:
-    dt = datetime.fromtimestamp(ts_us / 1_000_000, tz=timezone.utc)
-    if dt.microsecond:
-        return dt.strftime("%Y-%m-%dT%H:%M:%S.%f").rstrip("0") + "Z"
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _time_path(ts_us: int) -> str:
-    dt = datetime.fromtimestamp(ts_us / 1_000_000, tz=timezone.utc)
-    return dt.strftime("t/%Y/%m/%d/%H/%M/%S.") + f"{dt.microsecond:06d}"
-
-
-def _clean_seg(seg: str) -> str:
-    cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in seg.strip().lower()).strip("-")
-    return cleaned or "_"
-
-
-def _parse_uri_parts(raw_uri: str) -> Dict[str, Any]:
-    parsed = urllib.parse.urlsplit(raw_uri.strip())
-    scheme = (parsed.scheme or "proc").lower()
-    service = (parsed.netloc or "local").lower()
-    segments = [seg for seg in parsed.path.split("/") if seg]
-    if parsed.fragment:
-        process = "/".join(segments) if segments else "root"
-        action = parsed.fragment
-    elif len(segments) >= 2:
-        process = "/".join(segments[:-1])
-        action = segments[-1]
-    elif len(segments) == 1:
-        process = segments[0]
-        action = "run"
-    else:
-        process = "root"
-        action = "run"
-    op_segs = [_clean_seg(scheme), _clean_seg(service), *(_clean_seg(s) for s in process.split("/") if s), _clean_seg(action)]
-    params = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=False))
-    return {
-        "raw": raw_uri.strip(),
-        "op_path": "op/" + "/".join(op_segs),
-        "scheme": scheme,
-        "service": service,
-        "process": process,
-        "action": action,
-        "params": params,
-    }
-
-
-def _normalize_ref(ref: str | Dict[str, Any], *, planned: bool) -> Dict[str, Any]:
-    if isinstance(ref, dict):
-        urn = str(ref.get("urn") or "").strip()
-        role = str(ref.get("role") or "primary")
-        sens = str(ref.get("sensitivity") or "internal")
-    else:
-        urn = str(ref).strip()
-        role = "primary"
-        sens = "internal"
-    return {
-        "urn": urn,
-        "role": role,
-        "digest": None,
-        "sensitivity": sens,
-        "planned": planned,
-    }
 
 
 def _redact_obj(obj: Any) -> Any:
@@ -154,7 +94,7 @@ def build_uribus_record(
         raise ValueError(f"Unsupported UriBus kind: {kind!r}")
 
     eff_status = (status or _DEFAULT_STATUS_BY_KIND[norm_kind]).strip().lower()
-    eff_at = _now_us() if at_us is None else int(at_us)
+    eff_at = now_us() if at_us is None else int(at_us)
     eff_anchor = anchor
     if eff_anchor is None and norm_kind in {"template", "trigger", "sensor"}:
         eff_anchor = {"template": "template", "trigger": "reactive", "sensor": "sensor"}[norm_kind]
@@ -179,9 +119,9 @@ def build_uribus_record(
     }[norm_kind]
 
     planned = norm_kind in {"intent", "template"}
-    uri_obj = _parse_uri_parts(uri)
-    in_refs = [_normalize_ref(r, planned=planned) for r in inputs]
-    out_refs = [_normalize_ref(r, planned=planned) for r in outputs]
+    uri_obj = parse_uri_parts(uri)
+    in_refs = [normalize_ref(r, planned=planned) for r in inputs]
+    out_refs = [normalize_ref(r, planned=planned) for r in outputs]
     eid = event_id or (
         "evt-"
         + hashlib.sha256(
@@ -193,7 +133,7 @@ def build_uribus_record(
         ).hexdigest()[:16]
     )
 
-    at_iso = _format_utc_us(eff_at)
+    at_iso = format_us(eff_at)
     urt_parts = [f"at={at_iso}"]
     if eff_anchor:
         urt_parts.append(f"anchor={eff_anchor}")
@@ -211,7 +151,7 @@ def build_uribus_record(
             "kind": "relative" if eff_anchor else "instant",
             "at": at_iso,
             "at_us": eff_at,
-            "time_path": _time_path(eff_at),
+            "time_path": time_path(eff_at),
             "start": None,
             "end": None,
             "step_seconds": 0,
@@ -273,9 +213,9 @@ def emit_tutorial_uribus_jsonl(
     if eff_mode not in {"template", "plan"}:
         raise ValueError(f"Unsupported emit mode {mode!r}; expected 'template' or 'plan'")
 
-    base_us = _now_us() if at_us is None else int(at_us)
-    root_urn = f"urn:cotutorial:scenario:{_clean_seg(tut.id)}"
-    tpl_uri = f"proc://cotutorial/scenario/{_clean_seg(tut.id)}"
+    base_us = now_us() if at_us is None else int(at_us)
+    root_urn = f"urn:cotutorial:scenario:{clean_segment(tut.id)}"
+    tpl_uri = f"proc://cotutorial/scenario/{clean_segment(tut.id)}"
     records: List[Dict[str, Any]] = []
 
     tpl_root = build_uribus_record(
@@ -283,7 +223,7 @@ def emit_tutorial_uribus_jsonl(
         uri=tpl_uri,
         status="active",
         summary=f"Template: {tut.title}",
-        inputs=[f"urn:cotutorial:device:{_clean_seg(device_id)}"] if device_id else (),
+        inputs=[f"urn:cotutorial:device:{clean_segment(device_id)}"] if device_id else (),
         outputs=[root_urn],
         metadata={"tutorial_id": tut.id, "plan_hash": tut.plan_hash, "step_count": len(tut.steps)},
         at_us=base_us,
@@ -294,10 +234,10 @@ def emit_tutorial_uribus_jsonl(
         step_uri = (
             str(step.actions[0].get("uri"))
             if step.actions and step.actions[0].get("uri")
-            else f"proc://cotutorial/step/{_clean_seg(tut.id)}/{_clean_seg(step.id)}"
+            else f"proc://cotutorial/step/{clean_segment(tut.id)}/{clean_segment(step.id)}"
         )
-        step_urn = f"urn:cotutorial:step:{_clean_seg(tut.id)}:{_clean_seg(step.id)}"
-        dep_urns = [f"urn:cotutorial:step:{_clean_seg(tut.id)}:{_clean_seg(d)}" for d in step.depends_on]
+        step_urn = f"urn:cotutorial:step:{clean_segment(tut.id)}:{clean_segment(step.id)}"
+        dep_urns = [f"urn:cotutorial:step:{clean_segment(tut.id)}:{clean_segment(d)}" for d in step.depends_on]
 
         if eff_mode == "template":
             records.append(
@@ -333,7 +273,7 @@ def emit_tutorial_uribus_jsonl(
             records.append(
                 build_uribus_record(
                     kind="sensor",
-                    uri=str(sensor.get("uri") or f"sensor://cotutorial/{_clean_seg(tut.id)}/{_clean_seg(step.id)}"),
+                    uri=str(sensor.get("uri") or f"sensor://cotutorial/{clean_segment(tut.id)}/{clean_segment(step.id)}"),
                     status="unknown",
                     summary=str(sensor.get("description") or f"Declared sensor for {step.id}"),
                     causation_id=tpl_root["event_id"],
@@ -346,7 +286,7 @@ def emit_tutorial_uribus_jsonl(
             records.append(
                 build_uribus_record(
                     kind="trigger",
-                    uri=str(trig.get("uri") or f"trigger://cotutorial/{_clean_seg(tut.id)}/{_clean_seg(step.id)}"),
+                    uri=str(trig.get("uri") or f"trigger://cotutorial/{clean_segment(tut.id)}/{clean_segment(step.id)}"),
                     status="armed",
                     summary=f"Trigger on {trig.get('on_uri_pattern', '*')}",
                     causation_id=tpl_root["event_id"],
@@ -769,7 +709,7 @@ def execute_tutorial_uribus(
         step_uri = (
             str(step.actions[0].get("uri"))
             if step.actions and step.actions[0].get("uri")
-            else f"proc://cotutorial/step/{_clean_seg(tut.id)}/{_clean_seg(sid)}"
+            else f"proc://cotutorial/step/{clean_segment(tut.id)}/{clean_segment(sid)}"
         )
 
         if step.actor == "human":
@@ -780,7 +720,7 @@ def execute_tutorial_uribus(
                 cdp_opened, _ = _try_cdp_navigate(vm_target_url, cdp_port)
             trig_rec = build_uribus_record(
                 kind="trigger",
-                uri=f"trigger://cotutorial/human-boundary/{_clean_seg(sid)}",
+                uri=f"trigger://cotutorial/human-boundary/{clean_segment(sid)}",
                 status="fired",
                 summary=f"Human boundary reached: {step.title}",
                 run_id=run_id,
@@ -813,7 +753,7 @@ def execute_tutorial_uribus(
             msg = "Mutating step requires --yes and TellMesh grant receipt." if not grant_receipt else "Requires --yes"
             trig_rec = build_uribus_record(
                 kind="trigger",
-                uri=f"trigger://cotutorial/grant-required/{_clean_seg(sid)}",
+                uri=f"trigger://cotutorial/grant-required/{clean_segment(sid)}",
                 status="fired",
                 summary=msg,
                 run_id=run_id,
@@ -844,7 +784,7 @@ def execute_tutorial_uribus(
                     live_events.append(
                         build_uribus_record(
                             kind="sensor",
-                            uri=f"sensor://twinerd/vm/{_clean_seg(vm)}/health",
+                            uri=f"sensor://twinerd/vm/{clean_segment(vm)}/health",
                             status=str(out["sensor_status"]),
                             summary=str(out.get("message") or ""),
                             run_id=run_id,
@@ -859,7 +799,7 @@ def execute_tutorial_uribus(
                     live_events.append(
                         build_uribus_record(
                             kind="trigger",
-                            uri=f"trigger://cotutorial/fallback/{_clean_seg(sid)}",
+                            uri=f"trigger://cotutorial/fallback/{clean_segment(sid)}",
                             status="fired",
                             summary=str(out.get("message") or ""),
                             run_id=run_id,
@@ -872,12 +812,12 @@ def execute_tutorial_uribus(
             probe_res = execute_read_probe(step.probe)
             step_results[sid] = probe_res
             step_status = str(probe_res.get("status") or "passed")
-            probe_type = _clean_seg(str((step.probe or {}).get("type") or "probe"))
+            probe_type = clean_segment(str((step.probe or {}).get("type") or "probe"))
             sensor_status = "ok" if (step_status == "passed" and not probe_res.get("needs_human")) else "alert"
             sensor_uri = (
                 str(step.sensors[0].get("uri"))
                 if step.sensors and step.sensors[0].get("uri")
-                else f"sensor://cotutorial/probe/{probe_type}/{_clean_seg(sid)}"
+                else f"sensor://cotutorial/probe/{probe_type}/{clean_segment(sid)}"
             )
             live_events.append(
                 build_uribus_record(
@@ -924,7 +864,7 @@ def execute_tutorial_uribus(
             s_uri = (
                 str(s.actions[0].get("uri"))
                 if s.actions and s.actions[0].get("uri")
-                else f"proc://cotutorial/step/{_clean_seg(tut.id)}/{_clean_seg(s.id)}"
+                else f"proc://cotutorial/step/{clean_segment(tut.id)}/{clean_segment(s.id)}"
             )
             upcoming_grants.append(
                 {
