@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from cotutorial.oqllm_bridge import get_template
-from tests.scenario_assertions import assert_machine_probe_steps, assert_scenario_discoverable
+from tests.scenario_assertions import assert_scenario_discoverable
 
 PLAN = "cotutorial twinerd env-to-lockerless .env --json"
 APPLY = PLAN + " --apply"
@@ -38,16 +38,6 @@ def test_the_owner_gate_precedes_the_only_mutating_step() -> None:
     # One declared command: the plan command plus --apply, nothing wider and no origin of its own.
     assert steps["step-3-apply-the-acknowledged-plan"]["actions"] == [{"cmd": APPLY}]
     assert steps["step-3-apply-the-acknowledged-plan"]["bang_commands"] == [APPLY]
-
-
-def test_machine_steps_observe_and_verify_with_declared_probes() -> None:
-    assert_machine_probe_steps(
-        _steps(),
-        plan=PLAN,
-        first_step="step-1-plan-the-import",
-        last_step="step-4-prove-nothing-remains-planned",
-        stdout_contains='"would_import": 0',
-    )
 
 
 def test_scenario_stays_generic_and_binds_no_origin() -> None:

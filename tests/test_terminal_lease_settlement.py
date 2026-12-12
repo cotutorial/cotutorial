@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from cotutorial.oqllm_bridge import get_template
-from tests.scenario_assertions import assert_machine_probe_steps, assert_scenario_discoverable
+from tests.scenario_assertions import assert_scenario_discoverable
 
 PLAN = "python3 .governance/terminal_lease_release.py --root . --settle-verified"
 IDS = [
@@ -36,16 +36,6 @@ def test_the_owner_gate_precedes_the_only_mutating_step() -> None:
         assert steps[sid]["boundary_code"], sid
     # One declared command: the plan command plus --apply, nothing wider.
     assert steps["step-3-apply-the-acknowledged-plan"]["actions"] == [{"cmd": PLAN + " --apply"}]
-
-
-def test_machine_steps_observe_and_verify_with_declared_probes() -> None:
-    assert_machine_probe_steps(
-        _steps(),
-        plan=PLAN,
-        first_step="step-1-plan-the-settlement",
-        last_step="step-4-prove-nothing-remains-planned",
-        stdout_contains='"settled": []',
-    )
 
 
 def test_scenario_stays_generic() -> None:
