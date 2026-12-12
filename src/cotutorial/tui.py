@@ -10,10 +10,10 @@ from cotutorial.query import QueryBackendUnavailable, _import_backend, default_r
 
 
 def load_run_rows(runs_dir: str | Path | None = None) -> list[dict[str, Any]]:
-    _query, records, _tui = _import_backend()
     paths = resolve_run_paths(runs_dir=runs_dir)
     if not paths:
         raise FileNotFoundError(f"No *.uribus.jsonl files under {Path(runs_dir).expanduser() if runs_dir else default_runs_dir()}")
+    _query, records, _tui = _import_backend()
     return [records.normalize_record(row, strict=False) for row in records.read_records(paths, strict=False)]
 
 

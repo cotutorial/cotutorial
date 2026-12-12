@@ -86,10 +86,10 @@ def query_runs(
     paths: Iterable[str | Path] | None = None,
 ) -> Any:
     """Execute the shared query over cotutorial run files and return its result."""
-    query, records, _tui = _import_backend()
     selected_paths = [Path(path) for path in paths] if paths is not None else resolve_run_paths(runs_dir=runs_dir)
     if not selected_paths:
         raise FileNotFoundError(f"No {RUN_GLOB} files under {Path(runs_dir).expanduser() if runs_dir else default_runs_dir()}")
+    query, _records, _tui = _import_backend()
     opts = options or QueryOptions()
     return query.query_paths(
         selected_paths,
@@ -117,8 +117,8 @@ def format_result(result: Any, fmt: str | None = None) -> str:
 
 def describe_runs(runs_dir: str | Path | None = None) -> dict[str, Any]:
     """Small read-only inventory used by doctor/query error messages."""
-    _query, records, _tui = _import_backend()
     paths = resolve_run_paths(runs_dir=runs_dir)
+    _query, records, _tui = _import_backend()
     rows = records.read_records(paths, strict=False) if paths else []
     return {
         "runsDir": str(Path(runs_dir).expanduser() if runs_dir else default_runs_dir()),
