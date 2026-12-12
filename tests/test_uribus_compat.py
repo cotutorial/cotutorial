@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from cotutorial.uribus_compat import (
+    SHARED_BUILDER,
     SHARED_COMPONENTS,
+    _fallback_build_record,
+    build_cotutorial_record,
     clean_segment,
     format_us,
     normalize_ref,
@@ -31,3 +34,34 @@ def test_compat_normalize_ref_matches_builder_shape():
         "planned": True,
     }
     assert normalize_ref({"urn": "urn:test:y", "role": "input", "sensitivity": "internal"}, planned=False)["role"] == "input"
+
+
+def test_shared_and_fallback_record_builders_match():
+    cases = [
+        dict(kind="log", status="succeeded"),
+        dict(kind="log", status="started"),
+        dict(kind="intent", status="planned"),
+        dict(kind="template", status="active"),
+        dict(kind="trigger", status="fired"),
+        dict(kind="sensor", status="ok"),
+        dict(kind="log", status="failed", stage="in_flight", log_type="lifecycle"),
+    ]
+    for index, case in enumerate(cases):
+        options = dict(
+            uri=f"proc://svc/process/action-{index}",
+            summary="sensitive value" if index == 0 else f"summary-{index}",
+            source="cotutorial",
+            inputs=["urn:test:in"],
+            outputs=[{"urn": "urn:test:out", "role": "primary"}],
+            run_id="run-1",
+            parent_run_id="run-parent",
+            causation_id="evt-root",
+            metadata={"step_id": f"s{index}", "note": "sensitive value"},
+            actor="cotutorial",
+            at_us=1_700_000_000_000_000 + index,
+            redact=lambda value: value.replace("sensitive value", "[redacted]"),
+            **case,
+        )
+        expected = _fallback_build_record(**options)
+        actual = build_cotutorial_record(**options)
+        assert actual == expected, (case, SHARED_BUILDER)
