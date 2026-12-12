@@ -28,6 +28,7 @@ from cotutorial.env_to_lockerless import format_env_import_report, import_env_to
 from cotutorial.oql_bridge import oql_to_tutorial
 from cotutorial.oql_config_bridge import handle_config_nl, handle_from_oql_uribus, handle_to_oql
 from cotutorial.oqllm_bridge import (
+    OqllmGenerationError,
     analyze_blocker,
     generate_tutorial,
     get_template,
@@ -94,6 +95,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--lang", default="pl")
     p_gen.add_argument("--format", choices=("markdown", "json"), default="markdown")
     p_gen.add_argument("--no-llm", action="store_true")
+    p_gen.add_argument("--require-oqllm", action="store_true", help="Fail instead of falling back when OQLLM generation is unavailable")
 
     p_oql = sub.add_parser("from-oql", help="Compile an OQL v6 scenario file into a human-readable Co-Tutorial (optionally with OQLLM & Twinerd VM)")
     p_oql.add_argument("oql_file", help="Path to .oql scenario file")
@@ -548,7 +550,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if not problem and not args.template:
             print("Provide a problem string or --template", file=sys.stderr)
             return 2
-        tut = generate_tutorial(problem, template_id=args.template, transcript=transcript, lang=args.lang, use_llm=not args.no_llm)
+        if args.require_oqllm and args.no_llm:
+            print("--require-oqllm conflicts with --no-llm", file=sys.stderr)
+            return 2
+        try:
+            tut = generate_tutorial(problem, template_id=args.template, transcript=transcript, lang=args.lang,
+                                    use_llm=not args.no_llm, require_llm=args.require_oqllm)
+        except OqllmGenerationError as exc:
+            print(json.dumps({"error": str(exc), "details": exc.details}, ensure_ascii=False), file=sys.stderr)
+            return 2
         print(json.dumps(tut.to_dict(), indent=2, ensure_ascii=False) if args.format == "json" else render_tutorial_markdown(tut.to_dict()), end="")
         return 0
 

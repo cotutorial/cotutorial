@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
+import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,6 +19,30 @@ from cotutorial.models import KvmDemoAction, Tutorial, TutorialStep
 
 DEFAULT_OQLLM_API = "https://api.oqllm.com"
 DEFAULT_LOCAL_OQLLM = "http://127.0.0.1:11437"
+
+
+def _json_from_text(text: str) -> Any:
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", text)
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(text[start:end + 1])
+        raise
+
+
+class OqllmGenerationError(RuntimeError):
+    """Structured OQLLM/TellMesh generation failure; no secret content is stored."""
+
+    def __init__(self, message: str, *, details: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.details = dict(details or {})
 
 
 def resolve_oqllm_token() -> Optional[str]:
@@ -92,16 +120,23 @@ def _chat_completion_json(
     model: Optional[str] = None,
     json_schema: Optional[Dict[str, Any]] = None,
     gbnf_grammar: Optional[str] = None,
-    timeout: float = 30.0,
+    timeout: float = 300.0,
+    receipt_sink: Optional[List[str]] = None,
+    max_resumes: int = 6,
 ) -> Dict[str, Any]:
     url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/chat/completions"
     credential = auth_key if auth_key is not None else (api_key if api_key is not None else resolve_oqllm_token())
     headers = _oqllm_headers(credential)
+    use_schema = json_schema is not None and os.environ.get("OQLLM_JSON_SCHEMA", "1") != "0"
     resp_fmt: Dict[str, Any] = (
         {"type": "json_schema", "json_schema": {"name": "cotutorial_tutorial_v1", "strict": True, "schema": json_schema}}
-        if json_schema
+        if use_schema
         else {"type": "json_object"}
     )
+    try:
+        max_tokens = max(1, min(262144, int(os.environ.get("OQLLM_MAX_TOKENS", "262144"))))
+    except ValueError:
+        max_tokens = 2048
     payload: Dict[str, Any] = {
         "model": model or os.environ.get("OQLLM_MODEL") or "oqlos/system-one-router",
         "response_format": resp_fmt,
@@ -109,6 +144,8 @@ def _chat_completion_json(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": redact_secrets(normalize_transcript(user_prompt))},
         ],
+        "max_tokens": max_tokens,
+        "forward_messages": True,
     }
     if gbnf_grammar:
         payload["grammar"] = gbnf_grammar
@@ -118,16 +155,82 @@ def _chat_completion_json(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    def _error_payload(raw: str) -> Dict[str, Any]:
+        try:
+            value = json.loads(raw)
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    body = dict(payload)
+    data: Optional[Dict[str, Any]] = None
+    for attempt in range(max_resumes + 1):
+        try:
+            data = _send(body)
+            break
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            error = _error_payload(raw)
+            if (json_schema and exc.code in (400, 422)
+                    and body.get("response_format", {}).get("type") == "json_schema"):
+                body["response_format"] = {"type": "json_object"}
+                continue
+            command_id = error.get("command_id")
+            if (exc.code == 504 or (exc.code == 502 and error.get("error") == "tellmesh_timeout")) and command_id and attempt < max_resumes:
+                body["command_id"] = command_id
+                try:
+                    wait = float(error.get("retry_after_s", 5))
+                except (TypeError, ValueError):
+                    wait = 5.0
+                time.sleep(min(30.0, max(0.0, wait)))
+                continue
+            details = {
+                "http": exc.code,
+                **{key: error[key] for key in ("error", "message", "device_id", "command_id", "retry_after_s", "detail")
+                   if error.get(key) is not None},
+            }
+            raise OqllmGenerationError(
+                str(error.get("message") or f"OQLLM HTTP {exc.code}"), details=details) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise OqllmGenerationError(
+                "OQLLM request failed: " + type(exc).__name__, details={}) from exc
+    if data is None:
+        raise OqllmGenerationError("OQLLM generation did not finish", details={})
     try:
-        data = _send(payload)
-    except urllib.error.HTTPError as exc:
-        if json_schema and exc.code in (400, 422):
-            payload["response_format"] = {"type": "json_object"}
-            data = _send(payload)
-        else:
-            raise
-    content = data["choices"][0]["message"]["content"]
-    return json.loads(content)
+        content = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise OqllmGenerationError("OQLLM response shape invalid", details={}) from exc
+    if not isinstance(content, str):
+        raise OqllmGenerationError("OQLLM response content is not text", details={})
+    content = content.strip()
+    receipt = None
+    envelope = re.match(r"^proc_call\s+\S+\s+(?:ok\s+)?rc=(\d+)\s+receipt=(\S+)\s*\|\s*(.*)$", content, re.S)
+    if envelope:
+        receipt, content = envelope.group(2), envelope.group(3).strip()
+    if receipt_sink is not None and receipt:
+        receipt_sink.append(receipt)
+    try:
+        value = _json_from_text(content)
+    except json.JSONDecodeError as exc:
+        raise OqllmGenerationError(
+            "OQLLM returned non-JSON content",
+            details={"content_sha256": hashlib.sha256(content.encode()).hexdigest()}) from exc
+    for _ in range(2):
+        if not (isinstance(value, dict) and value.get("ok") is True
+                and "device_id" in value and isinstance(value.get("content"), str)):
+            break
+        inner = value["content"].strip()
+        inner_envelope = re.match(r"^proc_call\s+\S+\s+(?:ok\s+)?rc=(\d+)\s+receipt=(\S+)\s*\|\s*(.*)$", inner, re.S)
+        if inner_envelope:
+            receipt = inner_envelope.group(2)
+            inner = inner_envelope.group(3).strip()
+            if receipt_sink is not None:
+                receipt_sink.append(receipt)
+        try:
+            value = _json_from_text(inner)
+        except json.JSONDecodeError:
+            break
+    return value
 
 
 def analyze_screen_vision(
@@ -265,6 +368,7 @@ def generate_tutorial(
     use_llm: bool = True,
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
+    require_llm: bool = False,
 ) -> Tutorial:
     """Generate a validated cotutorial.tutorial/v1 DAG from template or OQLLM."""
     if template_id:
@@ -275,6 +379,11 @@ def generate_tutorial(
 
     safe_problem = redact_secrets(normalize_transcript(problem, max_chars=4000))
     safe_transcript = redact_secrets(normalize_transcript(transcript, max_chars=8000)) if transcript else ""
+
+    if require_llm and not use_llm:
+        raise OqllmGenerationError("OQLLM generation is required but LLM use is disabled", details={})
+    if require_llm and not (api_key or resolve_oqllm_token() or base_url):
+        raise OqllmGenerationError("OQLLM API key not configured", details={})
 
     from cotutorial.contracts import build_tutorial_json_schema
     from cotutorial.decision import decide_action_uri, enforce_secret_boundaries
@@ -300,6 +409,7 @@ def generate_tutorial(
             f"Separate machine probes from human-only permission boundaries. Language: {lang}."
         )
         user_prompt = f"Slots: {json.dumps(slots, ensure_ascii=False)}\nProblem:\n{safe_problem}\n\nTranscript:\n{safe_transcript}".strip()
+        receipts: List[str] = []
         try:
             raw = _chat_completion_json(
                 sys_prompt,
@@ -307,16 +417,24 @@ def generate_tutorial(
                 base_url=base_url,
                 auth_key=api_key,
                 json_schema=build_tutorial_json_schema(),
+                receipt_sink=receipts,
             )
-            if isinstance(raw, dict) and isinstance(raw.get("steps"), list) and raw["steps"]:
-                raw.setdefault("generator", "oqllm")
-                cand = Tutorial.from_dict(raw)
-                cand, _adjustments = enforce_secret_boundaries(cand)
-                from cotutorial.urirun_gate import evaluate_urirun_acceptance
-                if evaluate_urirun_acceptance(cand)["accepted"]:
-                    return cand
-        except Exception:
-            pass
+            if not (isinstance(raw, dict) and isinstance(raw.get("steps"), list) and raw["steps"]):
+                raise OqllmGenerationError("OQLLM returned no tutorial steps", details={"keys": sorted(raw) if isinstance(raw, dict) else type(raw).__name__, "content_preview": (str(raw.get("content"))[:600] if isinstance(raw, dict) else "")})
+            raw.setdefault("generator", "oqllm")
+            cand = Tutorial.from_dict(raw)
+            cand, _adjustments = enforce_secret_boundaries(cand)
+            from cotutorial.urirun_gate import evaluate_urirun_acceptance
+            if not evaluate_urirun_acceptance(cand)["accepted"]:
+                raise OqllmGenerationError("OQLLM tutorial rejected by validation", details={})
+            if receipts:
+                print(f"cotutorial: OQLLM TellMesh receipt {receipts[0]}", file=sys.stderr)
+            return cand
+        except Exception as exc:
+            error = exc if isinstance(exc, OqllmGenerationError) else OqllmGenerationError(type(exc).__name__, details={})
+            if require_llm:
+                raise error
+            print(f"cotutorial: OQLLM generation unavailable; deterministic fallback used: {error}", file=sys.stderr)
 
     best, score = select_best_template(safe_problem + "\n" + safe_transcript)
     data = dict(best)
