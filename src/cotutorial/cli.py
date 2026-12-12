@@ -36,6 +36,7 @@ from cotutorial.oqllm_bridge import (
     resolve_oqllm_token,
     select_best_template,
 )
+from cotutorial.query import QueryBackendUnavailable, QueryOptions, query_runs, format_result
 from cotutorial.portal_sync import (
     DEFAULT_API_BASE,
     execute_browser_scenario_cdp,
@@ -324,6 +325,35 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_launch.add_argument("--execute", action="store_true")
     p_tw_launch.add_argument("--json", action="store_true")
 
+    p_query = sub.add_parser("query", help="Query cotutorial UriBus runs with the shared uribus SQL subset")
+    p_query.add_argument("sql", nargs="?", default="select *", help="SQL subset (default: select *)")
+    p_query.add_argument("--runs-dir", default="", help="Directory with *.uribus.jsonl (default: ~/.config/cotutorial/runs)")
+    p_query.add_argument("--format", choices=("table", "json", "jsonl", "csv"), default="table")
+    p_query.add_argument("--json", action="store_const", const="json", dest="format")
+    p_query.add_argument("--jsonl", action="store_const", const="jsonl", dest="format")
+    p_query.add_argument("--csv", action="store_const", const="csv", dest="format")
+    p_query.add_argument("--engine", choices=("sqlite", "duckdb", "clickhouse"), default="sqlite")
+    p_query.add_argument("--limit", type=int, default=None)
+    p_query.add_argument("--sort", default=None, help="Field sort, e.g. -urt_at")
+    p_query.add_argument("--run-id", default=None)
+    p_query.add_argument("--kind", action="append", default=None)
+    p_query.add_argument("--status", action="append", default=None)
+    p_query.add_argument("--stage", default=None)
+    p_query.add_argument("--source", default=None)
+    p_query.add_argument("--ticket", default=None)
+    p_query.add_argument("--repo", default=None)
+    p_query.add_argument("--since", default=None, help="Start time (ISO or now() - interval 24 hour)")
+    p_query.add_argument("--until", default=None, help="End time (ISO or now())")
+    p_query.add_argument("--text", default=None, help="Free-text filter over the serialized record")
+    p_query.add_argument("--tui", action="store_true", help="Open the live-tail TUI instead of printing a result")
+
+    p_ctui = sub.add_parser("tui", help="Live-tail cotutorial UriBus runs in a terminal UI")
+    p_ctui.add_argument("--runs-dir", default="")
+    p_ctui.add_argument("--refresh", type=float, default=1.0)
+    p_ctui.add_argument("--sort", default="-urt_at")
+    p_ctui.add_argument("--group-by-run", action="store_true")
+    p_ctui.add_argument("--export", default="cotutorial-export.jsonl")
+
     p_ana = sub.add_parser("analyze", help="Analyze a failing step or blocker via oqllm.com")
     p_ana.add_argument("target")
     p_ana.add_argument("--step", default="")
@@ -457,9 +487,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
 
+def _normalize_dash_values(values: Optional[List[str]]) -> Optional[List[str]]:
+    """Accept ``--sort -urt_at`` while argparse would read it as an option."""
+    if values is None:
+        return None
+    normalized: List[str] = []
+    index = 0
+    while index < len(values):
+        token = values[index]
+        if token == "--sort" and index + 1 < len(values) and values[index + 1].startswith("-"):
+            normalized.append(f"--sort={values[index + 1]}")
+            index += 2
+            continue
+        normalized.append(token)
+        index += 1
+    return normalized
+
+
 def _main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_normalize_dash_values(argv))
 
     if args.version:
         print(format_version_output())
@@ -946,6 +993,59 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 )
                 return 3
             return 0
+
+    if args.command == "query":
+        if args.tui:
+            from cotutorial.tui import run_cotutorial_tui
+
+            try:
+                return run_cotutorial_tui(
+                    runs_dir=args.runs_dir or None,
+                    sort=args.sort or "-urt_at",
+                )
+            except (QueryBackendUnavailable, FileNotFoundError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+        options = QueryOptions(
+            format=args.format,
+            engine=args.engine,
+            limit=args.limit,
+            run_id=args.run_id,
+            kind=args.kind,
+            status=args.status,
+            stage=args.stage,
+            source=args.source,
+            ticket=args.ticket,
+            repo=args.repo,
+            since=args.since,
+            until=args.until,
+            text=args.text,
+            sort=args.sort,
+        )
+        try:
+            result = query_runs(args.sql, runs_dir=args.runs_dir or None, options=options)
+        except (QueryBackendUnavailable, FileNotFoundError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        output = format_result(result, args.format)
+        if output:
+            print(output)
+        return 0
+
+    if args.command == "tui":
+        from cotutorial.tui import run_cotutorial_tui
+
+        try:
+            return run_cotutorial_tui(
+                runs_dir=args.runs_dir or None,
+                refresh_seconds=args.refresh,
+                sort=args.sort,
+                group_by_run=args.group_by_run,
+                export_path=args.export,
+            )
+        except (QueryBackendUnavailable, FileNotFoundError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     if args.command == "analyze":
         tut, run = verify_tutorial(args.target)
