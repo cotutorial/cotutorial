@@ -13,7 +13,8 @@
     "TODO.md",
     "project/TICKETS.md",
     "src/cotutorial/uribus_compat.py",
-    "tests/test_uribus_compat.py"
+    "tests/test_uribus_compat.py",
+    "tests/test_uribus_runtime.py"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
