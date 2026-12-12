@@ -15,6 +15,9 @@ import subprocess
 import sys
 import urllib.error
 import urllib.parse
+from cotutorial.ws import send_masked
+
+_ws_send_masked_text = send_masked
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -787,24 +790,6 @@ def _decrypt_browser_ciphertext(payload: str, aes_key_b64: str) -> str:
     return AESGCM(key).decrypt(raw[:12], raw[12:], None).decode("utf-8")
 
 
-def _ws_send_masked_text(sock: socket.socket, text: str) -> None:
-    raw = text.encode("utf-8")
-    mask = os.urandom(4)
-    hdr = bytearray([0x81])
-    n = len(raw)
-    if n < 126:
-        hdr.append(0x80 | n)
-    elif n < 65536:
-        hdr.append(0x80 | 126)
-        hdr.extend(struct.pack("!H", n))
-    else:
-        hdr.append(0x80 | 127)
-        hdr.extend(struct.pack("!Q", n))
-    hdr.extend(mask)
-    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
-    sock.sendall(bytes(hdr) + masked)
-
-
 def _cdp_insert_text(
     secret: str,
     *,
@@ -848,7 +833,7 @@ def _cdp_insert_text(
         banner = sock.recv(4096)
         if b"101 " not in banner:
             raise RuntimeError("CDP WebSocket handshake rejected")
-        _ws_send_masked_text(
+        send_masked(
             sock, json.dumps({"id": 1, "method": "Input.insertText", "params": {"text": secret}})
         )
         sock.recv(4096)
