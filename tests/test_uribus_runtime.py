@@ -155,7 +155,11 @@ def test_launch_vm_browser_with_cdp_plan_and_module_cli(tmp_path: Path, capsys) 
 
     # Smoke invoke `python -m cotutorial.uribus_runtime run ... --dry-run`
     src_root = Path(__file__).resolve().parents[1] / "src"
-    env = dict(os.environ, PYTHONPATH=str(src_root), COTUTORIAL_RUNS_DIR=str(tmp_path / "runs"))
+    env = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join(filter(None, [str(src_root), os.environ.get("PYTHONPATH", "")])),
+        COTUTORIAL_RUNS_DIR=str(tmp_path / "runs"),
+    )
     proc = subprocess.run(
         [
             sys.executable,
