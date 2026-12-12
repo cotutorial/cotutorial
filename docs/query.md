@@ -10,19 +10,16 @@ The parser and executor live in the standalone `uritime-uribus` package so the
 CLI, the TUI and any other consumer share one grammar. Install the optional
 extra when the package is available from your configured index:
 
-The extra pins the exact merged `uritime/uribus` revision:
-
-```bash
-pip install "cotutorial[query]"
-```
-
-The pin is `151d9be2073329a3ed44e758b58e55360234abab` (`uritime/uribus` main after the
-record/query/TUI and component-extraction tickets). A fresh environment can also
-install it directly:
+`uritime-uribus` is a required cotutorial dependency, pinned to the exact merged
+revision:
 
 ```bash
 pip install "uritime-uribus @ git+https://github.com/uritime/uribus.git@151d9be2073329a3ed44e758b58e55360234abab"
 ```
+
+The pin is `151d9be2073329a3ed44e758b58e55360234abab` (`uritime/uribus` main after the
+record/query/TUI and component-extraction tickets). Installing cotutorial pulls
+the same revision.
 
 During local development, point cotutorial at a checkout instead:
 
