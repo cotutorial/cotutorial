@@ -1,0 +1,76 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-107",
+  "summary": "Make uritime-uribus a required cotutorial dependency",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P3",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-107/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/query.md",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "9f7dea4215a66511e2d4819408bbe93ef541cf21",
+    "targetBranch": "main",
+    "outcome": "Make the pinned uritime-uribus backend a required cotutorial dependency and document it.",
+    "nonGoals": [
+      "Change query behavior",
+      "Remove COTUTORIAL_URIBUS_SRC local-dev override"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 1
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Move the exact pinned Git dependency from the optional query extra to base dependencies; no code path change.",
+      "components": [
+        {
+          "name": "dependency",
+          "paths": [
+            "pyproject.toml",
+            "docs/query.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore the optional query extra and the legacy fallback ticket."
+    },
+    "runtimeDependencies": [
+      "uritime-uribus (pinned)"
+    ],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q"
+        ],
+        "evidence": "Full suite passes with the pinned backend installed."
+      }
+    ]
+  }
+}

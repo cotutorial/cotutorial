@@ -12,11 +12,10 @@ license = { file = "LICENSE" }
 authors = [{ name = "Tom Sapletta / Softreck", email = "info@prototypowanie.pl" }]
 keywords = ["cotutorial", "oqllm", "tellmesh", "personauth", "heyasa", "sorust", "mcp", "twinerd", "novnc", "kvm"]
 classifiers = ["Private :: Do Not Upload"]
-dependencies = []
+dependencies = ["uritime-uribus @ git+https://github.com/uritime/uribus.git@151d9be2073329a3ed44e758b58e55360234abab"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
-query = ["uritime-uribus @ git+https://github.com/uritime/uribus.git@151d9be2073329a3ed44e758b58e55360234abab"]
 
 [project.urls]
 Homepage = "https://cotutorial.com"
