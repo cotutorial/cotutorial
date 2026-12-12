@@ -89,7 +89,9 @@ def verify_native_artifacts() -> Dict[str, Any]:
     if rust_so is None:
         raise NativeArtifactError(
             "No sorust-artifacts.json or compiled libcotutorial_kernel.so found. "
-            "Build wheel with `python -m build` or build Rust kernel with `cargo build --release`."
+            "Build wheel with `python -m build` or build Rust kernel with "
+            "`cargo build --release --locked` in crates/cotutorial-kernel. "
+            "Tests import cotutorial from src/, so under pytest the in-tree kernel is the one that counts."
         )
     if os.environ.get("COTUTORIAL_REQUIRE_WHEEL_ARTIFACTS") == "1":
         raise NativeArtifactError("sorust-artifacts.json required when COTUTORIAL_REQUIRE_WHEEL_ARTIFACTS=1")
