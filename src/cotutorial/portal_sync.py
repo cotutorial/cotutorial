@@ -16,6 +16,9 @@ import subprocess
 import tempfile
 import time
 import urllib.parse
+from cotutorial.ws import send_masked
+
+_ws_send_masked = send_masked
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -390,24 +393,6 @@ def _ws_read_frame(sock: socket.socket) -> str:
             return data.decode("utf-8", errors="replace")
 
 
-def _ws_send_masked(sock: socket.socket, text: str) -> None:
-    raw = text.encode("utf-8")
-    mask = os.urandom(4)
-    header = bytearray([0x81])
-    n = len(raw)
-    if n < 126:
-        header.append(0x80 | n)
-    elif n < 65536:
-        header.append(0x80 | 126)
-        header.extend(struct.pack("!H", n))
-    else:
-        header.append(0x80 | 127)
-        header.extend(struct.pack("!Q", n))
-    header.extend(mask)
-    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
-    sock.sendall(bytes(header) + masked)
-
-
 def _cdp_session_eval(ws_url: str, commands: List[Dict[str, Any]], *, timeout: float = 15.0) -> List[Dict[str, Any]]:
     parsed = urllib.parse.urlparse(ws_url)
     host = parsed.hostname or "127.0.0.1"
@@ -436,7 +421,7 @@ def _cdp_session_eval(ws_url: str, commands: List[Dict[str, Any]], *, timeout: f
             raise RuntimeError(f"CDP handshake failed: {banner[:120]!r}")
 
         def _rpc(method: str, params: Dict[str, Any], msg_id: int) -> Dict[str, Any]:
-            _ws_send_masked(sock, json.dumps({"id": msg_id, "method": method, "params": params}))
+            send_masked(sock, json.dumps({"id": msg_id, "method": method, "params": params}))
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 msg = json.loads(_ws_read_frame(sock))
