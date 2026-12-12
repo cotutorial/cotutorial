@@ -16,6 +16,7 @@ dependencies = []
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+query = ["uritime-uribus>=0.1"]
 
 [project.urls]
 Homepage = "https://cotutorial.com"
