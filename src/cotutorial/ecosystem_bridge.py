@@ -59,7 +59,7 @@ def list_dockuri_procedures(
 
 
 def discover_ecosystem_status(workspace_root: Optional[Path] = None) -> Dict[str, Any]:
-    """Report live readiness of dockuri, taskand, paxlet/heyasa, and subactor integrations."""
+    """Report live readiness of Lockerless, TellMesh/Twinerd, PersonAuth, OQLLM, dockuri, taskand, paxlet and subactor."""
     repo_root = resolve_cotutorial_root(workspace_root)
     gh_root = _default_github_root(repo_root)
     dockuri_doc = _load_json_dict(repo_root / "dockuri.json")
@@ -73,10 +73,50 @@ def discover_ecosystem_status(workspace_root: Optional[Path] = None) -> Dict[str
     subactor_leases_dir = repo_root / ".subactor" / "leases"
     validator_bin = subactor_dir / "validator-agent" / "bin" / "run-local-direct-pr.sh"
 
+    try:
+        from cotutorial.auth import load_credentials, list_lockerless_metadata
+        creds = load_credentials() or {}
+        lockerless = list_lockerless_metadata()
+    except Exception as exc:  # noqa: BLE001 - discovery must never break status
+        creds = {}
+        lockerless = {"available": False, "reason": type(exc).__name__, "entries": []}
+    try:
+        from cotutorial.oqllm_bridge import resolve_oqllm_base, resolve_oqllm_token
+        oqllm_base = resolve_oqllm_base()
+        oqllm_token = bool(resolve_oqllm_token())
+    except Exception:  # noqa: BLE001
+        oqllm_base = "https://api.oqllm.com"
+        oqllm_token = False
+    try:
+        from cotutorial.twinerd_bridge import discover_twinerd_targets
+
+        twinerd = discover_twinerd_targets()
+    except Exception:  # noqa: BLE001
+        twinerd = {"available": False, "targets": [], "kvm_connector_available": False}
+
     return {
         "schema": "cotutorial.ecosystem-status/v1",
         "cotutorial_root": str(repo_root),
         "github_root": str(gh_root),
+        "personauth": {
+            "logged_in": bool(creds.get("access_token")),
+            "email": creds.get("email"),
+        },
+        "lockerless": {
+            "available": bool(lockerless.get("available")),
+            "entry_count": len(lockerless.get("entries") or []),
+            "source": lockerless.get("source"),
+        },
+        "oqllm": {
+            "base": oqllm_base,
+            "token_configured": oqllm_token,
+        },
+        "tellmesh": {
+            "twinerd_available": bool(twinerd.get("available")),
+            "target_count": len(twinerd.get("targets") or []),
+            "kvm_connector": bool(twinerd.get("kvm_connector_available")),
+            "connect_url": "https://tellmesh.com/login/connect.html?portal=user-oqllm-com&scope=update&ttl=7d&group=twinerd",
+        },
         "dockuri": {
             "manifest_present": (repo_root / "dockuri.json").is_file(),
             "uriprocess_present": (repo_root / "uriprocess.json").is_file(),

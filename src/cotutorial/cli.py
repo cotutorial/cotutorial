@@ -1288,6 +1288,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(st, indent=2, ensure_ascii=False))
             else:
                 print(f"Ecosystem root: {st['cotutorial_root']}")
+                print(f"  personauth: logged_in={st['personauth']['logged_in']} email={st['personauth'].get('email')}")
+                print(f"  lockerless: available={st['lockerless']['available']} entries={st['lockerless']['entry_count']}")
+                print(f"  tellmesh:   twinerd={st['tellmesh']['twinerd_available']} targets={st['tellmesh']['target_count']} kvm={st['tellmesh']['kvm_connector']}")
+                print(f"  oqllm:      base={st['oqllm']['base']} token={st['oqllm']['token_configured']}")
                 print(f"  dockuri:  manifest={st['dockuri']['manifest_present']} procs={st['dockuri']['procedure_count']} workspace={st['dockuri']['workspace_present']}")
                 print(f"  taskand:  workspace={st['taskand']['workspace_present']} schema={st['taskand']['dag_export_schema']}")
                 print(f"  paxlet:   workspace={st['paxlet']['workspace_present']} entrypoint={st['paxlet']['registry_entrypoint']}")
