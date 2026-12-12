@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from cotutorial.tui import build_tui_state, load_run_rows, run_cotutorial_tui
+from tests.query_support import read_jsonl_records
 
 
 class FakeTuiState:
@@ -24,10 +25,7 @@ class FakeTuiBackend:
         return 0
 
     def read_records(self, paths, strict=False):
-        rows = []
-        for path in paths:
-            rows.extend(json.loads(line) for line in Path(path).read_text().splitlines() if line.strip())
-        return rows
+        return read_jsonl_records(paths, strict=strict)
 
     def normalize_record(self, record, strict=False):
         return dict(record)

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from cotutorial.models import Tutorial
-from cotutorial.oqllm_bridge import get_template, load_builtin_templates
+from cotutorial.oqllm_bridge import get_template
+from tests.scenario_assertions import assert_machine_probe_steps, assert_scenario_discoverable
 
 PLAN = "python3 .governance/terminal_lease_release.py --root . --settle-verified"
 IDS = [
@@ -22,12 +22,7 @@ def _steps() -> dict:
 
 
 def test_terminal_lease_settlement_is_discoverable_and_valid() -> None:
-    ids = [item["id"] for item in load_builtin_templates()]
-    assert ids.count("terminal-lease-settlement") == 1
-    assert len(ids) == len(set(ids))
-    tutorial = Tutorial.from_dict(get_template("terminal-lease-settlement"))
-    assert tutorial.validate()
-    assert [step.id for step in tutorial.steps] == IDS
+    assert_scenario_discoverable("terminal-lease-settlement", IDS)
 
 
 def test_the_owner_gate_precedes_the_only_mutating_step() -> None:
@@ -44,14 +39,13 @@ def test_the_owner_gate_precedes_the_only_mutating_step() -> None:
 
 
 def test_machine_steps_observe_and_verify_with_declared_probes() -> None:
-    steps = _steps()
-    for sid in ("step-1-plan-the-settlement", "step-4-prove-nothing-remains-planned"):
-        probe = steps[sid]["probe"]
-        assert probe["type"] == "shell" and probe["command"] == PLAN, sid
-        assert probe["expect"]["exit"] == 0, sid
-    assert steps["step-4-prove-nothing-remains-planned"]["probe"]["expect"]["stdout_contains"] == '"settled": []'
-    # Step 4 does not trust the exit code of step 3: it depends on it and reads the plan again.
-    assert steps["step-4-prove-nothing-remains-planned"]["depends_on"] == ["step-3-apply-the-acknowledged-plan"]
+    assert_machine_probe_steps(
+        _steps(),
+        plan=PLAN,
+        first_step="step-1-plan-the-settlement",
+        last_step="step-4-prove-nothing-remains-planned",
+        stdout_contains='"settled": []',
+    )
 
 
 def test_scenario_stays_generic() -> None:

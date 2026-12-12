@@ -10,6 +10,7 @@ import pytest
 
 from cotutorial.cli import main
 from cotutorial.query import QueryBackendUnavailable, QueryOptions, format_result, query_runs, resolve_run_paths
+from tests.query_support import read_jsonl_records
 
 
 def _record(event_id: str, at_us: int, *, kind="log", status="succeeded", run_id="run-a", summary="hello", step="step-1"):
@@ -44,10 +45,7 @@ class FakeBackend:
         return self, self, self
 
     def read_records(self, paths, strict=False):
-        rows = []
-        for path in paths:
-            rows.extend(json.loads(line) for line in Path(path).read_text().splitlines() if line.strip())
-        return rows
+        return read_jsonl_records(paths, strict=strict)
 
     def normalize_record(self, record, strict=False):
         return dict(record)

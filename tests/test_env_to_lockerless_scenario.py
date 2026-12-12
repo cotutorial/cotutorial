@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from cotutorial.models import Tutorial
-from cotutorial.oqllm_bridge import get_template, load_builtin_templates
+from cotutorial.oqllm_bridge import get_template
+from tests.scenario_assertions import assert_machine_probe_steps, assert_scenario_discoverable
 
 PLAN = "cotutorial twinerd env-to-lockerless .env --json"
 APPLY = PLAN + " --apply"
@@ -23,12 +23,7 @@ def _steps() -> dict:
 
 
 def test_env_secrets_to_lockerless_is_discoverable_and_valid() -> None:
-    ids = [item["id"] for item in load_builtin_templates()]
-    assert ids.count("env-secrets-to-lockerless") == 1
-    assert len(ids) == len(set(ids))
-    tutorial = Tutorial.from_dict(get_template("env-secrets-to-lockerless"))
-    assert tutorial.validate()
-    assert [step.id for step in tutorial.steps] == IDS
+    assert_scenario_discoverable("env-secrets-to-lockerless", IDS)
 
 
 def test_the_owner_gate_precedes_the_only_mutating_step() -> None:
@@ -46,14 +41,13 @@ def test_the_owner_gate_precedes_the_only_mutating_step() -> None:
 
 
 def test_machine_steps_observe_and_verify_with_declared_probes() -> None:
-    steps = _steps()
-    for sid in ("step-1-plan-the-import", "step-4-prove-nothing-remains-planned"):
-        probe = steps[sid]["probe"]
-        assert probe["type"] == "shell" and probe["command"] == PLAN, sid
-        assert probe["expect"]["exit"] == 0, sid
-    assert steps["step-4-prove-nothing-remains-planned"]["probe"]["expect"]["stdout_contains"] == '"would_import": 0'
-    # Step 4 does not trust the exit code of step 3: it depends on it and plans again.
-    assert steps["step-4-prove-nothing-remains-planned"]["depends_on"] == ["step-3-apply-the-acknowledged-plan"]
+    assert_machine_probe_steps(
+        _steps(),
+        plan=PLAN,
+        first_step="step-1-plan-the-import",
+        last_step="step-4-prove-nothing-remains-planned",
+        stdout_contains='"would_import": 0',
+    )
 
 
 def test_scenario_stays_generic_and_binds_no_origin() -> None:
