@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -26,6 +28,7 @@ from cotutorial.twinerd_executor import (  # noqa: E402
     execute_cdp_tab_action,
     execute_twinerd_step,
     parse_twinerd_step_actions,
+    redact_twinerd_action_command,
 )
 from cotutorial.workspace_server import WorkspaceAppState, dispatch_workspace_request  # noqa: E402
 
@@ -385,7 +388,26 @@ def test_cli_registry_save_with_actions(tmp_path: Path, monkeypatch: pytest.Monk
     assert rc == 0
     assert len(saved_payloads) == 1
     assert saved_payloads[0]["steps"][0]["command"].startswith("twinerd-action ")
+    assert saved_payloads[0]["steps"][0]["actor"] == "machine"
+    assert saved_payloads[0]["steps"][0]["kind"] == "write"
+    assert "bang_links" not in saved_payloads[0]["steps"][0]
     assert "digitname-novnc-action-test" in capsys.readouterr().out
+
+
+def test_twinerd_action_survives_api_shlex_and_b64_and_malformed_redaction() -> None:
+    act = {"action": "click", "selector": "input[name='q']", "url": "https://digitname.com/public"}
+    encoded = encode_twinerd_action_command(act)
+    # api.cotutorial.com normalizes stored shell-like commands via shlex.split + shlex.join
+    portal_round_tripped = shlex.join(shlex.split(encoded))
+    assert decode_twinerd_action_command(portal_round_tripped) == act
+
+    # Backwards-compatible twinerd-action-b64 decoding
+    b64_payload = base64.urlsafe_b64encode(json.dumps(act).encode("utf-8")).decode("ascii").rstrip("=")
+    assert decode_twinerd_action_command(f"twinerd-action-b64 {b64_payload}") == act
+
+    # Malformed payload must never crash display redaction
+    broken = "twinerd-action '{action:navigate}'"
+    assert redact_twinerd_action_command(broken) == broken
 
 
 def test_workspace_server_run_tab_scenario(monkeypatch: pytest.MonkeyPatch) -> None:

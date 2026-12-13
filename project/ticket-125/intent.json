@@ -1,0 +1,75 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-125",
+  "summary": "Fix twinerd-action registry round-trip shell quoting and machine step actor",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-125/**",
+    "src/cotutorial/twinerd_executor.py",
+    "src/cotutorial/cli.py",
+    "tests/test_twinerd_tab_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "2b158ed4893508c4f5e95c13f04f65182f216f93",
+    "targetBranch": "main",
+    "outcome": "Preserve twinerd-action JSON payloads losslessly through api.cotutorial.com shlex persistence, keep display redaction safe, and save registry action steps as actor=machine kind=write.",
+    "nonGoals": [
+      "Changing server-side api.cotutorial.com persistence rules",
+      "Breaking backwards compatibility with raw JSON twinerd-action commands"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Quote encoded JSON via shlex.quote, add shlex/base64 fallback decoding and safe redaction fallback, and emit explicit actor=machine kind=write without bang_links on twinerd-action registry save steps.",
+      "components": [
+        {
+          "name": "twinerd-tab-serialization",
+          "paths": [
+            "src/cotutorial/twinerd_executor.py",
+            "src/cotutorial/cli.py",
+            "tests/test_twinerd_tab_executor.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert ticket-125 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_twinerd_tab_executor.py -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Unit tests verify shlex/base64 round-trip and live api.cotutorial.com registry round-trip succeeds without JSON decode errors."
+      }
+    ]
+  }
+}
