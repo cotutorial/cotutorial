@@ -125,3 +125,95 @@ def test_standard_executor_still_only_plans(monkeypatch, tmp_path: Path) -> None
     assert result["status"] == "passed"
     assert result["message"] == "Authorized mutating step plan ready."
     assert not marker.exists()
+
+
+def test_action_timeout_is_forwarded_for_global_and_per_step_binding(monkeypatch) -> None:
+    seen: list[int] = []
+
+    def fake_probe(probe, *, allow_shell=False):
+        seen.append(probe["timeout"])
+        return {"status": "passed", "probe": "shell", "exit": 0, "stdout": "ok\n"}
+
+    monkeypatch.setattr(runner, "_probe_shell", fake_probe)
+    tut = Tutorial(
+        id="shell-timeout",
+        title="Shell timeout",
+        summary="Action with explicit timeout",
+        steps=[
+            TutorialStep(
+                id="apply",
+                title="apply",
+                actor="machine",
+                kind="write",
+                description="Apply",
+                actions=[{"cmd": "echo ok", "timeout": 180}],
+            )
+        ],
+    )
+    _run(monkeypatch, tut, yes=True, executor="shell", allowed_commands=("echo ok",))
+    _run(monkeypatch, tut, yes=True, executor="shell", allowed_commands=("apply=echo ok",))
+    assert seen == [180, 180]
+
+
+def test_command_timeout_overrides_default_30s(monkeypatch) -> None:
+    seen: list[int] = []
+
+    def fake_probe(probe, *, allow_shell=False):
+        seen.append(probe["timeout"])
+        return {"status": "passed", "probe": "shell", "exit": 0, "stdout": ""}
+
+    monkeypatch.setattr(runner, "_probe_shell", fake_probe)
+    _run(
+        monkeypatch,
+        _tutorial("echo ok"),
+        yes=True,
+        executor="shell",
+        allowed_commands=("echo ok",),
+        command_timeout=240,
+    )
+    tut_explicit = Tutorial(
+        id="shell-explicit",
+        title="Explicit",
+        summary="Explicit",
+        steps=[
+            TutorialStep(
+                id="apply",
+                title="apply",
+                actor="machine",
+                kind="write",
+                description="Apply",
+                actions=[{"cmd": "echo ok", "timeout": 120}],
+            )
+        ],
+    )
+    _run(
+        monkeypatch,
+        tut_explicit,
+        yes=True,
+        executor="shell",
+        allowed_commands=("echo ok",),
+        command_timeout=240,
+    )
+    assert seen == [240, 120]
+
+
+def test_invalid_timeout_falls_back_to_default() -> None:
+    assert runner._parse_command_timeout(0) == 30
+    assert runner._parse_command_timeout(-5) == 30
+    assert runner._parse_command_timeout("bad") == 30
+    assert runner._parse_command_timeout(True) == 30
+    assert runner._parse_command_timeout("bad", default=90) == 90
+
+
+def test_cli_parses_command_timeout_for_run_and_registry_run() -> None:
+    from cotutorial.cli import _build_parser
+
+    parser = _build_parser()
+    args_default = parser.parse_args(["run", "t.json"])
+    args_custom = parser.parse_args(["run", "t.json", "--command-timeout", "600"])
+    reg_default = parser.parse_args(["registry", "run", "t-1"])
+    reg_custom = parser.parse_args(["registry", "run", "t-1", "--command-timeout", "420"])
+    assert args_default.command_timeout == 30
+    assert args_custom.command_timeout == 600
+    assert reg_default.command_timeout == 30
+    assert reg_custom.command_timeout == 420

@@ -684,6 +684,20 @@ def _parse_command_allowlist(entries: tuple[str, ...]) -> tuple[List[str], Dict[
     return global_allowed, per_step
 
 
+DEFAULT_SHELL_COMMAND_TIMEOUT = 30
+
+
+def _parse_command_timeout(value: Any, *, default: int = DEFAULT_SHELL_COMMAND_TIMEOUT) -> int:
+    """Return a positive integer command timeout, falling back to ``default``."""
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
 def _declared_step_commands(step: TutorialStep) -> List[Dict[str, Any]]:
     """Collect a step's executable commands with their expected exit code.
 
@@ -703,28 +717,61 @@ def _declared_step_commands(step: TutorialStep) -> List[Dict[str, Any]]:
                     return value
         return 0
 
+    def _declared_timeout(action: Dict[str, Any], payload: Optional[Dict[str, Any]] = None) -> Optional[int]:
+        for raw in (action.get("timeout"), (payload or {}).get("timeout")):
+            if isinstance(raw, bool) or raw is None:
+                continue
+            try:
+                parsed = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if parsed > 0:
+                return parsed
+        return None
+
     for action in step.actions or []:
         if not isinstance(action, dict):
             continue
         direct = str(action.get("cmd") or "").strip()
         if direct:
-            commands.append({"command": direct, "expect_exit": _expected(action)})
+            commands.append({
+                "command": direct,
+                "expect_exit": _expected(action),
+                "timeout": _declared_timeout(action),
+            })
             continue
         payload = action.get("payload")
         uri = str(action.get("uri") or "")
         if isinstance(payload, dict) and uri.startswith("shell://"):
             text = str(payload.get("command") or "").strip()
             if text:
-                commands.append({"command": text, "expect_exit": _expected(action, payload)})
+                commands.append({
+                    "command": text,
+                    "expect_exit": _expected(action, payload),
+                    "timeout": _declared_timeout(action, payload),
+                })
     return commands
 
 
 def _execute_step_commands(
-    step: TutorialStep, *, global_allowed: List[str], per_step: Dict[str, List[str]]
+    step: TutorialStep,
+    *,
+    global_allowed: List[str],
+    per_step: Dict[str, List[str]],
+    command_timeout: int = DEFAULT_SHELL_COMMAND_TIMEOUT,
 ) -> Dict[str, Any]:
     """Run one approved step command set, or refuse loudly. Never shell-interpreted."""
-    bound = [{"command": cmd, "expect_exit": 0} for cmd in (per_step.get(step.id) or [])]
+    default_timeout = _parse_command_timeout(command_timeout)
     declared_entries = _declared_step_commands(step)
+    declared_by_cmd = {entry["command"]: entry for entry in declared_entries}
+    bound = [
+        {
+            "command": cmd,
+            "expect_exit": declared_by_cmd[cmd]["expect_exit"] if cmd in declared_by_cmd else 0,
+            "timeout": declared_by_cmd[cmd].get("timeout") if cmd in declared_by_cmd else None,
+        }
+        for cmd in (per_step.get(step.id) or [])
+    ]
     declared = [entry["command"] for entry in declared_entries]
     if bound:
         approved, refused = bound, []
@@ -761,8 +808,14 @@ def _execute_step_commands(
     executed: List[Dict[str, Any]] = []
     for entry in approved:
         expected_exit = int(entry.get("expect_exit") or 0)
+        entry_timeout = _parse_command_timeout(entry.get("timeout"), default=default_timeout)
         outcome = _probe_shell(
-            {"type": "shell", "command": entry["command"], "expect": {"exit": expected_exit}, "timeout": 30},
+            {
+                "type": "shell",
+                "command": entry["command"],
+                "expect": {"exit": expected_exit},
+                "timeout": entry_timeout,
+            },
             allow_shell=True,
         )
         executed.append({"command": entry["command"], **outcome})
@@ -822,6 +875,7 @@ def run_tutorial(
     allowed_commands: tuple[str, ...] = (),
     probe_overrides: tuple[str, ...] = (),
     use_llm: bool = True,
+    command_timeout: int = DEFAULT_SHELL_COMMAND_TIMEOUT,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
@@ -903,7 +957,10 @@ def run_tutorial(
             verify_grant_receipt(grant_receipt, required_effect="exec")
         if executor == "shell":
             step_results[sid] = _execute_step_commands(
-                step, global_allowed=global_allowed, per_step=per_step_allowed
+                step,
+                global_allowed=global_allowed,
+                per_step=per_step_allowed,
+                command_timeout=command_timeout,
             )
             continue
         step_results[sid] = {"status": "passed", "message": "Authorized mutating step plan ready."}
