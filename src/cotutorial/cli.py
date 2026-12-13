@@ -187,6 +187,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--uribus-url", dest="uribus_url", default="", help="UriBus HTTP base URL to resolve --contract")
     p_run.add_argument("--contract-actor", dest="contract_actor", default="agent:cotutorial", help="Executing grantee principal for --contract checks")
     p_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
+    p_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
+                       help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
     p_run.add_argument("--cdp-port", type=int, default=9222)
@@ -439,6 +441,8 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Supply a read-step probe at run time (repeatable)")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
     p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
+    p_reg_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
+                           help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_reg_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory")
     p_reg_run.add_argument("--save-portal", action="store_true")
@@ -726,6 +730,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     allow_shell_probes=args.allow_shell_probes,
                     executor=args.executor, allowed_commands=tuple(args.cmd),
                     probe_overrides=tuple(args.probe),
+                    command_timeout=args.command_timeout,
                 )
         else:
             tut, run = run_tutorial(
@@ -735,6 +740,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 allow_shell_probes=args.allow_shell_probes,
                 executor=args.executor, allowed_commands=tuple(args.cmd),
                 probe_overrides=tuple(args.probe),
+                command_timeout=args.command_timeout,
             )
         tw_res = None
         if args.twinerd:
@@ -1349,7 +1355,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
-            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step), receipt_out=args.receipt_out, allow_shell_probes=args.allow_shell_probes, executor=args.executor, allowed_commands=tuple(args.cmd), probe_overrides=tuple(args.probe))
+            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step), receipt_out=args.receipt_out, allow_shell_probes=args.allow_shell_probes, executor=args.executor, allowed_commands=tuple(args.cmd), probe_overrides=tuple(args.probe), command_timeout=args.command_timeout)
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))

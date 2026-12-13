@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-122",
+  "summary": "Allow configurable command timeout in shell executor",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-122/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/runner.py",
+    "tests/test_shell_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "3ec0f7426f4c325373a2a23d96b6c467f4a54752",
+    "targetBranch": "main",
+    "outcome": "Allow configurable shell-executor command timeouts via action timeout fields, run_tutorial(..., command_timeout=30), and CLI --command-timeout while preserving 30s default.",
+    "nonGoals": [
+      "Changing _probe_shell read-probe defaults or standard/uribus executors"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Parse positive integer action timeout in _declared_step_commands, preserve declared timeout/expect_exit on per-step --cmd bindings, and fall back to command_timeout (default 30s).",
+      "components": [
+        {
+          "name": "cotutorial-shell-executor",
+          "paths": [
+            "src/cotutorial/runner.py",
+            "src/cotutorial/cli.py",
+            "tests/test_shell_executor.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "run_tutorial accepts command_timeout=30; CLI run and registry run accept --command-timeout"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket-122 commit to restore the fixed 30s timeout."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest tests/test_shell_executor.py tests/test_run_receipt.py tests/test_run_report_observed_output.py -q"
+        ],
+        "evidence": "Shell executor tests verify action timeout forwarding, per-step --cmd preservation, command_timeout override, invalid value fallback, and CLI argument parsing."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh --base origin/main --head HEAD"
+        ],
+        "evidence": "Managed governance gate passes GOV-PASS."
+      }
+    ]
+  }
+}
