@@ -197,9 +197,12 @@ def test_interactive_picker_and_cli_selection(tmp_path: Path, capsys) -> None:
         )
 
     with patch("cotutorial.browser_picker.list_recent_browser_tabs") as mock_list, patch(
-        "cotutorial.browser_picker.launch_vm_browser_with_cdp",
-        return_value={"status": "ready", "command": "chrome ..."},
-    ) as mock_launch, patch("cotutorial.browser_picker.discover_twinerd_targets", return_value={"targets": [{"target_id": "default", "novnc_url": "http://127.0.0.1:32869/vnc.html"}]}):
+        "cotutorial.browser_picker.resolve_live_twinerd_display",
+        return_value={"display": ":100", "ws_port": 32869, "geometry": "1024x768", "novnc_url": "http://127.0.0.1:32869/vnc.html"},
+    ), patch(
+        "cotutorial.browser_picker._launch_chrome_on_x11_display",
+        return_value={"status": "ready", "display": ":100", "cdp_url": "http://127.0.0.1:9224", "command": "chrome --ozone-platform=x11 ..."},
+    ) as mock_launch:
         mock_list.return_value = {
             "schema": "cotutorial.browser-tabs/v1",
             "browser_filter": "all",
@@ -215,18 +218,70 @@ def test_interactive_picker_and_cli_selection(tmp_path: Path, capsys) -> None:
         payload = json.loads(capsys.readouterr().out)
         assert payload["schema"] == "cotutorial.browser-tab-open/v1"
         assert payload["url"] == "https://ionos.example/console"
+        assert payload["display"] == ":100"
         assert payload["novnc_url"] == "http://127.0.0.1:32869/vnc.html"
         mock_launch.assert_called_once()
+
+
+def test_live_novnc_display_resolution_and_x11_chrome_env(monkeypatch, tmp_path: Path) -> None:
+    sample_ps = "\n".join(
+        [
+            "567887 Xtigervnc :128 -geometry 1024x768 -depth 24 -rfbport 37995 -localhost",
+            "568371 /home/tom/.local/bin/twinerd-bridge --listen 127.0.0.1:43667 --target 127.0.0.1:37995 --web /usr/share/novnc",
+            "1036847 Xtigervnc :100 -geometry 1024x768 -depth 24 -rfbport 58025 -localhost",
+            "1037098 /home/tom/.local/bin/twinerd-bridge --listen 127.0.0.1:32869 --target 127.0.0.1:58025 --web /usr/share/novnc",
+            "4408 Xtigervnc :98 -geometry 1600x900 -depth 24 -rfbport 5998 -localhost",
+            "4489 /home/tom/.local/bin/twinerd-bridge --listen 127.0.0.1:6098 --target 127.0.0.1:5998 --web /usr/share/novnc",
+        ]
+    )
+    live = browser_picker.discover_live_novnc_displays(ps_output=sample_ps)
+    assert [row["display"] for row in live] == [":98", ":100", ":128"]
+
+    # Matching workspace novnc_url picks :100 without spawning a new display
+    matched = browser_picker.resolve_live_twinerd_display(
+        novnc_url="http://127.0.0.1:32869/vnc.html?autoconnect=true&resize=scale",
+        ps_output=sample_ps,
+    )
+    assert matched["display"] == ":100"
+    assert matched["geometry"] == "1024x768"
+
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("WAYLAND_SOCKET", "wayland-0")
+    monkeypatch.setenv("XAUTHORITY", "/run/user/1000/.mutter-Xwaylandauth.ABC")
+    env = browser_picker._build_x11_chrome_env(":100")
+    assert env["DISPLAY"] == ":100"
+    assert env["XDG_SESSION_TYPE"] == "x11"
+    assert "WAYLAND_DISPLAY" not in env
+    assert "WAYLAND_SOCKET" not in env
+    assert "XAUTHORITY" not in env
+
+    planned = browser_picker._launch_chrome_on_x11_display(
+        url="https://front-cloudpanel.ionos.com/corevps/servers/abc/console",
+        display=":100",
+        profile_dir=tmp_path / "picker-display-100",
+        cdp_port=9225,
+        geometry="1024x768",
+        execute=False,
+    )
+    assert "--ozone-platform=x11" in planned["command"]
+    assert "--window-position=0,0" in planned["command"]
+    assert "--window-size=1024,768" in planned["command"]
+    assert planned["display"] == ":100"
 
 
 def test_workspace_server_browser_tabs_and_open_tab_routes() -> None:
     doc = render_workspace_html(csrf_token="csrf-abc", vm_name="default", novnc_url="http://127.0.0.1:32869/vnc.html")
     assert "browser-select" in doc
     assert "tab-select" in doc
+    assert "connectNoVnc()" in doc
     assert "/local/browser-tabs" in doc
     assert "/local/open-tab" in doc
 
-    state = WorkspaceAppState(vm_name="default", csrf_token="csrf-abc")
+    state = WorkspaceAppState(
+        vm_name="default",
+        novnc_url="http://127.0.0.1:32869/vnc.html?autoconnect=true&resize=scale",
+        csrf_token="csrf-abc",
+    )
     with patch("cotutorial.workspace_server.list_recent_browser_tabs", return_value={"schema": "cotutorial.browser-tabs/v1", "browsers": [], "tabs": [], "tabs_by_browser": {}}) as m_list:
         code, ctype, raw = dispatch_workspace_request(state, "GET", "/local/browser-tabs?browser=firefox&limit=10")
         assert code == 200 and ctype == "application/json"
@@ -239,7 +294,7 @@ def test_workspace_server_browser_tabs_and_open_tab_routes() -> None:
     bad_url, _, err_raw = dispatch_workspace_request(state, "POST", "/local/open-tab", {"url": "javascript:alert(1)"}, csrf_header="csrf-abc")
     assert bad_url == 400 and b"invalid_request" in err_raw
 
-    with patch("cotutorial.workspace_server.open_selected_tab_in_twinerd", return_value={"schema": "cotutorial.browser-tab-open/v1", "url": "https://ionos.example/console"}) as m_open:
+    with patch("cotutorial.workspace_server.open_selected_tab_in_twinerd", return_value={"schema": "cotutorial.browser-tab-open/v1", "url": "https://ionos.example/console", "novnc_url": state.novnc_url}) as m_open:
         ok_code, _, ok_raw = dispatch_workspace_request(
             state,
             "POST",
@@ -249,4 +304,13 @@ def test_workspace_server_browser_tabs_and_open_tab_routes() -> None:
         )
         assert ok_code == 200
         assert json.loads(ok_raw)["url"] == "https://ionos.example/console"
-        m_open.assert_called_once()
+        m_open.assert_called_once_with(
+            browser="firefox",
+            url="https://ionos.example/console",
+            vm="default",
+            display=None,
+            novnc_url="http://127.0.0.1:32869/vnc.html?autoconnect=true&resize=scale",
+            cdp_port=9224,
+            clone_domain=False,
+            execute=True,
+        )
