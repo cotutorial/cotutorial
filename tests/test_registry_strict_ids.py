@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from cotutorial import cli, runner
+from cotutorial import cli, redact_secrets, runner
 from cotutorial.portal_sync import _redact_command, _redact_obj
 
 
@@ -88,7 +88,16 @@ def test_bang_commands_keep_their_program_names() -> None:
 
 
 def test_bang_commands_still_redact_arguments() -> None:
-    key = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV1234567890"
+    key = "sk-proj-" + "ABCDEFGHIJKLMNOPQRSTUV1234567890"
     redacted = _redact_obj({"bang_commands": [f"curl -H 'X-API-Key: {key}' https://example.test"]})
     assert redacted["bang_commands"][0].startswith("curl")
     assert key not in redacted["bang_commands"][0]
+
+
+def test_redact_secrets_preserves_plesk_urls_and_slugs() -> None:
+    url = "https://user.cotutorial.com/?tab=plan&run=run_audit-plesk-fs-ulimit-20261213_8b746ff8&reuse=1#plan"
+    assert redact_secrets(url) == url
+    assert redact_secrets("plesk-keygen-api-vault --domain example.com") == "plesk-keygen-api-vault --domain example.com"
+    real_key = "sk-" + "proj1234567890abcdef"
+    assert redact_secrets(f"OPENAI_API_KEY={real_key}") == "OPENAI_API_KEY=[REDACTED:API_KEY]"
+    assert redact_secrets(f"Bearer {real_key}") == "Bearer [REDACTED:API_KEY]"

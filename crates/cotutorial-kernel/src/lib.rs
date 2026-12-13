@@ -129,6 +129,10 @@ pub fn redact_secrets_str(input: &str) -> String {
         while let Some(pos) = s[cursor..].find(prefix) {
             let abs = cursor + pos;
             let bytes = s.as_bytes();
+            if abs > 0 && (bytes[abs - 1].is_ascii_alphanumeric() || bytes[abs - 1] == b'_') {
+                cursor = abs + prefix.len();
+                continue;
+            }
             let mut end = abs + prefix.len();
             while end < bytes.len() && is_tok_char(bytes[end]) {
                 end += 1;
@@ -790,6 +794,18 @@ mod tests {
         assert!(out.contains("[REDACTED:GITHUB_TOKEN]"));
         assert!(out.contains("[REDACTED:PEM]"));
         assert!(!out.contains("1234567890abcdef"));
+    }
+
+    #[test]
+    fn redact_preserves_plesk_slugs_while_redacting_real_sk_keys() {
+        let safe = "https://user.cotutorial.com/?tab=plan&run=run_audit-plesk-fs-ulimit-20261213_8b746ff8&reuse=1#plan";
+        assert_eq!(redact_secrets_str(safe), safe);
+        assert_eq!(
+            redact_secrets_str("plesk-keygen-api-vault --domain example.com"),
+            "plesk-keygen-api-vault --domain example.com"
+        );
+        let secret_line = concat!("API_KEY=", "sk-", "proj1234567890abcdef");
+        assert_eq!(redact_secrets_str(secret_line), "API_KEY=[REDACTED:API_KEY]");
     }
 
     #[test]
