@@ -23,9 +23,18 @@ from cotutorial.secret_relay import (
     execute_seal_clipboard,
     list_recent_browser_tabs,
 )
-from cotutorial.portal_sync import execute_browser_scenario_cdp, list_local_runs, save_executed_run_to_portal
+from cotutorial.models import TutorialStep
+from cotutorial.portal_sync import _redact_obj, execute_browser_scenario_cdp, list_local_runs, save_executed_run_to_portal
+from cotutorial.runner import run_tutorial
 from cotutorial.tab_share import share_browser_tab_session
 from cotutorial.twinerd_bridge import discover_twinerd_targets
+from cotutorial.twinerd_executor import (
+    TabScopeViolationError,
+    bind_scoped_tab_session,
+    encode_twinerd_action_command,
+    execute_twinerd_step,
+    parse_cli_action_json,
+)
 
 _FORBIDDEN_CHAT_KEYS = (
     "password",
@@ -96,6 +105,15 @@ def render_workspace_html(*, csrf_token: str, vm_name: str = "default", novnc_ur
         <input id="share-users" type="text" placeholder="Odbiorcy (e-mail lub pa_..., po przecinku)">
         <select id="share-access" style="width:auto;"><option value="view">view (podgląd)</option><option value="interactive">interactive</option></select>
         <button type="button" onclick="shareSelectedTab()">Udostępnij w TellMesh -&gt; url.twinerd.com</button>
+      </div>
+      <div style="margin-top:8px;">
+        <label style="font-size:13px;display:block;margin-bottom:4px;">Scenariusz CDP + KVM dla wybranej zakładki (tylko domena tej karty; zero sekretów w odpowiedzi):</label>
+        <textarea id="tab-scenario-actions" rows="3" style="width:100%;font-family:monospace;font-size:12px;" placeholder='[{{"action":"wait_selector","selector":"main","timeout_ms":5000}},{{"action":"kvm_observe","reason":"Sprawdź stan strony"}}]'></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center;">
+          <input id="tab-scenario-target" type="text" placeholder="Opcjonalnie: URL lub template registry cotutorial.com" style="flex:1;min-width:220px;">
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:13px;"><input id="tab-scenario-dry-run" type="checkbox" style="width:auto;margin:0;"> dry-run</label>
+          <button type="button" onclick="runTabScenario()">Uruchom scenariusz CDP/KVM w tej karcie</button>
+        </div>
       </div>
     </div>
     <pre id="clone-out"></pre>
@@ -251,6 +269,36 @@ async function shareSelectedTab() {{
     vm_name: "{safe_vm}",
     novnc_url: novncInp ? novncInp.value : "",
     store_session: trChk ? Boolean(trChk.checked) : true
+  }});
+  document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
+}}
+async function runTabScenario() {{
+  const sel = document.getElementById("tab-select");
+  const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+  const targetVal = (document.getElementById("tab-scenario-target").value || "").trim();
+  if ((!opt || !opt.value) && !targetVal) {{ alert("Wybierz zakładkę lub podaj template cotutorial."); return; }}
+  const rawActions = (document.getElementById("tab-scenario-actions").value || "").trim();
+  let actions = [];
+  if (rawActions) {{
+    try {{
+      const parsed = JSON.parse(rawActions);
+      actions = Array.isArray(parsed) ? parsed : [parsed];
+    }} catch (err) {{
+      alert("Niepoprawny JSON akcji: " + err);
+      return;
+    }}
+  }}
+  const trChk = document.getElementById("transfer-session");
+  const dryChk = document.getElementById("tab-scenario-dry-run");
+  const d = await postLocal("/local/run-tab-scenario", {{
+    url: (opt && opt.value) || "",
+    browser: (opt && opt.dataset && opt.dataset.browser) || "auto",
+    tab_index: (opt && opt.dataset && opt.dataset.index) ? Number(opt.dataset.index) : null,
+    target: targetVal,
+    actions: actions,
+    transfer_session: trChk ? Boolean(trChk.checked) : true,
+    dry_run: dryChk ? Boolean(dryChk.checked) : false,
+    yes: true
   }});
   document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
 }}
@@ -591,6 +639,147 @@ def dispatch_workspace_request(
             return 400, "application/json", json.dumps({"ok": False, "error": "invalid_request", "message": redact_secrets(str(exc))}, ensure_ascii=False).encode("utf-8")
         status = 200 if res.get("status") in ("shared", "dry_run") else 502
         return status, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
+
+    if p == "/local/run-tab-scenario":
+        tab_url = str(payload.get("url") or payload.get("tab_url") or "").strip()
+        target = str(payload.get("target") or payload.get("template_id") or "").strip()
+        template_id = str(payload.get("template_id") or "").strip() or None
+        browser = str(payload.get("browser") or "auto")
+        tab_index = int(payload["tab_index"]) if payload.get("tab_index") not in (None, "") else None
+        vm_name = str(payload.get("vm_name") or state.vm_name)
+        novnc_url = str(payload.get("novnc_url") or state.novnc_url or "").strip() or None
+        connector = str(payload.get("connector") or "twinerd")
+        cdp_port = int(payload.get("cdp_port") or 0)
+        transfer_session = bool(payload.get("transfer_session", payload.get("store_session", True)))
+        dry_run = bool(payload.get("dry_run", False))
+        yes = bool(payload.get("yes", True))
+
+        if target:
+            try:
+                _tut, run = run_tutorial(
+                    target,
+                    template_id=template_id,
+                    dry_run=dry_run,
+                    yes=yes,
+                    executor="twinerd",
+                    tab_url=tab_url or None,
+                    tab_index=tab_index,
+                    browser=browser,
+                    novnc_url=novnc_url,
+                    transfer_session=transfer_session,
+                    vm=vm_name,
+                    connector=connector,
+                    cdp_port=cdp_port,
+                )
+            except TabScopeViolationError as exc:
+                return 403, "application/json", json.dumps({"ok": False, "error": "tab_scope_violation", "message": redact_secrets(str(exc))}, ensure_ascii=False).encode("utf-8")
+            except (ValueError, RuntimeError) as exc:
+                return 400, "application/json", json.dumps({"ok": False, "error": "invalid_request", "message": redact_secrets(str(exc))}, ensure_ascii=False).encode("utf-8")
+            status = 200 if run.overall_status in ("completed", "dry_run") else 502
+            return status, "application/json", json.dumps(
+                _redact_obj(
+                    {
+                        "ok": run.overall_status in ("completed", "dry_run"),
+                        "schema": "cotutorial.twinerd-tab-scenario/v1",
+                        "status": run.overall_status,
+                        "run_id": run.run_id,
+                        "step_results": run.step_results,
+                    }
+                ),
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+        if not tab_url:
+            return 400, "application/json", json.dumps({"ok": False, "error": "missing_tab_url", "message": "Provide `url` (or `target`/`template_id`)."}).encode("utf-8")
+
+        try:
+            tab_url = validate_open_tab_url(tab_url)
+        except ValueError as exc:
+            return 400, "application/json", json.dumps({"ok": False, "error": "invalid_tab_url", "message": redact_secrets(str(exc))}).encode("utf-8")
+        bound_host = (urllib.parse.urlparse(tab_url).hostname or "").strip().lower()
+
+        raw_actions = payload.get("actions")
+        if isinstance(raw_actions, str):
+            try:
+                decoded = json.loads(raw_actions)
+                raw_actions = decoded if isinstance(decoded, list) else [decoded]
+            except ValueError as exc:
+                return 400, "application/json", json.dumps({"ok": False, "error": "invalid_actions_json", "message": redact_secrets(str(exc))}).encode("utf-8")
+        if not isinstance(raw_actions, list) or not raw_actions:
+            return 400, "application/json", json.dumps({"ok": False, "error": "missing_actions", "message": "Provide non-empty `actions` list or `target`."}).encode("utf-8")
+
+        parsed_actions = []
+        try:
+            for item in raw_actions:
+                if isinstance(item, str):
+                    parsed_actions.append(parse_cli_action_json(item))
+                elif isinstance(item, dict) and str(item.get("action") or "").strip():
+                    parsed_actions.append(dict(item))
+                else:
+                    raise ValueError("Each action must be an object with non-empty 'action'.")
+        except ValueError as exc:
+            return 400, "application/json", json.dumps({"ok": False, "error": "invalid_action", "message": redact_secrets(str(exc))}).encode("utf-8")
+
+        if dry_run:
+            return 200, "application/json", json.dumps(
+                {
+                    "ok": True,
+                    "schema": "cotutorial.twinerd-tab-scenario/v1",
+                    "status": "dry_run",
+                    "bound_url": tab_url,
+                    "bound_host": bound_host,
+                    "action_count": len(parsed_actions),
+                    "actions": [{"index": i + 1, "action": str(a.get("action") or "")} for i, a in enumerate(parsed_actions)],
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+        if not yes:
+            return 409, "application/json", json.dumps(
+                {"ok": False, "error": "awaiting_human", "message": "Pass yes=true to execute scoped-tab actions."}
+            ).encode("utf-8")
+
+        try:
+            session = bind_scoped_tab_session(
+                tab_url=tab_url,
+                tab_index=tab_index,
+                browser=browser,
+                vm=vm_name,
+                novnc_url=novnc_url,
+                cdp_port=cdp_port,
+                transfer_session=transfer_session,
+                connector=connector,
+            )
+            step = TutorialStep(
+                id="tab-scenario-1",
+                title=str(payload.get("title") or "Scoped Tab Scenario"),
+                description=str(payload.get("description") or "Scoped CDP and KVM browser tab scenario."),
+                actor="machine",
+                kind="write",
+                bang_commands=[encode_twinerd_action_command(a) for a in parsed_actions],
+            )
+            step_res = execute_twinerd_step(step, session=session)
+        except TabScopeViolationError as exc:
+            return 403, "application/json", json.dumps({"ok": False, "error": "tab_scope_violation", "message": redact_secrets(str(exc))}, ensure_ascii=False).encode("utf-8")
+        except (ValueError, RuntimeError) as exc:
+            return 502, "application/json", json.dumps({"ok": False, "error": "twinerd_exec_failed", "message": redact_secrets(str(exc))}, ensure_ascii=False).encode("utf-8")
+
+        if step_res.get("error") == "tab_scope_violation":
+            status = 403
+        elif step_res.get("status") == "passed":
+            status = 200
+        else:
+            status = 502
+        return status, "application/json", json.dumps(
+            _redact_obj(
+                {
+                    "ok": step_res.get("status") == "passed",
+                    "schema": "cotutorial.twinerd-tab-scenario/v1",
+                    **step_res,
+                }
+            ),
+            ensure_ascii=False,
+        ).encode("utf-8")
 
     if p == "/local/chat":
         for bad in _FORBIDDEN_CHAT_KEYS:

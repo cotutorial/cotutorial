@@ -192,12 +192,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--contract-mandate", dest="contract_mandate", default="", help="Path to local uritime.contract-mandate/v1 JSON file")
     p_run.add_argument("--uribus-url", dest="uribus_url", default="", help="UriBus HTTP base URL to resolve --contract")
     p_run.add_argument("--contract-actor", dest="contract_actor", default="agent:cotutorial", help="Executing grantee principal for --contract checks")
-    p_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
+    p_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd"), default="standard")
     p_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                        help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
     p_run.add_argument("--cdp-port", type=int, default=9222)
+    p_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
+    p_run.add_argument("--tab", dest="tab_index", type=int, default=None, help="Bind --executor twinerd to Nth recent host browser tab")
+    p_run.add_argument("--browser", choices=("auto", "firefox", "chrome", "chromium", "brave"), default="auto",
+                       help="Host browser source for --tab / --executor twinerd session transfer")
+    p_run.add_argument("--novnc-url", dest="novnc_url", default=None, help="Target noVNC URL to bind X11 display for --executor twinerd")
+    p_run.add_argument("--no-transfer-session", dest="no_transfer_session", action="store_true",
+                       help="Disable automatic domain-scoped host browser cookie/sessionStorage transfer")
     p_run.add_argument("--twinerd", action="store_true", help="Attach Twinerd VM noVNC guide/demo execution")
     p_run.add_argument("--twinerd-mode", choices=("guide", "demo"), default="guide")
     p_run.add_argument("--vm", default="default")
@@ -468,11 +475,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--probe", dest="probe", action="append", default=[], metavar="STEP_ID=JSON",
                            help="Supply a read-step probe at run time (repeatable)")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
-    p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
+    p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd"), default="standard")
     p_reg_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                            help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_reg_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory")
+    p_reg_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
+    p_reg_run.add_argument("--tab", dest="tab_index", type=int, default=None, help="Bind --executor twinerd to Nth recent host browser tab")
+    p_reg_run.add_argument("--browser", choices=("auto", "firefox", "chrome", "chromium", "brave"), default="auto")
+    p_reg_run.add_argument("--novnc-url", dest="novnc_url", default=None, help="Target noVNC URL for --executor twinerd")
+    p_reg_run.add_argument("--no-transfer-session", dest="no_transfer_session", action="store_true")
+    p_reg_run.add_argument("--vm", default="default")
+    p_reg_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
+    p_reg_run.add_argument("--cdp-port", type=int, default=0)
     p_reg_run.add_argument("--save-portal", action="store_true")
     p_reg_run.add_argument("--api-base", default=DEFAULT_API_BASE)
     p_reg_run.add_argument("--json", action="store_true")
@@ -482,6 +497,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_save.add_argument("--title", required=True)
     p_reg_save.add_argument("--summary", default="")
     p_reg_save.add_argument("--cmd", action="append", default=[], help="Repeatable shell/URL step command")
+    p_reg_save.add_argument("--action", action="append", default=[],
+                            help="Repeatable JSON CDP/KVM action for --executor twinerd (encoded as twinerd-action)")
+    p_reg_save.add_argument("--tutorial-file", dest="tutorial_file", default=None,
+                            help="Load steps/actions from a cotutorial.tutorial/v1 JSON file")
+    p_reg_save.add_argument("--tab-url", dest="tab_url", default=None,
+                            help="Bind saved Twinerd scenario to this URL (adds initial navigate when needed)")
     p_reg_save.add_argument("--expect-exit", dest="expect_exit", type=int, default=None,
                             help="Exit code the saved command(s) must return (default 0; use 2 when a step pauses on a human gate)")
     p_reg_save.add_argument("--visibility", choices=("private", "shared"), default="private")
@@ -538,6 +559,19 @@ def _unused_allowlist_entries(tut, allowed) -> List[str]:
 def _registry_invocation_hint(target: str, tut, args) -> str:
     """Return the invocation that actually runs a saved registry task, flags included."""
     from cotutorial.runner import _declared_step_commands
+    from cotutorial.twinerd_executor import infer_tutorial_tab_url, parse_twinerd_step_actions
+
+    tw_actions = [a for step in tut.steps for a in parse_twinerd_step_actions(step)]
+    if tw_actions or getattr(args, "executor", "standard") == "twinerd":
+        tab_hint = getattr(args, "tab_url", None) or infer_tutorial_tab_url(tut.steps)
+        extra = f" --tab-url {shlex.quote(tab_hint)}" if tab_hint else ""
+        if getattr(args, "novnc_url", None):
+            extra += f" --novnc-url {shlex.quote(str(args.novnc_url))}"
+        if any(step.actor == "human" for step in tut.steps):
+            extra += " --human-done"
+        if getattr(args, "allow_shell_probes", False):
+            extra += " --allow-shell-probes"
+        return f"!cotutorial registry run {target} --executor twinerd{extra} --yes"
 
     commands = [entry["command"] for step in tut.steps for entry in _declared_step_commands(step)]
     if not commands:
@@ -767,6 +801,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     executor=args.executor, allowed_commands=tuple(args.cmd),
                     probe_overrides=tuple(args.probe),
                     command_timeout=args.command_timeout,
+                    tab_url=args.tab_url, tab_index=args.tab_index,
+                    browser=args.browser, novnc_url=args.novnc_url,
+                    transfer_session=not bool(args.no_transfer_session),
+                    vm=args.vm, connector=args.connector,
+                    cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else (args.cdp_port if args.executor == "twinerd" else 0)),
                 )
         else:
             tut, run = run_tutorial(
@@ -777,6 +816,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 executor=args.executor, allowed_commands=tuple(args.cmd),
                 probe_overrides=tuple(args.probe),
                 command_timeout=args.command_timeout,
+                tab_url=args.tab_url, tab_index=args.tab_index,
+                browser=args.browser, novnc_url=args.novnc_url,
+                transfer_session=not bool(args.no_transfer_session),
+                vm=args.vm, connector=args.connector,
+                cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else (args.cdp_port if args.executor == "twinerd" else 0)),
             )
         tw_res = None
         if args.twinerd:
@@ -1444,7 +1488,28 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
-            tut, run = run_tutorial(args.target, dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant_receipt, mark_human_done=args.human_done, human_steps=tuple(args.human_step), receipt_out=args.receipt_out, allow_shell_probes=args.allow_shell_probes, executor=args.executor, allowed_commands=tuple(args.cmd), probe_overrides=tuple(args.probe), command_timeout=args.command_timeout)
+            tut, run = run_tutorial(
+                args.target,
+                dry_run=args.dry_run,
+                yes=args.yes,
+                grant_receipt=args.grant_receipt,
+                mark_human_done=args.human_done,
+                human_steps=tuple(args.human_step),
+                receipt_out=args.receipt_out,
+                allow_shell_probes=args.allow_shell_probes,
+                executor=args.executor,
+                allowed_commands=tuple(args.cmd),
+                probe_overrides=tuple(args.probe),
+                command_timeout=args.command_timeout,
+                tab_url=args.tab_url,
+                tab_index=args.tab_index,
+                browser=args.browser,
+                novnc_url=args.novnc_url,
+                transfer_session=not bool(args.no_transfer_session),
+                vm=args.vm,
+                connector=args.connector,
+                cdp_port=args.cdp_port,
+            )
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
@@ -1455,15 +1520,54 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         if args.reg_command == "save":
-            steps = [
-                {
-                    "id": f"step-{i + 1}",
-                    "title": f"Step {i + 1}",
-                    "command": c,
-                    **({"expect_exit": args.expect_exit} if args.expect_exit is not None else {}),
-                }
-                for i, c in enumerate(args.cmd or ["cotutorial doctor --json"])
-            ]
+            from cotutorial.twinerd_executor import encode_twinerd_action_command, parse_cli_action_json
+
+            steps: List[Dict[str, Any]] = []
+            if args.tutorial_file:
+                tut_doc = json.loads(Path(args.tutorial_file).read_text(encoding="utf-8"))
+                for idx, raw_step in enumerate(tut_doc.get("steps") or []):
+                    if not isinstance(raw_step, dict):
+                        continue
+                    s_actions = [a for a in (raw_step.get("actions") or []) if isinstance(a, dict)]
+                    bangs: List[str] = list(raw_step.get("bang_commands") or [])
+                    cmd_val = str(raw_step.get("command") or "")
+                    for act_item in s_actions:
+                        if act_item.get("action"):
+                            bangs.append(encode_twinerd_action_command(act_item))
+                    if not cmd_val and bangs:
+                        cmd_val = bangs[0]
+                    step_payload: Dict[str, Any] = {
+                        "id": str(raw_step.get("id") or f"step-{idx + 1}"),
+                        "title": str(raw_step.get("title") or f"Step {idx + 1}"),
+                        "actor": str(raw_step.get("actor") or "machine"),
+                        "description": str(raw_step.get("description") or ""),
+                    }
+                    if cmd_val:
+                        step_payload["command"] = cmd_val
+                    if bangs:
+                        step_payload["bang_commands"] = bangs
+                    if raw_step.get("bang_links"):
+                        step_payload["bang_links"] = list(raw_step["bang_links"])
+                    if args.tab_url and idx == 0 and not step_payload.get("bang_links"):
+                        step_payload["bang_links"] = [str(args.tab_url)]
+                    steps.append(step_payload)
+            else:
+                encoded_actions = [encode_twinerd_action_command(parse_cli_action_json(a)) for a in (args.action or [])]
+                if args.tab_url and not any('"action":"navigate"' in a or '"action": "navigate"' in a for a in encoded_actions) and encoded_actions:
+                    encoded_actions.insert(0, encode_twinerd_action_command({"action": "navigate", "url": str(args.tab_url)}))
+                all_cmds = list(args.cmd or []) + encoded_actions
+                if not all_cmds:
+                    all_cmds = ["cotutorial doctor --json"]
+                for i, c in enumerate(all_cmds):
+                    st_item: Dict[str, Any] = {
+                        "id": f"step-{i + 1}",
+                        "title": f"Step {i + 1}",
+                        "command": c,
+                        **({"expect_exit": args.expect_exit} if args.expect_exit is not None else {}),
+                    }
+                    if args.tab_url and i == 0:
+                        st_item["bang_links"] = [str(args.tab_url)]
+                    steps.append(st_item)
             saved = save_user_registry_tutorial(
                 {"id": args.id, "title": args.title, "summary": args.summary or args.title, "steps": steps},
                 visibility=args.visibility,
