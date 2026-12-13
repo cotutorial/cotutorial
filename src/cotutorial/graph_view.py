@@ -448,27 +448,74 @@ def render_png_to_canvas(
 
 
 def capture_live_cdp_preview(ws_url: str, *, timeout: float = 1.5) -> Dict[str, Any]:
-    """Capture a transient in-memory viewport screenshot + URL/title over CDP; never raises or writes disk."""
+    """Capture a transient in-memory viewport screenshot + DOM semantic layout + URL/title over CDP; never persists."""
     import base64
 
     try:
+        from cotutorial.screen_ocr import normalize_ui_elements
         from cotutorial.twinerd_executor import _cdp_rpc_session, _eval_value
 
+        _dom_js = (
+            "(() => {"
+            "const vw = Number(window.innerWidth||0), vh = Number(window.innerHeight||0);"
+            "const els = []; const seen = new Set();"
+            "const sel = 'h1,h2,h3,h4,nav button,nav a,[role=\"tab\"],button,[role=\"button\"],input,select,textarea,label,[role=\"status\"],[role=\"alert\"],.alert,#dn-msg,legend,th,strong,a';"
+            "for (const node of document.querySelectorAll(sel)) {"
+            "  if (els.length >= 64) break;"
+            "  const st = window.getComputedStyle(node);"
+            "  if (!st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;"
+            "  const r = node.getBoundingClientRect();"
+            "  if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.right < 0 || (vw > 0 && r.left > vw) || (vh > 0 && r.top > vh)) continue;"
+            "  const tag = (node.tagName || '').toLowerCase();"
+            "  const rAttr = (node.getAttribute('role') || '').toLowerCase();"
+            "  const cls = String(node.className || '').toLowerCase();"
+            "  let role = 'text';"
+            "  if (tag === 'h1') role = 'h1';"
+            "  else if (tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'legend') role = 'h2';"
+            "  else if (rAttr === 'tab' || node.closest('nav') && (tag === 'button' || tag === 'a') || cls.includes('tab')) role = 'tab';"
+            "  else if (tag === 'button' || rAttr === 'button' || cls.includes('btn')) role = 'button';"
+            "  else if (tag === 'select') role = 'select';"
+            "  else if (tag === 'input' || tag === 'textarea') role = 'input';"
+            "  else if (rAttr === 'status' || rAttr === 'alert' || cls.includes('alert') || node.id === 'dn-msg') role = 'status';"
+            "  else if (tag === 'a') role = 'link';"
+            "  else if (tag === 'label' || tag === 'th') role = 'label';"
+            "  let txt = '';"
+            "  if (role === 'input' || role === 'select') {"
+            "    const itype = String(node.getAttribute('type') || '').toLowerCase();"
+            "    const nm = String(node.getAttribute('name') || node.id || '').toLowerCase();"
+            "    const isSecret = itype === 'password' || /token|secret|pass|cookie|auth|key/.test(nm);"
+            "    if (tag === 'select') { const opt = node.options && node.selectedIndex >= 0 ? node.options[node.selectedIndex] : null; txt = (opt && opt.text) || node.getAttribute('name') || ''; }"
+            "    else { const v = isSecret ? (node.value ? '***' : '') : String(node.value || ''); txt = v || String(node.getAttribute('placeholder') || node.getAttribute('aria-label') || node.getAttribute('name') || ''); }"
+            "  } else {"
+            "    txt = String(node.innerText || node.textContent || node.getAttribute('aria-label') || '');"
+            "  }"
+            "  txt = txt.replace(/\\s+/g, ' ').trim().slice(0, 96);"
+            "  if (!txt) continue;"
+            "  const key = role + '|' + Math.round(r.left/4) + '|' + Math.round(r.top/4) + '|' + txt;"
+            "  if (seen.has(key)) continue; seen.add(key);"
+            "  const active = node === document.activeElement || node.getAttribute('aria-selected') === 'true' || cls.includes('active');"
+            "  const fpx = parseFloat(st.fontSize || '14') || 14;"
+            "  const bold = (parseInt(st.fontWeight || '400', 10) || 400) >= 600;"
+            "  els.push({role, text: txt, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), font_px: fpx, bold, active});"
+            "}"
+            "return {href: String(location.href||''), title: String(document.title||''), vw, vh, els};"
+            "})()"
+        )
+
         def _grab(rpc: Any) -> Dict[str, Any]:
-            info = _eval_value(
-                rpc,
-                "({href: String(location.href||''), title: String(document.title||''), "
-                "vw: Number(window.innerWidth||0), vh: Number(window.innerHeight||0)})",
-            ) or {}
+            info = _eval_value(rpc, _dom_js) or {}
             shot = rpc("Page.captureScreenshot", {"format": "png", "fromSurface": True})
             b64 = str((shot.get("result") or {}).get("data") or "")
             raw = base64.b64decode(b64) if b64 else b""
             vw = int(info.get("vw") or 0)
             vh = int(info.get("vh") or 0)
+            s_wh = (vw, vh) if (vw > 0 and vh > 0) else None
+            dom_elements = normalize_ui_elements(info.get("els") or [], screen_wh=s_wh)
             return {
                 "url": str(info.get("href") or ""),
                 "title": str(info.get("title") or ""),
-                "screen_wh": (vw, vh) if (vw > 0 and vh > 0) else None,
+                "screen_wh": s_wh,
+                "dom_elements": dom_elements if dom_elements else None,
                 "png_bytes": raw if raw else None,
             }
 
@@ -689,6 +736,9 @@ def extract_gui_screen_state(
         "drag_end_xy": drag_end_xy,
         "screen_wh": g.get("screen_wh"),
         "png_bytes": g.get("png_bytes"),
+        "dom_elements": g.get("dom_elements"),
+        "ocr_elements": g.get("ocr_elements"),
+        "gui_mode": str(g.get("gui_mode") or os.environ.get("COTUTORIAL_GUI_MODE") or "semantic").strip().lower(),
         "frame_bytes": frame_bytes,
         "frame_sha256": frame_sha,
     }
@@ -704,13 +754,23 @@ def render_gui_preview_panel(
     gui_state: Optional[Dict[str, Any]] = None,
     use_ansi: bool = False,
 ) -> List[str]:
-    """Render the bottom-right pseudo-graphical GUI monitor (PNG mosaic, KVM 2D crosshair, or DOM wireframe)."""
+    """Render the bottom-right GUI monitor (`semantic` DOM+OCR layout, `ocr`, `pixels`, or `wireframe`)."""
+    from cotutorial.screen_ocr import (
+        extract_ocr_ui_elements,
+        fuse_dom_and_ocr_elements,
+        normalize_ui_elements,
+        render_semantic_screen,
+    )
+
     w = max(26, width)
     inner_w = w - 2
     total_h = max(8, height)
     inner_rows_budget = max(4, total_h - 3)  # top border + N canvas rows + status bar + bottom border
 
     state = extract_gui_screen_state(tutorial, step_results, active_step_id=active_step_id, gui_state=gui_state)
+    gui_mode = state.get("gui_mode") or "semantic"
+    if gui_mode not in ("semantic", "ocr", "pixels", "wireframe"):
+        gui_mode = "semantic"
     link_url = state["share_url"] or state["novnc_url"]
     has_link_row = bool(link_url) and inner_rows_budget >= 4
     canvas_rows_budget = (inner_rows_budget - 1) if has_link_row else inner_rows_budget
@@ -724,10 +784,50 @@ def render_gui_preview_panel(
         top_border = _clip_line(top_border[:-1], w - 1) + "┐"
 
     canvas: List[str] = []
+    engine_tag = ""
     png_bytes = state.get("png_bytes")
-    if isinstance(png_bytes, (bytes, bytearray)) and bytes(png_bytes):
+    raw_png = bytes(png_bytes) if isinstance(png_bytes, (bytes, bytearray)) and bytes(png_bytes) else b""
+
+    if gui_mode in ("semantic", "ocr"):
+        dom_els = normalize_ui_elements(state.get("dom_elements"), screen_wh=state.get("screen_wh")) if gui_mode == "semantic" else []
+        ocr_els = normalize_ui_elements(state.get("ocr_elements"), screen_wh=state.get("screen_wh"))
+        ocr_meta: Dict[str, Any] = {}
+        eff_elements = list(dom_els)
+        if gui_mode == "semantic" and len(dom_els) >= 3:
+            engine_tag = f"DOM:{len(dom_els)}"
+            if ocr_els:
+                eff_elements = fuse_dom_and_ocr_elements(dom_els, ocr_els)
+        else:
+            if not ocr_els and raw_png:
+                ocr_meta = extract_ocr_ui_elements(raw_png, screen_wh=state.get("screen_wh"))
+                ocr_els = list(ocr_meta.get("elements") or [])
+            if ocr_els or eff_elements:
+                eff_elements = fuse_dom_and_ocr_elements(eff_elements, ocr_els)
+                if dom_els and ocr_els:
+                    engine_tag = f"DOM+OCR:{len(eff_elements)}"
+                elif ocr_els:
+                    src_eng = str(ocr_meta.get("engine") or "OCR")
+                    engine_tag = f"{src_eng}:{len(eff_elements)}"
+                else:
+                    engine_tag = f"DOM:{len(eff_elements)}"
+        if eff_elements:
+            sem_wh = state.get("screen_wh") or ocr_meta.get("screen_wh")
+            rendered_sem = render_semantic_screen(
+                eff_elements,
+                cols=inner_w,
+                rows=canvas_rows_budget,
+                screen_wh=sem_wh,
+                active_selector=state.get("selector") or "",
+                active_contains=state.get("contains") or "",
+                cursor_xy=state.get("cursor_xy"),
+                use_ansi=use_ansi,
+            )
+            if rendered_sem:
+                canvas = rendered_sem
+
+    if not canvas and gui_mode != "wireframe" and raw_png:
         rendered = render_png_to_canvas(
-            bytes(png_bytes),
+            raw_png,
             cols=inner_w,
             rows=canvas_rows_budget,
             use_ansi=use_ansi,
@@ -736,6 +836,7 @@ def render_gui_preview_panel(
         )
         if rendered:
             canvas = rendered
+            engine_tag = "PIXELS"
 
     if not canvas and state.get("cursor_xy") is not None and state["action"] in ("kvm_click", "desktop_click", "kvm_drag", "desktop_drag"):
         # 2D coordinate crosshair mini-screen for X11/KVM pointer actions.
@@ -837,7 +938,8 @@ def render_gui_preview_panel(
             link_cell = f"{_CYAN}{link_cell}{_RESET}"
         lines.append(f"│{link_cell}│")
 
-    status_txt = f"{glyph} {action} [{status}] | {state['display']} | {state['step_id']}"
+    tag_part = f" | {engine_tag}" if engine_tag else ""
+    status_txt = f"{glyph} {action} [{status}] | {state['display']}{tag_part} | {state['step_id']}"
     status_cell = _style_status(_pad_right(status_txt, inner_w), status, use_ansi=use_ansi, bold=(status in ("running", "failed")))
     lines.append(f"│{status_cell}│")
     lines.append("└" + ("─" * inner_w) + "┘")
@@ -1321,6 +1423,7 @@ class SplitGraphLiveRenderer:
         graph_ratio: float = 0.40,
         use_ansi: Optional[bool] = None,
         gui_enabled: bool = False,
+        gui_mode: Optional[str] = None,
     ) -> None:
         self.stream: TextIO = stream if stream is not None else sys.stdout
         self.total_width = total_width
@@ -1337,6 +1440,8 @@ class SplitGraphLiveRenderer:
         self.last_tutorial: Optional[Dict[str, Any]] = None
         self.last_step_results: Dict[str, Dict[str, Any]] = {}
         self.gui_state: Dict[str, Any] = {"enabled": bool(gui_enabled)}
+        if gui_mode:
+            self.gui_state["gui_mode"] = gui_mode
         self._prev_sigwinch: Any = None
         self._sigwinch_installed: bool = False
         self._painting: bool = False
@@ -1344,6 +1449,10 @@ class SplitGraphLiveRenderer:
         self._cursor_hidden: bool = False
 
     def _merge_gui_event(self, event: Dict[str, Any]) -> None:
+        if isinstance(event.get("gui_preview"), dict):
+            # Replace page-specific transient DOM/OCR snapshot whenever a fresh frame arrives.
+            self.gui_state["dom_elements"] = event["gui_preview"].get("dom_elements")
+            self.gui_state.pop("ocr_elements", None)
         for key in ("gui_context", "gui_preview"):
             chunk = event.get(key)
             if isinstance(chunk, dict):

@@ -1,0 +1,97 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-133",
+  "summary": "Add OCR and DOM semantic ASCII UI screen renderer for --graph GUI preview",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-133/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/graph_view.py",
+    "src/cotutorial/screen_ocr.py",
+    "tests/test_graph_view.py",
+    "tests/test_screen_ocr.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1e8eb60b01dca7ef7cefbcff7ed8cc15430cfa5d",
+    "targetBranch": "main",
+    "outcome": "Replace low-res pixelated PNG blocks in cotutorial -g GUI SCREEN with an intelligent spatial typographic ASCII/TUI page renderer backed by live CDP DOM semantic extraction + Tesseract/IMGL OCR.",
+    "nonGoals": [
+      "Adding heavy Python ML/CV runtime dependencies like easyocr or torch",
+      "Persisting raw screenshots, DOM elements, or OCR text into run JSON receipts"
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 45,
+    "budgets": {
+      "maxImplementationFiles": 7,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Extract visible semantic DOM elements over CDP with secret redaction, augment/fallback with SHA-256 cached Tesseract TSV (auto pol+eng, <=1024px downscale, dark auto-invert) or optional imgl bridge, and render spatially aligned headings, tabs, buttons, inputs, links, and status banners on a collision-free grid (--gui-mode semantic|ocr|pixels|wireframe).",
+      "components": [
+        {
+          "name": "semantic-ocr-renderer",
+          "paths": [
+            "src/cotutorial/screen_ocr.py",
+            "tests/test_screen_ocr.py"
+          ]
+        },
+        {
+          "name": "graph-gui-cli-wiring",
+          "paths": [
+            "src/cotutorial/graph_view.py",
+            "src/cotutorial/cli.py",
+            "tests/test_graph_view.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Optional --gui-mode semantic|ocr|pixels|wireframe flag on run and registry run; escape 60%%/40%% in argparse help strings."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": [
+          "loading",
+          "empty",
+          "error",
+          "success"
+        ],
+        "evidence": [
+          "tests/test_screen_ocr.py",
+          "tests/test_graph_view.py"
+        ]
+      },
+      "rollback": "Revert ticket-133 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_screen_ocr.py tests/test_graph_view.py -q",
+          "PYTHONPATH=src pytest -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "screen_ocr + graph_view tests, full pytest suite, and governance-check pass cleanly."
+      }
+    ]
+  }
+}

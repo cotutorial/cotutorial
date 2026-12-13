@@ -218,6 +218,16 @@ def test_cli_graph_flags_for_plan_run_and_registry_run(
     tut_path = tmp_path / "dag.json"
     tut_path.write_text(json.dumps(_branching_tutorial_dict()), encoding="utf-8")
 
+    # 0. Subcommand --help formatting works cleanly without argparse % interpolation errors.
+    for help_argv in (["plan", "--help"], ["verify", "--help"], ["run", "--help"], ["registry", "run", "--help"]):
+        with pytest.raises(SystemExit) as exc_info:
+            main(help_argv)
+        assert exc_info.value.code == 0
+        out_help = capsys.readouterr().out
+        if help_argv[0] in ("run", "registry"):
+            assert "--share-twinerd" in out_help
+            assert "--gui-mode" in out_help
+
     # 1. cotutorial plan -g
     rc_plan = main(["plan", str(tut_path), "-g"])
     assert rc_plan == 0
@@ -605,3 +615,45 @@ def test_live_renderer_handles_sigwinch_resize_cleanly(monkeypatch: pytest.Monke
     )
     assert len(png_panel) == 12
     assert any("Share: https://share.twinerd.com/s/tbs_0123456789abcdef01" in row for row in png_panel)
+
+    # Semantic DOM+OCR rendering produces readable typography & widgets instead of block pixels,
+    # while explicit --gui-mode pixels / wireframe keep working on demand.
+    dom_elements = [
+        {"role": "h1", "text": "digitname.com", "x": 30, "y": 16, "w": 260, "h": 34, "font_px": 26, "bold": True},
+        {"role": "tab", "text": "Firmy", "x": 30, "y": 68, "w": 80, "h": 24, "active": False},
+        {"role": "tab", "text": "Źródła i API", "x": 160, "y": 68, "w": 130, "h": 24, "active": True},
+        {"role": "input", "text": "5260250995", "x": 30, "y": 120, "w": 220, "h": 28},
+        {"role": "button", "text": "Importuj CSV", "x": 320, "y": 120, "w": 140, "h": 28, "bold": True},
+        {"role": "status", "text": "Zaimportowano 2 rekordy", "x": 30, "y": 190, "w": 300, "h": 22},
+    ]
+    sem_panel = render_gui_preview_panel(
+        tut,
+        {},
+        width=68,
+        height=14,
+        gui_state={
+            "enabled": True,
+            "display": ":100",
+            "url": "https://digitname.com/",
+            "screen_wh": (1000, 600),
+            "dom_elements": dom_elements,
+            "png_bytes": _make_test_png_rgb(48, 24),
+        },
+        use_ansi=False,
+    )
+    sem_joined = "\n".join(sem_panel)
+    assert "DIGITNAME.COM" in sem_joined
+    assert "▐● Źródła i API▌" in sem_joined
+    assert "[Importuj CSV]" in sem_joined
+    assert "DOM:6" in sem_joined
+    assert "▀" not in sem_joined and "░" not in sem_joined
+
+    pix_panel = render_gui_preview_panel(
+        tut,
+        {},
+        width=68,
+        height=14,
+        gui_state={"enabled": True, "display": ":100", "gui_mode": "pixels", "dom_elements": dom_elements, "png_bytes": _make_test_png_rgb(48, 24)},
+        use_ansi=False,
+    )
+    assert "PIXELS" in "\n".join(pix_panel) and "DIGITNAME.COM" not in "\n".join(pix_panel)
