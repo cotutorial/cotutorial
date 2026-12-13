@@ -1,0 +1,72 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-128",
+  "summary": "Match twinerd-mcp KVM schemas (client_id, key, button int, desktop_wait) and surface KVM error diagnostics",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-128/**",
+    "src/cotutorial/twinerd_executor.py",
+    "tests/test_twinerd_tab_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "00a5b6042f75be43b5d0bfe02614acecda033deb",
+    "targetBranch": "main",
+    "outcome": "Align execute_kvm_tab_action calls with live twinerd-mcp schemas (client_id matching control_acquire, key parameter on keyboard_press, integer button on click/drag, seconds on desktop_wait) and propagate KVM errors.",
+    "nonGoals": [
+      "Changing twinerd-mcp server schemas"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Normalize mouse buttons, keyboard key param, matching client_id, and redacted MCP error reporting inside execute_kvm_tab_action.",
+      "components": [
+        {
+          "name": "twinerd-kvm-mcp-params",
+          "paths": [
+            "src/cotutorial/twinerd_executor.py",
+            "tests/test_twinerd_tab_executor.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert ticket-128 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_twinerd_tab_executor.py -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Unit test + live 16/16 CDP+KVM run on digitname.com/public."
+      }
+    ]
+  }
+}

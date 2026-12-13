@@ -822,10 +822,30 @@ def execute_kvm_tab_action(
         assert client is not None
         return client.call_tool(tool, args)
 
+    def _parse_mouse_button(raw: Any) -> int:
+        if isinstance(raw, int) and raw in (1, 2, 3):
+            return raw
+        text = str(raw or "").strip().lower()
+        return {"1": 1, "left": 1, "2": 2, "middle": 2, "3": 3, "right": 3}.get(text, 1)
+
+    def _kvm_outcome(action_name: str, res: Dict[str, Any], result_payload: Dict[str, Any]) -> Dict[str, Any]:
+        is_err = bool(res.get("isError"))
+        out: Dict[str, Any] = {
+            "action": action_name,
+            "status": "failed" if is_err else "passed",
+            "result": result_payload,
+        }
+        if is_err:
+            texts = res.get("texts") or []
+            raw_err = str(texts[0] if texts else (res.get("data") or "mcp_error"))
+            out["error"] = redact_text_or_empty(raw_err[:200])
+        return out
+
+    kvm_client_id = "cotutorial-twinerd-tab"
     try:
         if own_client and client is not None:
             client.connect()
-        _call("control_acquire", {"target_id": session.vm, "client_id": "cotutorial-twinerd-tab", "timeout": 120})
+        _call("control_acquire", {"target_id": session.vm, "client_id": kvm_client_id, "timeout": 120})
         control_held = True
 
         if act in ("kvm_observe", "desktop_observe"):
@@ -833,45 +853,50 @@ def execute_kvm_tab_action(
             imgs = obs.get("images") or []
             b64 = str(imgs[0].get("data") or "") if imgs and isinstance(imgs[0], dict) else ""
             digest = hashlib.sha256(b64.encode("ascii")).hexdigest() if b64 else ""
-            return {
-                "action": "kvm_observe",
-                "status": "failed" if obs.get("isError") else "passed",
-                "result": {"images": len(imgs), "bytes": len(b64), "sha256": digest},
-            }
+            return _kvm_outcome("kvm_observe", obs, {"images": len(imgs), "bytes": len(b64), "sha256": digest})
 
         if act in ("kvm_click", "desktop_click"):
+            btn = _parse_mouse_button(action.get("button"))
+            x_val = int(action.get("x") or 0)
+            y_val = int(action.get("y") or 0)
             res = _call(
                 "desktop_click",
                 {
                     "target_id": session.vm,
-                    "x": int(action.get("x") or 0),
-                    "y": int(action.get("y") or 0),
-                    "button": str(action.get("button") or "left"),
+                    "client_id": kvm_client_id,
+                    "x": x_val,
+                    "y": y_val,
+                    "button": btn,
+                    "double_click": bool(action.get("double_click", False)),
                 },
             )
-            return {"action": "kvm_click", "status": "failed" if res.get("isError") else "passed", "result": {"x": int(action.get("x") or 0), "y": int(action.get("y") or 0)}}
+            return _kvm_outcome("kvm_click", res, {"x": x_val, "y": y_val, "button": btn})
 
         if act in ("kvm_drag", "desktop_drag"):
+            btn = _parse_mouse_button(action.get("button"))
             args = {
                 "target_id": session.vm,
+                "client_id": kvm_client_id,
                 "start_x": int(action.get("start_x") or 0),
                 "start_y": int(action.get("start_y") or 0),
                 "end_x": int(action.get("end_x") or 0),
                 "end_y": int(action.get("end_y") or 0),
+                "button": btn,
             }
             res = _call("desktop_drag", args)
-            return {"action": "kvm_drag", "status": "failed" if res.get("isError") else "passed", "result": {"from": [args["start_x"], args["start_y"]], "to": [args["end_x"], args["end_y"]]}}
+            return _kvm_outcome("kvm_drag", res, {"from": [args["start_x"], args["start_y"]], "to": [args["end_x"], args["end_y"]]})
 
         if act in ("kvm_scroll", "desktop_scroll"):
             args = {
                 "target_id": session.vm,
+                "client_id": kvm_client_id,
                 "x": int(action.get("x") or 0),
                 "y": int(action.get("y") or 0),
                 "direction": str(action.get("direction") or "down"),
                 "amount": int(action.get("amount") or 3),
             }
             res = _call("desktop_scroll", args)
-            return {"action": "kvm_scroll", "status": "failed" if res.get("isError") else "passed", "result": {"direction": args["direction"], "amount": args["amount"]}}
+            return _kvm_outcome("kvm_scroll", res, {"direction": args["direction"], "amount": args["amount"]})
 
         if act in ("kvm_type", "text_insert"):
             source = "inline"
@@ -884,22 +909,18 @@ def execute_kvm_tab_action(
                 source = "lockerless"
             else:
                 txt = str(action.get("text") or action.get("value") or "")
-            res = _call("text_insert", {"target_id": session.vm, "text": txt})
-            return {
-                "action": "kvm_type",
-                "status": "failed" if res.get("isError") else "passed",
-                "result": {"text_length": len(txt), "redacted": True, "source": source},
-            }
+            res = _call("text_insert", {"target_id": session.vm, "client_id": kvm_client_id, "text": txt})
+            return _kvm_outcome("kvm_type", res, {"text_length": len(txt), "redacted": True, "source": source})
 
         if act in ("kvm_key", "keyboard_press"):
-            combo = str(action.get("combo") or action.get("key") or "Return")
-            res = _call("keyboard_press", {"target_id": session.vm, "combo": combo})
-            return {"action": "kvm_key", "status": "failed" if res.get("isError") else "passed", "result": {"combo": combo}}
+            key_str = str(action.get("key") or action.get("combo") or "Return")
+            res = _call("keyboard_press", {"target_id": session.vm, "client_id": kvm_client_id, "key": key_str})
+            return _kvm_outcome("kvm_key", res, {"key": key_str})
 
         if act in ("kvm_wait", "desktop_wait"):
             secs = max(0.1, min(30.0, float(action.get("seconds") or 1.0)))
-            res = _call("desktop_wait", {"target_id": session.vm, "seconds": secs})
-            return {"action": "kvm_wait", "status": "failed" if res.get("isError") else "passed", "result": {"seconds": secs}}
+            res = _call("desktop_wait", {"seconds": secs})
+            return _kvm_outcome("kvm_wait", res, {"seconds": secs})
 
         # kvm_plan: observe screen + plan via OQLLM vision/POA and run non-human actions
         obs = _call("desktop_observe", {"target_id": session.vm})
