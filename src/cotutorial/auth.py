@@ -328,7 +328,19 @@ def verify_twinerd_grant(
         raise
 
 
-def build_tellmesh_permission_url(uri: str, *, effect: str = "exec", reason: str = "") -> str:
+def build_tellmesh_permission_url(
+    uri: str,
+    *,
+    effect: str = "exec",
+    reason: str = "",
+    request_id: Optional[str] = None,
+    mode: Optional[str] = None,
+) -> str:
+    if request_id:
+        query: Dict[str, str] = {"request": str(request_id).strip()}
+        if mode:
+            query["mode"] = str(mode).strip()
+        return f"https://tellmesh.com/login/permissions.html?{urllib.parse.urlencode(query)}"
     params = urllib.parse.urlencode({"pregrant_uri": uri, "effect": effect, "reason": reason[:200]})
     return f"https://tellmesh.com/login/permissions.html?{params}"
 

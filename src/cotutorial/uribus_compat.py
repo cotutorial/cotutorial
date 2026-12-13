@@ -34,6 +34,7 @@ def build_cotutorial_record(
     stage: str | None = None,
     log_type: str | None = None,
     metadata: dict[str, Any] | None = None,
+    custody: dict[str, Any] | None = None,
     actor: str = "cotutorial",
     anchor: str | None = None,
     at_us: int | None = None,
@@ -41,7 +42,7 @@ def build_cotutorial_record(
     redact: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
     """Build a cotutorial-compatible v2 record through the shared builder."""
-    return _shared_build_record(
+    rec = _shared_build_record(
         schema=LEGACY_RECORD_SCHEMA,
         kind=kind,
         uri=uri,
@@ -62,3 +63,15 @@ def build_cotutorial_record(
         event_id=event_id,
         redact=redact,
     )
+    if isinstance(custody, dict):
+        commissioned_by = str(custody.get("commissioned_by") or actor).strip() or actor
+        executed_by = str(custody.get("executed_by") or actor).strip() or actor
+        norm_custody = {
+            "commissioned_by": commissioned_by,
+            "delegation_chain": [str(x).strip() for x in (custody.get("delegation_chain") or ()) if str(x).strip()],
+            "executed_by": executed_by,
+            "recipients": [str(x).strip() for x in (custody.get("recipients") or ()) if str(x).strip()],
+        }
+        rec["custody"] = norm_custody
+        rec["owner_principal"] = commissioned_by
+    return rec

@@ -1,0 +1,90 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-112",
+  "summary": "feat(cotutorial): emit HiL actor timeline, deployed status, and TellMesh decision links",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-112/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/auth.py",
+    "src/cotutorial/hil_runtime.py",
+    "src/cotutorial/uribus_compat.py",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_hil_actor_timeline.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "75fe95ebfd06e83a1e0b735286068b658c6f85cd",
+    "targetBranch": "main",
+    "outcome": "Support TellMesh dec_<16hex> approve-and-execute links, custody-carrying UriBus records, fail-closed post-grant HiL execution, and per-actor hil_timeline projection across Cotutorial runs.",
+    "nonGoals": [
+      "Do not bypass TellMesh receipt verification, allowlist checks, or root privilege boundaries."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Implement HiL request/execution/timeline helpers in hil_runtime.py using auth.verify_grant_receipt and uribus_compat.build_cotutorial_record, with native-vs-v2 urtlog status adaptation.",
+      "components": [
+        {
+          "name": "cotutorial-hil-runtime",
+          "paths": [
+            "src/cotutorial/auth.py",
+            "src/cotutorial/uribus_compat.py",
+            "src/cotutorial/hil_runtime.py",
+            "src/cotutorial/uribus_runtime.py",
+            "tests/test_hil_actor_timeline.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "cotutorial.hil_runtime and execute_tutorial_uribus summary['hil_timeline']: additive HiL actor timeline and dec_<16hex> link builders"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket/112 commit; legacy pregrant_uri URLs and existing UriBus fields remain compatible."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=.:src /home/tom/.local/share/cotutorial/venv/bin/pytest -p no:wellmanifest_governance tests/test_hil_actor_timeline.py tests/test_oqllm_model_probe.py -q"
+        ],
+        "evidence": "test_tellmesh_decision_url_and_request_creation and test_oqllm_model_probe pass."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "PYTHONPATH=.:src /home/tom/.local/share/cotutorial/venv/bin/pytest -p no:wellmanifest_governance tests/test_hil_actor_timeline.py tests/test_uribus_compat.py tests/test_ops_bridge_and_uribus_unification.py tests/test_oqllm_model_probe.py -q",
+          "./project/governance-check.sh",
+          "wellman check"
+        ],
+        "evidence": "HiL actor timeline, uribus_compat, ops_bridge, governance-check.sh, and wellman check pass."
+      }
+    ]
+  }
+}
