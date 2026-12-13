@@ -1,11 +1,13 @@
-"""Split-screen terminal view: left (~60%) live logs & checklist, right (~40%) DAG route, forks, and active step."""
+"""Split-screen terminal view: left (~60%) logs, right (~40%) DAG & optional GUI screen preview."""
 
 from __future__ import annotations
 
 import os
 import re
 import shutil
+import struct
 import sys
+import zlib
 from typing import Any, Dict, Iterable, List, Optional, Sequence, TextIO, Tuple
 
 from cotutorial import redact_secrets
@@ -34,10 +36,43 @@ _STATUS_ANSI: Dict[str, str] = {
     "pending": "\x1b[2m",
 }
 
+_GUI_ACTION_NAMES = frozenset({
+    "navigate",
+    "wait_selector",
+    "click",
+    "fill",
+    "select",
+    "check",
+    "assert_text",
+    "wait",
+    "screenshot",
+    "eval",
+    "kvm_observe",
+    "desktop_observe",
+    "kvm_click",
+    "desktop_click",
+    "kvm_drag",
+    "desktop_drag",
+    "kvm_scroll",
+    "desktop_scroll",
+    "kvm_type",
+    "text_insert",
+    "kvm_key",
+    "keyboard_press",
+    "kvm_wait",
+    "desktop_wait",
+    "kvm_demo",
+})
+
+_LUMA_RAMP = " ·░▒▓█"
+
 _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
 _DIM = "\x1b[2m"
 _CYAN = "\x1b[36m"
+_YELLOW = "\x1b[33m"
+_GREEN = "\x1b[32m"
+_RED = "\x1b[31m"
 
 
 def _strip_ansi(text: str) -> str:
@@ -57,7 +92,6 @@ def _clip_line(text: str, width: int) -> str:
         return text
     if width <= 1:
         return plain[:width]
-    # Walk string preserving ANSI escape sequences only up to clipped visible length.
     target = width - 1
     out: List[str] = []
     vis = 0
@@ -153,6 +187,590 @@ def _normalize_tutorial_dict(tutorial: Dict[str, Any] | Tutorial) -> Dict[str, A
     return dict(tutorial)
 
 
+# ---------------------------------------------------------------------------
+# Pure-stdlib PNG decoding & pseudo-graphical raster mosaic
+# ---------------------------------------------------------------------------
+
+
+def _paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def _decode_png_rgb(png_bytes: bytes) -> Optional[Tuple[int, int, bytes]]:
+    """Decode an 8-bit non-interlaced PNG buffer into `(width, height, rgb_bytes)` using stdlib only."""
+    if not isinstance(png_bytes, (bytes, bytearray)) or len(png_bytes) < 33:
+        return None
+    if bytes(png_bytes[:8]) != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    width = height = bit_depth = color_type = interlace = 0
+    saw_ihdr = False
+    palette: bytes = b""
+    idat_parts: List[bytes] = []
+
+    while pos + 8 <= len(png_bytes):
+        length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        ctype = bytes(png_bytes[pos + 4 : pos + 8])
+        data_start = pos + 8
+        data_end = data_start + length
+        if data_end + 4 > len(png_bytes):
+            return None
+        cdata = bytes(png_bytes[data_start:data_end])
+        pos = data_end + 4  # skip CRC
+        if ctype == b"IHDR":
+            if len(cdata) != 13:
+                return None
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", cdata)
+            if width <= 0 or height <= 0 or bit_depth != 8 or comp != 0 or filt != 0 or interlace != 0:
+                return None
+            saw_ihdr = True
+        elif ctype == b"PLTE":
+            palette = cdata
+        elif ctype == b"IDAT":
+            idat_parts.append(cdata)
+        elif ctype == b"IEND":
+            break
+
+    if not saw_ihdr or not idat_parts:
+        return None
+    bpp_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    bpp = bpp_map.get(color_type)
+    if bpp is None:
+        return None
+    if color_type == 3 and len(palette) < 3:
+        return None
+
+    try:
+        raw = zlib.decompress(b"".join(idat_parts))
+    except zlib.error:
+        return None
+
+    stride = width * bpp
+    expected_len = height * (1 + stride)
+    if len(raw) < expected_len:
+        return None
+
+    prev_row = bytearray(stride)
+    rgb = bytearray(width * height * 3)
+    in_off = 0
+    out_off = 0
+    for _y in range(height):
+        ftype = raw[in_off]
+        in_off += 1
+        row = bytearray(raw[in_off : in_off + stride])
+        in_off += stride
+        if ftype == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ftype == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev_row[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev_row[i]
+                row[i] = (row[i] + ((a + b) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev_row[i]
+                c = prev_row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + _paeth_predictor(a, b, c)) & 0xFF
+        elif ftype != 0:
+            return None
+
+        if color_type == 2:
+            rgb[out_off : out_off + width * 3] = row
+            out_off += width * 3
+        elif color_type == 6:
+            for x in range(0, stride, 4):
+                rgb[out_off] = row[x]
+                rgb[out_off + 1] = row[x + 1]
+                rgb[out_off + 2] = row[x + 2]
+                out_off += 3
+        elif color_type == 0:
+            for x in range(width):
+                v = row[x]
+                rgb[out_off] = v
+                rgb[out_off + 1] = v
+                rgb[out_off + 2] = v
+                out_off += 3
+        elif color_type == 4:
+            for x in range(0, stride, 2):
+                v = row[x]
+                rgb[out_off] = v
+                rgb[out_off + 1] = v
+                rgb[out_off + 2] = v
+                out_off += 3
+        else:  # palette (color_type == 3)
+            max_idx = len(palette) // 3 - 1
+            for x in range(width):
+                idx = min(row[x], max_idx) * 3
+                rgb[out_off] = palette[idx]
+                rgb[out_off + 1] = palette[idx + 1]
+                rgb[out_off + 2] = palette[idx + 2]
+                out_off += 3
+
+        prev_row = row
+
+    return width, height, bytes(rgb)
+
+
+def render_png_to_canvas(
+    png_bytes: bytes,
+    *,
+    cols: int,
+    rows: int,
+    use_ansi: bool = False,
+    cursor_xy: Optional[Tuple[int, int]] = None,
+    screen_wh: Optional[Tuple[int, int]] = None,
+) -> Optional[List[str]]:
+    """Downsample a PNG screenshot into terminal pseudo-graphics (24-bit half-blocks or luma ramp)."""
+    decoded = _decode_png_rgb(png_bytes)
+    if decoded is None or cols <= 0 or rows <= 0:
+        return None
+    src_w, src_h, rgb = decoded
+
+    cursor_cell: Optional[Tuple[int, int]] = None
+    if cursor_xy is not None:
+        ref_w = max(1, int((screen_wh[0] if screen_wh and screen_wh[0] > 0 else src_w) or src_w))
+        ref_h = max(1, int((screen_wh[1] if screen_wh and screen_wh[1] > 0 else src_h) or src_h))
+        cx = max(0, min(cols - 1, int(round((cursor_xy[0] / ref_w) * max(1, cols - 1)))))
+        cy = max(0, min(rows - 1, int(round((cursor_xy[1] / ref_h) * max(1, rows - 1)))))
+        cursor_cell = (cx, cy)
+
+    def _sample(sx: int, sy: int) -> Tuple[int, int, int]:
+        px = max(0, min(src_w - 1, sx))
+        py = max(0, min(src_h - 1, sy))
+        off = (py * src_w + px) * 3
+        return rgb[off], rgb[off + 1], rgb[off + 2]
+
+    lines: List[str] = []
+    if use_ansi:
+        v_rows = rows * 2
+        for r in range(rows):
+            top_y = int(((r * 2 + 0.5) / v_rows) * src_h)
+            bot_y = int(((r * 2 + 1.5) / v_rows) * src_h)
+            parts: List[str] = []
+            for c in range(cols):
+                if cursor_cell == (c, r):
+                    parts.append("\x1b[1;97;41m⌖" + _RESET)
+                    continue
+                sx = int(((c + 0.5) / cols) * src_w)
+                tr, tg, tb = _sample(sx, top_y)
+                br, bg, bb = _sample(sx, bot_y)
+                parts.append(f"\x1b[38;2;{tr};{tg};{tb};48;2;{br};{bg};{bb}m▀")
+            parts.append(_RESET)
+            lines.append("".join(parts))
+        return lines
+
+    ramp_max = len(_LUMA_RAMP) - 1
+    for r in range(rows):
+        sy = int(((r + 0.5) / rows) * src_h)
+        chars: List[str] = []
+        for c in range(cols):
+            if cursor_cell == (c, r):
+                chars.append("⌖")
+                continue
+            sx = int(((c + 0.5) / cols) * src_w)
+            rv, gv, bv = _sample(sx, sy)
+            luma = (0.299 * rv + 0.587 * gv + 0.114 * bv) / 255.0
+            idx = max(0, min(ramp_max, int(round(luma * ramp_max))))
+            chars.append(_LUMA_RAMP[idx])
+        lines.append("".join(chars))
+    return lines
+
+
+def capture_live_cdp_preview(ws_url: str, *, timeout: float = 1.5) -> Dict[str, Any]:
+    """Capture a transient in-memory viewport screenshot + URL/title over CDP; never raises or writes disk."""
+    import base64
+
+    try:
+        from cotutorial.twinerd_executor import _cdp_rpc_session, _eval_value
+
+        def _grab(rpc: Any) -> Dict[str, Any]:
+            info = _eval_value(
+                rpc,
+                "({href: String(location.href||''), title: String(document.title||''), "
+                "vw: Number(window.innerWidth||0), vh: Number(window.innerHeight||0)})",
+            ) or {}
+            shot = rpc("Page.captureScreenshot", {"format": "png", "fromSurface": True})
+            b64 = str((shot.get("result") or {}).get("data") or "")
+            raw = base64.b64decode(b64) if b64 else b""
+            vw = int(info.get("vw") or 0)
+            vh = int(info.get("vh") or 0)
+            return {
+                "url": str(info.get("href") or ""),
+                "title": str(info.get("title") or ""),
+                "screen_wh": (vw, vh) if (vw > 0 and vh > 0) else None,
+                "png_bytes": raw if raw else None,
+            }
+
+        return _cdp_rpc_session(ws_url, _grab, timeout=timeout)
+    except Exception:
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# GUI context detection & screen state extraction
+# ---------------------------------------------------------------------------
+
+
+def _extract_step_gui_actions(step: Dict[str, Any]) -> List[Dict[str, Any]]:
+    from cotutorial.twinerd_executor import _coerce_action_from_dict, decode_twinerd_action_command
+
+    parsed: List[Dict[str, Any]] = []
+    seen_commands: set[str] = set()
+    for entry in step.get("actions") or []:
+        if not isinstance(entry, dict):
+            continue
+        cmd_str = str(entry.get("cmd") or (entry.get("payload") or {}).get("command") or "").strip()
+        act = _coerce_action_from_dict(entry)
+        if act is not None:
+            if cmd_str:
+                seen_commands.add(cmd_str)
+            parsed.append(act)
+    for raw_cmd in step.get("bang_commands") or []:
+        text = str(raw_cmd or "").strip()
+        if not text or text in seen_commands:
+            continue
+        try:
+            act = decode_twinerd_action_command(text)
+        except ValueError:
+            act = None
+        if act is not None:
+            seen_commands.add(text)
+            parsed.append(act)
+    return parsed
+
+
+def is_gui_context(
+    tutorial: Dict[str, Any] | Tutorial,
+    step_results: Optional[Dict[str, Dict[str, Any]]] = None,
+    *,
+    gui_state: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Return True when the run/tutorial uses a browser/desktop GUI (Twinerd, CDP, KVM, or noVNC)."""
+    if gui_state:
+        if gui_state.get("enabled") or gui_state.get("png_bytes") or gui_state.get("display") or gui_state.get("novnc_url"):
+            return True
+
+    results = dict(step_results or {})
+    for rec in results.values():
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("executor") == "twinerd" or rec.get("display") or rec.get("novnc_url") or rec.get("vm_novnc_url") or rec.get("bound_url") or rec.get("cdp_opened"):
+            return True
+        for act in rec.get("actions") or []:
+            if isinstance(act, dict):
+                name = str(act.get("action") or "").strip().lower()
+                if name in _GUI_ACTION_NAMES or name.startswith(("kvm_", "desktop_")):
+                    return True
+
+    td = _normalize_tutorial_dict(tutorial)
+    for step in td.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        for act in _extract_step_gui_actions(step):
+            name = str(act.get("action") or "").strip().lower()
+            if name in _GUI_ACTION_NAMES or name.startswith(("kvm_", "desktop_")):
+                return True
+        for cmd in step.get("bang_commands") or []:
+            text = str(cmd or "")
+            if text.startswith(("twinerd-action", "twinerd://", "cdp://", "kvm://")):
+                return True
+    return False
+
+
+def extract_gui_screen_state(
+    tutorial: Dict[str, Any] | Tutorial,
+    step_results: Optional[Dict[str, Dict[str, Any]]] = None,
+    *,
+    active_step_id: Optional[str] = None,
+    gui_state: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Assemble the current/latest GUI screen state (URL, display, action, selector, crosshair, PNG)."""
+    td = _normalize_tutorial_dict(tutorial)
+    steps = [s for s in (td.get("steps") or []) if isinstance(s, dict)]
+    results = dict(step_results or {})
+    g = dict(gui_state or {})
+
+    # Determine which step best represents what is currently visible on the GUI screen.
+    target_step: Optional[Dict[str, Any]] = None
+    if active_step_id:
+        target_step = next((s for s in steps if str(s.get("id")) == active_step_id), None)
+    if target_step is None:
+        for s in steps:
+            st = str((results.get(str(s.get("id"))) or {}).get("status") or "pending")
+            if st in ("awaiting_human", "failed"):
+                target_step = s
+                break
+    if target_step is None:
+        for s in reversed(steps):
+            if str(s.get("id")) in results:
+                target_step = s
+                break
+    if target_step is None and steps:
+        target_step = steps[0]
+
+    # Collect known URL / display / title / excerpt from any executed steps first.
+    last_url = str(g.get("url") or "")
+    last_display = str(g.get("display") or "")
+    last_novnc = str(g.get("novnc_url") or "")
+    last_title = str(g.get("title") or "")
+    last_excerpt = ""
+    cursor_xy: Optional[Tuple[int, int]] = g.get("cursor_xy")
+    drag_end_xy: Optional[Tuple[int, int]] = g.get("drag_end_xy")
+    frame_bytes = 0
+    frame_sha = ""
+
+    for s in steps:
+        sid = str(s.get("id") or "")
+        rec = results.get(sid) or {}
+        if isinstance(rec, dict):
+            if rec.get("bound_url") and not last_url:
+                last_url = str(rec["bound_url"])
+            if rec.get("vm_target_url") and not last_url:
+                last_url = str(rec["vm_target_url"])
+            if rec.get("display"):
+                last_display = str(rec["display"])
+            if rec.get("novnc_url") or rec.get("vm_novnc_url"):
+                last_novnc = str(rec.get("novnc_url") or rec.get("vm_novnc_url"))
+            for act_res in rec.get("actions") or []:
+                if not isinstance(act_res, dict):
+                    continue
+                act_name = str(act_res.get("action") or "").lower()
+                res_obj = act_res.get("result") if isinstance(act_res.get("result"), dict) else {}
+                if act_name == "navigate" and res_obj.get("href"):
+                    last_url = str(res_obj["href"])
+                elif act_name == "navigate" and act_res.get("url"):
+                    last_url = str(act_res["url"])
+                if res_obj.get("title"):
+                    last_title = str(res_obj["title"])
+                if res_obj.get("excerpt"):
+                    last_excerpt = redact_secrets(str(res_obj["excerpt"]))
+                if act_name in ("screenshot", "kvm_observe") and res_obj.get("bytes"):
+                    frame_bytes = int(res_obj.get("bytes") or 0)
+                    frame_sha = str(res_obj.get("sha256") or "")
+                if act_name in ("kvm_click", "kvm_drag") and "x" in res_obj and "y" in res_obj:
+                    cursor_xy = (int(res_obj["x"]), int(res_obj["y"]))
+                    if act_name == "kvm_drag" and "to_x" in res_obj and "to_y" in res_obj:
+                        drag_end_xy = (int(res_obj["to_x"]), int(res_obj["to_y"]))
+        # Also peek declared navigate URLs up to target_step so we always know the active tab URL.
+        for decl in _extract_step_gui_actions(s):
+            if str(decl.get("action") or "").lower() == "navigate" and decl.get("url"):
+                last_url = str(decl["url"])
+        if target_step is not None and sid == str(target_step.get("id")):
+            break
+
+    step_id = str(target_step.get("id") or "") if target_step else ""
+    step_title = str(target_step.get("title") or step_id) if target_step else ""
+    t_rec = (results.get(step_id) or {}) if step_id else {}
+    step_status = "running" if (active_step_id and step_id == active_step_id) else str(t_rec.get("status") or (target_step.get("status") if target_step else None) or "pending")
+    if step_status == "pending" and target_step and target_step.get("actor") == "human":
+        step_status = "awaiting_human"
+
+    decl_actions = _extract_step_gui_actions(target_step) if target_step else []
+    exec_actions = [a for a in (t_rec.get("actions") or []) if isinstance(a, dict)]
+    primary_act: Dict[str, Any] = exec_actions[-1] if exec_actions else (decl_actions[-1] if decl_actions else {})
+    act_name = str(primary_act.get("action") or ("human_gui" if target_step and target_step.get("actor") == "human" else "gui")).lower()
+    selector = str(primary_act.get("selector") or "")
+    contains = redact_secrets(str(primary_act.get("contains") or "")) if primary_act.get("contains") else ""
+    value_hint = "<redacted>" if act_name in ("fill", "kvm_type", "text_insert") else ""
+    if act_name == "eval" and not selector:
+        selector = "<js eval>"
+    if act_name in ("kvm_click", "desktop_click", "kvm_drag", "desktop_drag"):
+        ax = primary_act.get("x") or (primary_act.get("result") or {}).get("x")
+        ay = primary_act.get("y") or (primary_act.get("result") or {}).get("y")
+        if ax is not None and ay is not None:
+            cursor_xy = (int(ax), int(ay))
+        tox = primary_act.get("to_x") or (primary_act.get("result") or {}).get("to_x")
+        toy = primary_act.get("to_y") or (primary_act.get("result") or {}).get("to_y")
+        if tox is not None and toy is not None:
+            drag_end_xy = (int(tox), int(toy))
+
+    if g.get("url"):
+        last_url = str(g["url"])
+    if g.get("title"):
+        last_title = str(g["title"])
+
+    return {
+        "display": last_display or ":100",
+        "url": last_url or "about:blank",
+        "title": last_title or step_title or "GUI Viewport",
+        "novnc_url": last_novnc,
+        "step_id": step_id,
+        "step_title": step_title,
+        "status": step_status,
+        "action": act_name,
+        "selector": selector,
+        "contains": contains,
+        "value_hint": value_hint,
+        "excerpt": last_excerpt or redact_secrets(str(t_rec.get("message") or "")),
+        "cursor_xy": cursor_xy,
+        "drag_end_xy": drag_end_xy,
+        "screen_wh": g.get("screen_wh"),
+        "png_bytes": g.get("png_bytes"),
+        "frame_bytes": frame_bytes,
+        "frame_sha256": frame_sha,
+    }
+
+
+def render_gui_preview_panel(
+    tutorial: Dict[str, Any] | Tutorial,
+    step_results: Optional[Dict[str, Dict[str, Any]]] = None,
+    *,
+    width: int,
+    height: int = 12,
+    active_step_id: Optional[str] = None,
+    gui_state: Optional[Dict[str, Any]] = None,
+    use_ansi: bool = False,
+) -> List[str]:
+    """Render the bottom-right pseudo-graphical GUI monitor (PNG mosaic, KVM 2D crosshair, or DOM wireframe)."""
+    w = max(26, width)
+    inner_w = w - 2
+    total_h = max(8, height)
+    inner_rows_budget = max(4, total_h - 3)  # top border + N canvas rows + status bar + bottom border
+
+    state = extract_gui_screen_state(tutorial, step_results, active_step_id=active_step_id, gui_state=gui_state)
+    status = state["status"]
+    glyph = _STATUS_GLYPH.get(status, "○")
+    action = state["action"].upper()
+    url_short = _clip_line(state["url"], max(8, inner_w - 10))
+    top_label = f"┌─ [●○○] {url_short}"
+    top_border = top_label + ("─" * max(0, w - 1 - len(top_label))) + "┐"
+    if len(top_border) > w:
+        top_border = _clip_line(top_border[:-1], w - 1) + "┐"
+
+    canvas: List[str] = []
+    png_bytes = state.get("png_bytes")
+    if isinstance(png_bytes, (bytes, bytearray)) and bytes(png_bytes):
+        rendered = render_png_to_canvas(
+            bytes(png_bytes),
+            cols=inner_w,
+            rows=inner_rows_budget,
+            use_ansi=use_ansi,
+            cursor_xy=state.get("cursor_xy"),
+            screen_wh=state.get("screen_wh"),
+        )
+        if rendered:
+            canvas = rendered
+
+    if not canvas and state.get("cursor_xy") is not None and state["action"] in ("kvm_click", "desktop_click", "kvm_drag", "desktop_drag"):
+        # 2D coordinate crosshair mini-screen for X11/KVM pointer actions.
+        cx, cy = state["cursor_xy"]
+        ref_w, ref_h = state.get("screen_wh") or (1280, 800)
+        ref_w = max(1, int(ref_w))
+        ref_h = max(1, int(ref_h))
+        gx = max(0, min(inner_w - 1, int(round((cx / ref_w) * max(1, inner_w - 1)))))
+        gy = max(0, min(inner_rows_budget - 1, int(round((cy / ref_h) * max(1, inner_rows_budget - 1)))))
+        end_xy = state.get("drag_end_xy")
+        ex_ey = None
+        if end_xy is not None:
+            ex_ey = (
+                max(0, min(inner_w - 1, int(round((end_xy[0] / ref_w) * max(1, inner_w - 1))))),
+                max(0, min(inner_rows_budget - 1, int(round((end_xy[1] / ref_h) * max(1, inner_rows_budget - 1))))),
+            )
+        for ry in range(inner_rows_budget):
+            row_chars = ["·" if (rx % 4 == 0 and ry % 2 == 0) else " " for rx in range(inner_w)]
+            if ex_ey is not None and ry == ex_ey[1]:
+                row_chars[ex_ey[0]] = "◎"
+            if ry == gy:
+                row_chars[gx] = "⌖"
+                coord_tag = f" ({cx},{cy})" if end_xy is None else f" ({cx},{cy})→({end_xy[0]},{end_xy[1]})"
+                start_pos = min(max(0, inner_w - len(coord_tag)), gx + 1)
+                if start_pos > gx or gx + 1 + len(coord_tag) <= inner_w:
+                    for idx_c, ch in enumerate(coord_tag):
+                        if start_pos + idx_c < inner_w and start_pos + idx_c != gx:
+                            row_chars[start_pos + idx_c] = ch
+            canvas.append("".join(row_chars))
+
+    if not canvas:
+        # Pseudo-graphical DOM / browser wireframe showing title, target box, selector, and excerpt.
+        title_bar = _pad_right(f" ◈ {state['title']}", inner_w)
+        if use_ansi:
+            title_bar = f"{_BOLD}{_CYAN}{title_bar}{_RESET}"
+        canvas.append(title_bar)
+        canvas.append(" " + ("─" * max(4, inner_w - 2)) + " ")
+
+        badge_map = {
+            "click": "▶ CLICK",
+            "fill": "✎ TYPE ",
+            "select": "▼ PICK ",
+            "check": "☑ CHECK",
+            "navigate": "⟳ OPEN ",
+            "wait_selector": "◔ WAIT ",
+            "assert_text": "✓ CHECK",
+            "eval": "ƒ JS   ",
+            "screenshot": "▣ SNAP ",
+            "kvm_observe": "◉ KVM  ",
+            "desktop_observe": "◉ KVM  ",
+            "human_gui": "⏸ GATE ",
+        }
+        badge = badge_map.get(state["action"], f"• {action[:6]}")
+        target_str = state["selector"] or state["contains"] or state["step_title"] or state["url"]
+        if state["value_hint"] and state["selector"]:
+            target_str = f"{state['selector']} = {state['value_hint']}"
+        elif state["contains"] and state["selector"]:
+            target_str = f"{state['selector']} ~ {state['contains']!r}"
+
+        box_w = max(12, inner_w - 2)
+        inner_box_w = max(4, box_w - 2)
+        header_line = _pad_right(f"{badge} │ {state['step_title'] or action}", inner_box_w)
+        target_rows = _wrap_plain_line(target_str, inner_box_w)[:2]
+        box_top = f" ┌{'─' * inner_box_w}┐ "
+        box_mid_hdr = f" │{header_line}│ "
+        box_bot = f" └{'─' * inner_box_w}┘ "
+        if use_ansi:
+            color = _STATUS_ANSI.get(status, _CYAN)
+            box_mid_hdr = f" {color}│{header_line}│{_RESET} "
+        canvas.append(box_top)
+        canvas.append(box_mid_hdr)
+        for trow in target_rows:
+            tcell = _pad_right(trow, inner_box_w)
+            canvas.append(f" {color}│{tcell}│{_RESET} " if use_ansi else f" │{tcell}│ ")
+        canvas.append(box_bot)
+
+        extra_info = ""
+        if state["frame_bytes"]:
+            extra_info = f"frame: {state['frame_bytes']} B ({state['frame_sha256'][:8]})"
+        elif state["excerpt"]:
+            extra_info = state["excerpt"]
+        elif state["novnc_url"]:
+            extra_info = state["novnc_url"]
+        if extra_info and len(canvas) < inner_rows_budget:
+            for row in _wrap_plain_line(extra_info, max(8, inner_w - 2)):
+                if len(canvas) >= inner_rows_budget:
+                    break
+                canvas.append(" " + _pad_right(row, inner_w - 2) + " ")
+
+        while len(canvas) < inner_rows_budget:
+            canvas.append(" " * inner_w)
+
+    lines: List[str] = [top_border]
+    for row in canvas[:inner_rows_budget]:
+        lines.append(f"│{_pad_right(row, inner_w)}│")
+
+    status_txt = f"{glyph} {action} [{status}] | {state['display']} | {state['step_id']}"
+    status_cell = _style_status(_pad_right(status_txt, inner_w), status, use_ansi=use_ansi, bold=(status in ("running", "failed")))
+    lines.append(f"│{status_cell}│")
+    lines.append("└" + ("─" * inner_w) + "┘")
+    return [_pad_right(line, w) for line in lines]
+
+
+# ---------------------------------------------------------------------------
+# DAG route & tree rendering
+# ---------------------------------------------------------------------------
+
+
 def analyze_tutorial_dag(
     tutorial: Dict[str, Any] | Tutorial,
     step_results: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -202,7 +820,6 @@ def analyze_tutorial_dag(
                 current_step_id = sid
                 break
 
-    # Ordered route of traversed + currently active/blocked steps.
     route_ids: List[str] = [
         sid
         for sid in order
@@ -246,6 +863,49 @@ def _progress_bar(done: int, total: int, width: int = 12) -> str:
     return f"[{'█' * filled}{'░' * (width - filled)}] {done}/{total} ({pct}%)"
 
 
+def _window_tree_rows(
+    tree_rows: List[Tuple[str, str]],
+    *,
+    focus_sid: Optional[str],
+    max_rows: Optional[int],
+    width: int,
+    use_ansi: bool,
+) -> List[str]:
+    """Slice `tree_rows` cleanly around `focus_sid` when a vertical budget `max_rows` is given."""
+    rendered_all = [row for _sid, row in tree_rows]
+    if max_rows is None or len(tree_rows) <= max_rows:
+        return rendered_all
+    budget = max(3, max_rows)
+    focus_idx = 0
+    if focus_sid:
+        for i, (sid, _row) in enumerate(tree_rows):
+            if sid == focus_sid:
+                focus_idx = i
+                break
+    # Keep up to 1 line above focus visible so user sees both context & active step.
+    half = max(1, (budget - 2) // 2)
+    start = max(0, min(len(tree_rows) - budget, focus_idx - half))
+    end = min(len(tree_rows), start + budget)
+    need_top = start > 0
+    need_bot = end < len(tree_rows)
+    window_budget = budget - (1 if need_top else 0) - (1 if need_bot else 0)
+    if window_budget < 1:
+        window_budget = 1
+    start = max(0, min(len(tree_rows) - window_budget, focus_idx - window_budget // 2))
+    end = min(len(tree_rows), start + window_budget)
+
+    out: List[str] = []
+    if start > 0:
+        hint = f"↑ … {start} earlier step(s)"
+        out.append(_pad_right(f"{_DIM}{hint}{_RESET}" if use_ansi else hint, width))
+    out.extend(row for _sid, row in tree_rows[start:end])
+    if end < len(tree_rows):
+        rem = len(tree_rows) - end
+        hint = f"↓ … {rem} more step(s)"
+        out.append(_pad_right(f"{_DIM}{hint}{_RESET}" if use_ansi else hint, width))
+    return out
+
+
 def render_dag_panel(
     tutorial: Dict[str, Any] | Tutorial,
     step_results: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -253,6 +913,7 @@ def render_dag_panel(
     width: int,
     active_step_id: Optional[str] = None,
     use_ansi: bool = False,
+    max_tree_rows: Optional[int] = None,
 ) -> List[str]:
     """Render the right-hand (~40%) DAG panel showing route, forks/joins, and current active step."""
     info = analyze_tutorial_dag(tutorial, step_results, active_step_id=active_step_id)
@@ -282,31 +943,30 @@ def render_dag_panel(
     else:
         lines.append(_style_status("NOW: ✓ All steps settled", "passed", use_ansi=use_ansi, bold=True))
 
-    # Route breadcrumb across active/traversed nodes.
     route_tokens: List[str] = []
     for sid in info["route_ids"]:
         st = statuses[sid]
         glyph = "▶" if st == "running" else ("⏸" if st == "awaiting_human" else ("✗" if st == "failed" else ""))
         route_tokens.append(f"{glyph}{sid}")
+    if len(route_tokens) > 6:
+        route_tokens = ["…"] + route_tokens[-5:]
     route_str = "PATH: " + (" → ".join(route_tokens) if route_tokens else "(none)")
-    for row in _wrap_plain_line(route_str, width):
+    for row in _wrap_plain_line(route_str, width)[:2]:
         lines.append((f"{_CYAN}{row}{_RESET}" if use_ansi else row))
 
-    # Fork & join topology summary.
     if forks or joins:
         topo_parts: List[str] = []
         for f_src, f_dst in forks.items():
             topo_parts.append(f"{f_src} ⑂ [{', '.join(f_dst)}]")
         for j_dst, j_src in joins.items():
             topo_parts.append(f"[{', '.join(j_src)}] ⇨ {j_dst}")
-        for row in _wrap_plain_line("DAG : " + " | ".join(topo_parts), width):
+        for row in _wrap_plain_line("DAG : " + " | ".join(topo_parts), width)[:2]:
             lines.append((f"{_DIM}{row}{_RESET}" if use_ansi else row))
     else:
         lines.append((f"{_DIM}DAG : linear (no forks){_RESET}" if use_ansi else "DAG : linear (no forks)"))
 
     lines.append((f"{_DIM}{'─' * max(8, width)}{_RESET}" if use_ansi else "─" * max(8, width)))
 
-    # Visual tree / DAG rendering (join nodes render under primary parent, secondary edges show ╰─▶ join).
     if not order:
         lines.append("(no steps)")
         return [_pad_right(row, width) for row in lines]
@@ -317,6 +977,7 @@ def render_dag_panel(
         primary_parent[sid] = p_list[0] if p_list else None
 
     expanded: set[str] = set()
+    tree_rows: List[Tuple[str, str]] = []
 
     def _format_node_line(prefix: str, connector: str, sid: str, *, is_join_ref: bool = False) -> str:
         st = statuses[sid]
@@ -324,7 +985,6 @@ def render_dag_panel(
         step = step_map[sid]
         actor_tag = "A" if step.get("actor") == "machine" else "H"
         title = str(step.get("title") or sid)
-        suffix = ""
         if is_join_ref:
             node_text = f"{prefix}{connector}{glyph} ↪ {sid} (join)"
         else:
@@ -339,21 +999,25 @@ def render_dag_panel(
                 short_title = " " + (title if len(title) <= title_room - 1 else title[: title_room - 2] + "…")
             node_text = f"{prefix}{connector}{glyph} [{actor_tag}] {sid}{short_title}{fork_hint}{join_hint}{now_tag}"
         bold = st in ("running", "failed") or (current_id == sid)
-        return _style_status(node_text + suffix, st, use_ansi=use_ansi, bold=bold)
+        return _style_status(node_text, st, use_ansi=use_ansi, bold=bold)
 
     def _walk(sid: str, prefix: str, connector: str, *, incoming_from: Optional[str]) -> None:
         is_primary = (incoming_from is None and primary_parent[sid] is None) or (incoming_from == primary_parent[sid])
         if not is_primary or sid in expanded:
-            lines.append(_format_node_line(prefix, connector, sid, is_join_ref=True))
+            tree_rows.append((sid, _format_node_line(prefix, connector, sid, is_join_ref=True)))
             return
         expanded.add(sid)
-        lines.append(_format_node_line(prefix, connector, sid, is_join_ref=False))
+        tree_rows.append((sid, _format_node_line(prefix, connector, sid, is_join_ref=False)))
         kids = children[sid]
-        child_prefix = (
-            prefix
-            if connector == ""
-            else prefix + ("   " if connector in ("└─ ", "└──") else "│  ")
-        )
+        max_indent = max(6, width // 3)
+        next_step = "   " if connector in ("└─ ", "└──") else "│  "
+        if connector == "":
+            child_prefix = prefix
+        elif len(prefix) + len(next_step) <= max_indent:
+            child_prefix = prefix + next_step
+        else:
+            # Cap deep linear nesting so step IDs in 30+ step pipelines stay readable inside the 40% pane.
+            child_prefix = prefix[:-3] + "│  " if (next_step == "│  " and len(prefix) >= 3) else prefix
         for idx, kid in enumerate(kids):
             is_last = idx == len(kids) - 1
             kid_conn = "└─ " if is_last else "├─ "
@@ -363,11 +1027,11 @@ def render_dag_panel(
         root_conn = "" if len(roots) == 1 else ("└─ " if root_idx == len(roots) - 1 else "├─ ")
         _walk(root_id, "", root_conn, incoming_from=None)
 
-    # Render any orphaned/unvisited steps defensively.
     for sid in order:
         if sid not in expanded:
             _walk(sid, "", "", incoming_from=None)
 
+    lines.extend(_window_tree_rows(tree_rows, focus_sid=current_id, max_rows=max_tree_rows, width=width, use_ansi=use_ansi))
     lines.append((f"{_DIM}Legend: ✓ok ▶now ⏸human ✗fail ○wait ⑂fork{_RESET}" if use_ansi else "Legend: ✓ok ▶now ⏸human ✗fail ○wait ⑂fork"))
     return [_pad_right(row, width) for row in lines]
 
@@ -382,31 +1046,74 @@ def render_split_graph_view(
     graph_ratio: float = 0.40,
     use_ansi: bool = False,
     viewport_height: Optional[int] = None,
+    gui_state: Optional[Dict[str, Any]] = None,
+    show_gui: Optional[bool] = None,
 ) -> str:
-    """Compose the side-by-side split view (left ~60% logs | right ~40% DAG panel)."""
+    """Compose the split view: left (~60%) logs, right (~40%) DAG (and GUI screen below when GUI is active)."""
     left_w, right_w, resolved_w = compute_split_widths(total_width=total_width, graph_ratio=graph_ratio)
     right_pct = int(round((right_w / max(1, resolved_w - 3)) * 100))
     left_pct = 100 - right_pct
 
     wrapped_left = wrap_log_lines(left_lines, left_w)
-    right_panel = render_dag_panel(
-        tutorial,
-        step_results,
-        width=right_w,
-        active_step_id=active_step_id,
-        use_ansi=use_ansi,
-    )
+    effective_show_gui = is_gui_context(tutorial, step_results, gui_state=gui_state) if show_gui is None else bool(show_gui)
 
-    if viewport_height is not None and viewport_height > 6:
-        body_budget = max(4, viewport_height - 3)
+    if effective_show_gui:
+        if viewport_height is not None and viewport_height > 12:
+            body_budget = max(14, viewport_height - 3)
+            gui_height = max(8, min(14, body_budget // 2))
+            dag_budget = max(8, body_budget - gui_height - 1)
+            dag_tree_budget = max(2, dag_budget - 8)
+        else:
+            body_budget = None
+            gui_height = 10
+            dag_tree_budget = max(7, min(14, max(len(wrapped_left) - gui_height - 7, 8)))
+
+        dag_lines = render_dag_panel(
+            tutorial,
+            step_results,
+            width=right_w,
+            active_step_id=active_step_id,
+            use_ansi=use_ansi,
+            max_tree_rows=dag_tree_budget,
+        )
+        gui_info = extract_gui_screen_state(tutorial, step_results, active_step_id=active_step_id, gui_state=gui_state)
+        gui_lines = render_gui_preview_panel(
+            tutorial,
+            step_results,
+            width=right_w,
+            height=gui_height,
+            active_step_id=active_step_id,
+            gui_state=gui_state,
+            use_ansi=use_ansi,
+        )
+        gui_title = f" GUI SCREEN ({gui_info['display']}) "
+        gui_rule = gui_title + ("─" * max(0, right_w - len(gui_title)))
+        if len(gui_rule) > right_w:
+            gui_rule = _clip_line(gui_rule, right_w)
+        split_row_idx = len(dag_lines)
+        right_panel: List[str] = [*dag_lines, gui_rule, *gui_lines]
+        right_header_label = f"GRAPH + GUI ({right_pct}%)"
+    else:
+        body_budget = max(4, viewport_height - 3) if (viewport_height is not None and viewport_height > 6) else None
+        split_row_idx = -1
+        right_panel = render_dag_panel(
+            tutorial,
+            step_results,
+            width=right_w,
+            active_step_id=active_step_id,
+            use_ansi=use_ansi,
+        )
+        right_header_label = f"GRAPH / ROUTE ({right_pct}%)"
+
+    if body_budget is not None:
         if len(wrapped_left) > body_budget:
             wrapped_left = ["… (earlier log lines above)"] + wrapped_left[-(body_budget - 1) :]
-        if len(right_panel) > body_budget:
+        if not effective_show_gui and len(right_panel) > body_budget:
             right_panel = right_panel[: body_budget - 1] + ["…"]
 
     rows: List[str] = []
     left_hdr = _pad_right(f"LOGS / EXECUTION ({left_pct}%)", left_w)
-    right_hdr = _pad_right(f"GRAPH / ROUTE ({right_pct}%)", right_w)
+    right_hdr = _pad_right(right_header_label, right_w)
     if use_ansi:
         left_hdr = f"{_BOLD}{left_hdr}{_RESET}"
         right_hdr = f"{_BOLD}{_CYAN}{right_hdr}{_RESET}"
@@ -416,8 +1123,14 @@ def render_split_graph_view(
     row_count = max(len(wrapped_left), len(right_panel))
     for i in range(row_count):
         l_cell = _pad_right(wrapped_left[i] if i < len(wrapped_left) else "", left_w)
-        r_cell = _pad_right(right_panel[i] if i < len(right_panel) else "", right_w)
-        rows.append(f"{l_cell} │ {r_cell}")
+        r_raw = right_panel[i] if i < len(right_panel) else ""
+        if i == split_row_idx:
+            # Join with " ├─" at column `left_w + 1` so top/bottom halves of the right 40% pane stay framed cleanly.
+            r_cell = _pad_right(r_raw, right_w)
+            rows.append(f"{l_cell} ├─{r_cell}")
+        else:
+            r_cell = _pad_right(r_raw, right_w)
+            rows.append(f"{l_cell} │ {r_cell}")
 
     rows.append(f"{'─' * left_w}─┴─{'─' * right_w}")
     return "\n".join(rows)
@@ -433,8 +1146,10 @@ def format_run_report_graph(
     graph_ratio: float = 0.40,
     use_ansi: bool = False,
     active_step_id: Optional[str] = None,
+    gui_state: Optional[Dict[str, Any]] = None,
+    show_gui: Optional[bool] = None,
 ) -> str:
-    """Format the completed/paused run report on the left and full DAG panel on the right."""
+    """Format the completed/paused run report on the left and DAG (+ optional GUI screen) on the right."""
     from cotutorial.twinerd_executor import sanitize_tutorial_dict_for_display
 
     if report_text is None:
@@ -453,6 +1168,8 @@ def format_run_report_graph(
         total_width=total_width,
         graph_ratio=graph_ratio,
         use_ansi=use_ansi,
+        gui_state=gui_state,
+        show_gui=show_gui,
     )
 
 
@@ -464,8 +1181,10 @@ def format_plan_graph(
     total_width: Optional[int] = None,
     graph_ratio: float = 0.40,
     use_ansi: bool = False,
+    gui_state: Optional[Dict[str, Any]] = None,
+    show_gui: Optional[bool] = None,
 ) -> str:
-    """Render `cotutorial plan -g` with wave schedule on the left and DAG structure on the right."""
+    """Render `cotutorial plan -g` with wave schedule on the left and DAG (+ GUI if any) on the right."""
     left_lines: List[str] = [f"Tutorial: {tut.id} (plan_hash=sha256:{tut.plan_hash})"]
     for w in waves:
         left_lines.append(f"  wave {w['wave']}: [{w['actor']:<7}] {w['id']} -> {w['next_state']}")
@@ -478,6 +1197,8 @@ def format_plan_graph(
         total_width=total_width,
         graph_ratio=graph_ratio,
         use_ansi=use_ansi,
+        gui_state=gui_state,
+        show_gui=show_gui,
     )
 
 
@@ -491,6 +1212,7 @@ class SplitGraphLiveRenderer:
         total_width: Optional[int] = None,
         graph_ratio: float = 0.40,
         use_ansi: Optional[bool] = None,
+        gui_enabled: bool = False,
     ) -> None:
         self.stream: TextIO = stream if stream is not None else sys.stdout
         self.total_width = total_width
@@ -506,6 +1228,15 @@ class SplitGraphLiveRenderer:
         self.active_step_id: Optional[str] = None
         self.last_tutorial: Optional[Dict[str, Any]] = None
         self.last_step_results: Dict[str, Dict[str, Any]] = {}
+        self.gui_state: Dict[str, Any] = {"enabled": bool(gui_enabled)}
+
+    def _merge_gui_event(self, event: Dict[str, Any]) -> None:
+        for key in ("gui_context", "gui_preview"):
+            chunk = event.get(key)
+            if isinstance(chunk, dict):
+                for k, v in chunk.items():
+                    if v is not None and v != "":
+                        self.gui_state[k] = v
 
     def _paint(self, tutorial: Dict[str, Any], step_results: Dict[str, Dict[str, Any]]) -> None:
         term_lines = shutil.get_terminal_size(fallback=(120, 36)).lines
@@ -517,7 +1248,8 @@ class SplitGraphLiveRenderer:
             total_width=self.total_width,
             graph_ratio=self.graph_ratio,
             use_ansi=self.use_ansi,
-            viewport_height=max(12, term_lines - 2) if self.is_tty else None,
+            viewport_height=max(14, term_lines - 2) if self.is_tty else None,
+            gui_state=self.gui_state,
         )
         self.frames.append(frame)
         if self.is_tty:
@@ -532,6 +1264,7 @@ class SplitGraphLiveRenderer:
         step_results = dict(event.get("step_results") or self.last_step_results)
         self.last_tutorial = tut_dict
         self.last_step_results = step_results
+        self._merge_gui_event(event)
 
         if kind == "run_start":
             self.log_lines.append(f"== {tut_dict.get('title', tut_dict.get('id', 'tutorial'))} ==")

@@ -640,6 +640,25 @@ def execute_tutorial_uribus(
             }
         )
 
+    def _emit_finish(step_obj: TutorialStep, res: Dict[str, Any], index_val: int) -> None:
+        gui_ctx: Optional[Dict[str, Any]] = None
+        if res.get("vm_novnc_url") or res.get("cdp_opened"):
+            gui_ctx = {
+                "enabled": True,
+                "vm": vm,
+                "novnc_url": res.get("vm_novnc_url"),
+                "url": res.get("vm_target_url"),
+            }
+        _emit_step_event(
+            "step_finish",
+            step_id=step_obj.id,
+            step=step_obj,
+            result=res,
+            index=index_val,
+            total=total_waves,
+            **({"gui_context": gui_ctx} if gui_ctx else {}),
+        )
+
     _apply_human_acks()
     _emit_step_event("run_start")
 
@@ -707,7 +726,7 @@ def execute_tutorial_uribus(
                     "cdp_opened": cdp_opened,
                     "vm_target_url": vm_target_url,
                 }
-                _emit_step_event("step_finish", step_id=sid, step=step, result=step_results[sid], index=idx, total=total_waves)
+                _emit_finish(step, step_results[sid], idx)
                 continue
 
             _emit_step_event("step_start", step_id=sid, step=step, index=idx, total=total_waves)
@@ -728,7 +747,7 @@ def execute_tutorial_uribus(
                     "bang_links": [*step.bang_links, build_tellmesh_permission_url(step_uri, effect="exec", reason=step.title)],
                     "bang_commands": step.bang_commands,
                 }
-                _emit_step_event("step_finish", step_id=sid, step=step, result=step_results[sid], index=idx, total=total_waves)
+                _emit_finish(step, step_results[sid], idx)
                 continue
 
             if step.requires_grant and grant_receipt and not dry_run:
@@ -742,7 +761,7 @@ def execute_tutorial_uribus(
                 if any(isinstance(a, dict) and a.get("cmd") and not a.get("uri") for a in step.actions):
                     if dry_run or not yes:
                         step_results[sid] = {"status": "awaiting_human", "message": "Mutating step paused (pass --yes to authorize execution).", "bang_commands": step.bang_commands}
-                        _emit_step_event("step_finish", step_id=sid, step=step, result=step_results[sid], index=idx, total=total_waves)
+                        _emit_finish(step, step_results[sid], idx)
                         continue
                     cmd_res = _execute_step_commands(step, global_allowed=global_allowed, per_step=per_step_allowed)
                     step_results[sid] = cmd_res
@@ -809,7 +828,7 @@ def execute_tutorial_uribus(
                 mut_res = _execute_mutating_step(step, dry_run=dry_run, yes=yes)
                 step_results[sid] = mut_res
                 step_status = str(mut_res.get("status") or "passed")
-            _emit_step_event("step_finish", step_id=sid, step=step, result=step_results[sid], index=idx, total=total_waves)
+            _emit_finish(step, step_results[sid], idx)
 
             if step_status in {"passed", "completed"} and step.kind == "write":
                 log_st, log_sg = resolve_hil_status_stage("deployed")

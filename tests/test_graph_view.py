@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
+import struct
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -12,14 +15,19 @@ import pytest
 from cotutorial.cli import main
 from cotutorial.graph_view import (
     SplitGraphLiveRenderer,
+    _decode_png_rgb,
     _visible_len,
     analyze_tutorial_dag,
     compute_split_widths,
+    is_gui_context,
     render_dag_panel,
+    render_gui_preview_panel,
+    render_png_to_canvas,
     render_split_graph_view,
 )
 from cotutorial.models import Tutorial
 from cotutorial.runner import run_tutorial
+from cotutorial.twinerd_executor import BoundTabSession, TabScopeConfig
 
 
 def _branching_tutorial_dict(probe_path: str = "pyproject.toml") -> Dict[str, Any]:
@@ -239,3 +247,194 @@ def test_cli_graph_flags_for_plan_run_and_registry_run(
     assert "GRAPH / ROUTE" in out_reg
     assert "6/6 (100%)" in out_reg
     assert "NOW: ✓ All steps settled" in out_reg
+
+
+def _make_test_png_rgb(width: int = 32, height: int = 16) -> bytes:
+    """Build a valid RGB PNG (gradient + bright white header bar + dark footer) via stdlib only."""
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    raw_rows = bytearray()
+    for y in range(height):
+        raw_rows.append(0)  # filter type 0
+        for x in range(width):
+            if y < 3:
+                raw_rows.extend((245, 245, 250))  # bright browser chrome bar
+            elif 4 <= x <= 26 and 5 <= y <= 10:
+                raw_rows.extend((180, 210, 255))  # highlighted card region
+            elif y >= height - 2:
+                raw_rows.extend((25, 30, 40))  # dark status bar
+            else:
+                raw_rows.extend((int((x / max(1, width - 1)) * 120), 80, 140))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(raw_rows), 6)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
+def _gui_tutorial_dict() -> Dict[str, Any]:
+    def _act(obj: Dict[str, Any]) -> str:
+        b64 = base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+        return f"twinerd-action-b64 {b64}"
+
+    return {
+        "schema": "cotutorial.tutorial/v1",
+        "id": "demo-gui-twinerd",
+        "title": "Digitname GUI Tab & KVM Scenario",
+        "summary": "Navigate, click sources tab, and verify via KVM crosshair.",
+        "steps": [
+            {
+                "id": "open-portal",
+                "title": "Open digitname.com portal",
+                "actor": "machine",
+                "kind": "write",
+                "description": "Navigate to portal.",
+                "bang_commands": [_act({"action": "navigate", "url": "https://digitname.com/"})],
+            },
+            {
+                "id": "click-sources",
+                "title": "Open Sources & API tab",
+                "actor": "machine",
+                "kind": "write",
+                "description": "Click sources tab button.",
+                "depends_on": ["open-portal"],
+                "bang_commands": [_act({"action": "click", "selector": '.dn-nav button[data-tab="sources"]'})],
+            },
+            {
+                "id": "kvm-inspect",
+                "title": "Click canvas coordinate via KVM",
+                "actor": "machine",
+                "kind": "write",
+                "description": "Trigger KVM click.",
+                "depends_on": ["click-sources"],
+                "bang_commands": [_act({"action": "kvm_click", "x": 640, "y": 380, "button": "left"})],
+            },
+            {
+                "id": "human-check",
+                "title": "Confirm GUI screen result",
+                "actor": "human",
+                "kind": "manual",
+                "description": "Confirm visual output on screen.",
+                "depends_on": ["kvm-inspect"],
+            },
+        ],
+    }
+
+
+def test_png_decoder_and_canvas_renders_luma_ansi_and_crosshair() -> None:
+    png = _make_test_png_rgb(32, 16)
+    decoded = _decode_png_rgb(png)
+    assert decoded is not None
+    w, h, rgb = decoded
+    assert (w, h) == (32, 16)
+    assert len(rgb) == 32 * 16 * 3
+    assert _decode_png_rgb(b"not-a-png") is None
+
+    plain_rows = render_png_to_canvas(png, cols=24, rows=6, use_ansi=False, cursor_xy=(16, 8), screen_wh=(32, 16))
+    assert plain_rows is not None and len(plain_rows) == 6
+    assert all(len(r) == 24 for r in plain_rows)
+    assert "⌖" in "\n".join(plain_rows)
+    assert any(ch in "\n".join(plain_rows) for ch in ("█", "▓", "▒"))
+
+    ansi_rows = render_png_to_canvas(png, cols=20, rows=5, use_ansi=True)
+    assert ansi_rows is not None and len(ansi_rows) == 5
+    assert all(_visible_len(r) == 20 for r in ansi_rows)
+    assert "▀" in ansi_rows[0]
+
+
+def test_gui_context_splits_right_panel_into_top_dag_and_bottom_screen_preview() -> None:
+    assert is_gui_context(_branching_tutorial_dict()) is False
+    gui_tut = _gui_tutorial_dict()
+    assert is_gui_context(gui_tut) is True
+
+    results = {
+        "open-portal": {
+            "status": "passed",
+            "executor": "twinerd",
+            "display": ":100",
+            "bound_url": "https://digitname.com/",
+            "actions": [{"action": "navigate", "status": "passed", "result": {"href": "https://digitname.com/", "title": "Digitname Portal"}}],
+        }
+    }
+    out_wireframe = render_split_graph_view(
+        gui_tut,
+        results,
+        ["== GUI Tutorial ==", "[2/4] ▶ Clicking sources tab ..."],
+        active_step_id="click-sources",
+        total_width=120,
+        use_ansi=False,
+    )
+    rows = out_wireframe.splitlines()
+    assert "GRAPH + GUI (40%)" in rows[0]
+    assert " ├─ GUI SCREEN (:100)" in out_wireframe
+    assert "┌─ [●○○] https://digitname.com/" in out_wireframe
+    assert "▶ CLICK" in out_wireframe
+    assert '.dn-nav button[data-tab="sources"]' in out_wireframe
+    for row in rows:
+        assert _visible_len(row) == 120
+
+    # KVM 2D crosshair & PNG screenshot mosaic modes
+    kvm_panel = render_gui_preview_panel(gui_tut, results, width=46, height=10, active_step_id="kvm-inspect", use_ansi=False)
+    assert len(kvm_panel) == 10
+    assert all(_visible_len(r) == 46 for r in kvm_panel)
+    assert "⌖" in "\n".join(kvm_panel) and "(640,380)" in "\n".join(kvm_panel)
+
+    png_panel = render_gui_preview_panel(
+        gui_tut,
+        results,
+        width=46,
+        height=10,
+        active_step_id="click-sources",
+        gui_state={"png_bytes": _make_test_png_rgb(44, 18), "cursor_xy": (640, 380), "screen_wh": (1280, 800)},
+        use_ansi=False,
+    )
+    assert len(png_panel) == 10
+    assert all(_visible_len(r) == 46 for r in png_panel)
+    assert "⌖" in "\n".join(png_panel)
+
+
+def test_run_tutorial_twinerd_emits_gui_context_without_persisting_png_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COTUTORIAL_HOME", str(tmp_path / "cotutorial-home"))
+    tut_path = tmp_path / "gui.json"
+    tut_path.write_text(json.dumps(_gui_tutorial_dict()), encoding="utf-8")
+
+    session = BoundTabSession(
+        scope=TabScopeConfig(
+            bound_url="https://digitname.com/",
+            bound_host="digitname.com",
+            vm="default",
+        ),
+        display=":100",
+        novnc_url="https://twinerd.com/vnc?autoconnect=1",
+        cdp_port=9246,
+        target_id="tab-1",
+        ws_url="ws://127.0.0.1:9246/devtools/page/1",
+    )
+
+    def _fake_cdp(ws_url: str, action: Dict[str, Any], *, bound_host: str, timeout: float = 15.0) -> Dict[str, Any]:
+        act = action.get("action")
+        if act == "navigate":
+            return {"action": "navigate", "status": "passed", "result": {"href": "https://digitname.com/", "title": "Digitname Portal"}}
+        return {"action": act, "selector": action.get("selector", ""), "status": "passed", "result": {"clicked": True}}
+
+    def _fake_kvm(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        return {"isError": False, "texts": ["ok"], "data": {}}
+
+    renderer = SplitGraphLiveRenderer(stream=io.StringIO(), total_width=120, use_ansi=False, gui_enabled=True)
+    tut, run = run_tutorial(
+        str(tut_path),
+        yes=True,
+        executor="twinerd",
+        twinerd_session=session,
+        cdp_runner=_fake_cdp,
+        kvm_executor=_fake_kvm,
+        tab_focus_verifier=lambda _w, _h: "https://digitname.com/",
+        on_step_event=renderer.handle_event,
+    )
+    assert tut.id == "demo-gui-twinerd"
+    assert run.overall_status == "awaiting_human"
+    assert renderer.gui_state.get("display") == ":100"
+    assert any(" ├─ GUI SCREEN (:100)" in frame and "GRAPH + GUI" in frame for frame in renderer.frames)
+    assert "png_bytes" not in json.dumps(run.step_results)

@@ -930,9 +930,24 @@ def run_tutorial(
             if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
                 step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
 
+    def _build_gui_context() -> Optional[Dict[str, Any]]:
+        if executor != "twinerd":
+            return None
+        ctx: Dict[str, Any] = {"enabled": True, "vm": vm}
+        if twinerd_session is not None:
+            ctx.update({
+                "display": twinerd_session.display,
+                "url": twinerd_session.bound_url,
+                "novnc_url": twinerd_session.novnc_url,
+            })
+        return ctx
+
     def _emit_step_event(event_name: str, **payload: Any) -> None:
         if on_step_event is None:
             return
+        gui_ctx = _build_gui_context()
+        if gui_ctx is not None and "gui_context" not in payload:
+            payload["gui_context"] = gui_ctx
         on_step_event(
             {
                 "event": event_name,
@@ -1056,7 +1071,26 @@ def run_tutorial(
         _emit_step_event("step_start", step_id=sid, step=step, index=index, total=total_waves)
         step_res = _run_one_step(step)
         step_results[sid] = step_res
-        _emit_step_event("step_finish", step_id=sid, step=step, result=step_res, index=index, total=total_waves)
+        gui_preview: Optional[Dict[str, Any]] = None
+        if (
+            on_step_event is not None
+            and executor == "twinerd"
+            and twinerd_session is not None
+            and cdp_runner is None
+            and str(getattr(twinerd_session, "ws_url", "")).startswith(("ws://", "wss://"))
+        ):
+            from cotutorial.graph_view import capture_live_cdp_preview
+
+            gui_preview = capture_live_cdp_preview(twinerd_session.ws_url, timeout=1.5) or None
+        _emit_step_event(
+            "step_finish",
+            step_id=sid,
+            step=step,
+            result=step_res,
+            index=index,
+            total=total_waves,
+            **({"gui_preview": gui_preview} if gui_preview else {}),
+        )
 
     if mark_human_done or human_steps:
         # Acknowledgements are normally applied before execution, but a gate can only be
