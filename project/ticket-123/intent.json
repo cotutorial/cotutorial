@@ -1,0 +1,87 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-123",
+  "summary": "Add one-step browser tab session sharing to TellMesh and url.twinerd.com plus cotutorial access alias",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-123/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/tab_share.py",
+    "src/cotutorial/workspace_server.py",
+    "tests/test_tab_share.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "0e37aaa0e8dbaa337e408b318d158535966116a0",
+    "targetBranch": "main",
+    "outcome": "Provide one-step `cotutorial twinerd share-tab` and Twinerd Workspace `/local/share-tab` (storing domain-scoped browser session bundles strictly over stdin into Lockerless and registering multi-user scoped shares in TellMesh to yield `https://url.twinerd.com/s/<id>`), plus top-level `cotutorial access` delegating to `lockerless find`.",
+    "nonGoals": [
+      "Sending raw cookies, tokens, or secrets to TellMesh or logging them in stdout/receipts"
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 35,
+    "budgets": {
+      "maxImplementationFiles": 6,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep Lockerless secret storage (cookies/sessionStorage over stdin) strictly separated from TellMesh control-plane share creation (`tab-sessions-api.php`), enforcing `SCOPE-SECRET-001` before any network request.",
+      "components": [
+        {
+          "name": "cotutorial-tab-share",
+          "paths": [
+            "src/cotutorial/tab_share.py",
+            "src/cotutorial/cli.py",
+            "src/cotutorial/workspace_server.py",
+            "tests/test_tab_share.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "CLI `cotutorial twinerd share-tab` (--list, --revoke, --dry-run, --json) and `cotutorial access`",
+        "Workspace endpoint POST /local/share-tab and UI controls"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": ["loading", "empty", "error", "success"],
+        "evidence": ["tests/test_tab_share.py"]
+      },
+      "rollback": "Revert the ticket/123 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src python3 -m pytest tests/test_tab_share.py tests/test_browser_tab_picker.py tests/test_workspace_form.py tests/test_secret_relay.py -q"
+        ],
+        "evidence": "Unit tests pass covering scope/user/URL sanitization, Lockerless stdin storage, TellMesh API, CLI, and workspace endpoint."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Managed governance gate passes GOV-PASS."
+      }
+    ]
+  }
+}

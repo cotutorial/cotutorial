@@ -75,6 +75,12 @@ from cotutorial.secret_relay import (
     read_secret_from_stdin_or_prompt,
     vm_inject_secret_from_share,
 )
+from cotutorial.tab_share import (
+    list_shared_tab_sessions,
+    revoke_shared_tab_session,
+    run_lockerless_access,
+    share_browser_tab_session,
+)
 from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp, run_twinerd_demo, run_twinerd_guide
 from cotutorial.uribus_runtime import emit_tutorial_uribus_jsonl, execute_tutorial_uribus
 from cotutorial.workspace_server import create_workspace_server
@@ -359,6 +365,28 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_launch.add_argument("--execute", action="store_true")
     p_tw_launch.add_argument("--json", action="store_true")
 
+    p_tw_share_tab = tw_sub.add_parser("share-tab", help="Share a browser tab session via Lockerless + TellMesh -> url.twinerd.com/s/<id>")
+    p_tw_share_tab.add_argument("--browser", choices=("all", "firefox", "chrome", "chromium", "brave"), default="all")
+    p_tw_share_tab.add_argument("--tab", type=int, default=None, help="1-based recent tab index (default: 1)")
+    p_tw_share_tab.add_argument("--url", default="", help="Explicit HTTPS target URL instead of picking a tab")
+    p_tw_share_tab.add_argument("--title", default="", help="Human-readable label for the shared session")
+    p_tw_share_tab.add_argument("--scope", default="", help="wellmanifest/scope (domain/org/project[/workspace[/user]])")
+    p_tw_share_tab.add_argument("--users", "--allow", dest="users", action="append", default=[], help="Allowed recipient email(s) or pa_... sub (repeatable or comma-separated)")
+    p_tw_share_tab.add_argument("--access", choices=("view", "interactive"), default="view")
+    p_tw_share_tab.add_argument("--open-mode", dest="open_mode", choices=("both", "twinerd", "url_twinerd"), default="both")
+    p_tw_share_tab.add_argument("--ttl", type=int, default=3600, help="Share TTL in seconds (300..86400)")
+    p_tw_share_tab.add_argument("--vm", default="default")
+    p_tw_share_tab.add_argument("--novnc-url", default="")
+    p_tw_share_tab.add_argument("--display", default="")
+    p_tw_share_tab.add_argument("--device-id", default="")
+    p_tw_share_tab.add_argument("--lockerless-entry", default="", help="Optional Lockerless entry name for cookie/sessionStorage bundle")
+    p_tw_share_tab.add_argument("--no-store-session", action="store_true", help="Do not extract or store Firefox cookies/sessionStorage in Lockerless")
+    p_tw_share_tab.add_argument("--acting-user", default="", help="Optional acting owner email for service-token calls")
+    p_tw_share_tab.add_argument("--list", dest="list_shares", action="store_true", help="List existing TellMesh tab session shares")
+    p_tw_share_tab.add_argument("--revoke", default="", help="Revoke an existing share_id (tbs_...)")
+    p_tw_share_tab.add_argument("--dry-run", action="store_true")
+    p_tw_share_tab.add_argument("--json", action="store_true")
+
     p_query = sub.add_parser("query", help="Query cotutorial UriBus runs with the shared uribus SQL subset")
     p_query.add_argument("sql", nargs="?", default="select *", help="SQL subset (default: select *)")
     p_query.add_argument("--runs-dir", default="", help="Directory with *.uribus.jsonl (default: ~/.config/cotutorial/runs)")
@@ -476,6 +504,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_doc = sub.add_parser("doctor", help="Check native .so artifacts, PersonAuth, OQLLM, Lockerless, and Twinerd readiness")
     p_doc.add_argument("--json", action="store_true")
+
+    p_access = sub.add_parser("access", help="Search Vault & SSH credentials table via lockerless find")
+    p_access.add_argument("query", nargs="*", default=[], help="Search keywords (entry name, host, origin)")
+    p_access.add_argument("--markdown", action="store_true")
+    p_access.add_argument("--table", action="store_true")
+    p_access.add_argument("--json", action="store_true")
+    p_access.add_argument("--select", type=int, default=None)
+    p_access.add_argument("--ssh-authorize", action="store_true")
 
     return parser
 
@@ -885,7 +921,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         print(f"!{t['novnc_url']}")
                 print(f"!{st['tellmesh_connect_url']}")
             return 0
-        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "env-to-lockerless", "share-service", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
+        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "env-to-lockerless", "share-service", "share-tab", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
             tut = None
         else:
             tut, _ = plan_tutorial(args.target)
@@ -1125,6 +1161,59 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 )
                 return 3
             return 0
+        if args.tw_command == "share-tab":
+            try:
+                if args.list_shares:
+                    res = list_shared_tab_sessions(scope=args.scope, acting_user=args.acting_user)
+                    print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"shares={len(res.get('items') or [])} status={res.get('status')}")
+                    return 0 if res.get("status") == "ok" else 1
+                if args.revoke:
+                    res = revoke_shared_tab_session(args.revoke, acting_user=args.acting_user)
+                    print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"revoked={args.revoke} status={res.get('status')}")
+                    return 0 if res.get("status") == "revoked" else 1
+                if not args.scope or not args.users:
+                    print("cotutorial twinerd share-tab requires --scope domain/org/project and --users recipient@example.com", file=sys.stderr)
+                    return 2
+                res = share_browser_tab_session(
+                    url=args.url,
+                    browser=args.browser,
+                    tab_index=args.tab,
+                    title=args.title,
+                    scope=args.scope,
+                    allowed_users=args.users,
+                    access_level=args.access,
+                    open_mode=args.open_mode,
+                    ttl_s=args.ttl,
+                    vm=args.vm,
+                    novnc_url=args.novnc_url or None,
+                    display=args.display or None,
+                    device_id=args.device_id,
+                    lockerless_entry=args.lockerless_entry,
+                    store_session=not bool(args.no_store_session),
+                    acting_user=args.acting_user,
+                    dry_run=bool(args.dry_run),
+                )
+            except (ValueError, RuntimeError) as exc:
+                msg = redact_secrets(str(exc))
+                if args.json:
+                    print(json.dumps({"schema": "cotutorial.tab-share/v1", "status": "error", "error": msg}, indent=2, ensure_ascii=False))
+                else:
+                    print(f"share-tab error: {msg}", file=sys.stderr)
+                return 2
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                if res.get("status") == "dry_run":
+                    print(f"Dry-run share-tab ready for {res.get('target_url')} ({res.get('scope_uri')})")
+                    print(f"Manage UI: !{res.get('tellmesh_manage_url')}")
+                elif res.get("status") == "shared":
+                    print(f"Shared tab {res.get('share_id')} ({res.get('session_store', {}).get('note', '')})")
+                    print(f"url.twinerd.com: !{res.get('url_twinerd')}")
+                    print(f"Twinerd Portal:  !{res.get('twinerd_portal_url')}")
+                    print(f"TellMesh Manage: !{res.get('tellmesh_manage_url')}")
+                else:
+                    print(f"share-tab failed ({res.get('http_status')}): {redact_secrets(str(res.get('error')))}", file=sys.stderr)
+            return 0 if res.get("status") in ("shared", "dry_run") else 1
 
     if args.command == "query":
         if args.tui:
@@ -1427,6 +1516,31 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 for p in procs:
                     print(f"[{p['kind']}] {p['uri']} — {p['desc']}")
             return 0
+
+    if args.command == "access":
+        find_args: List[str] = list(args.query or [])
+        if args.markdown:
+            find_args.append("--markdown")
+        if args.table:
+            find_args.append("--table")
+        if args.json:
+            find_args.append("--json")
+        if args.select is not None:
+            find_args.extend(["--select", str(args.select)])
+        if args.ssh_authorize:
+            find_args.append("--ssh-authorize")
+        res = run_lockerless_access(find_args)
+        if res["status"] == "unavailable":
+            if args.json:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(res["stderr"], file=sys.stderr)
+            return 2
+        if res["stdout"]:
+            print(res["stdout"], end="")
+        if res["stderr"]:
+            print(res["stderr"], end="", file=sys.stderr)
+        return int(res["returncode"])
 
     if args.command == "doctor":
         vinfo, creds, lockerless, tw = probe_version(), load_credentials(), list_lockerless_metadata(), discover_twinerd_targets()
