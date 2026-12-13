@@ -1,0 +1,98 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-132",
+  "summary": "Fix TellMesh tab-share PersonAuth SSO, add --share-twinerd and flicker-free live GUI links",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-132/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/graph_view.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/tab_share.py",
+    "tests/test_graph_view.py",
+    "tests/test_tab_share.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "b836d2a8b82f4fd5de23681533f40ae99cb9827c",
+    "targetBranch": "main",
+    "outcome": "Fix TellMesh tab-session PersonAuth SSO fallback, add --share-twinerd to cotutorial run/registry run to expose share.twinerd.com/s/<id>, url.twinerd.com/s/<id>, and noVNC links cleanly, and polish -g with flicker-free TTY redraw and live elapsed timer.",
+    "nonGoals": [
+      "Rewriting Twinerd noVNC daemon or nginx proxy topology",
+      "Modifying unrelated non-Twinerd tutorial executors"
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 40,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Prefer valid PersonAuth pa_at_* over Heyasa hsc_* tokens with HTTP 401 candidate retry in tab_share.py, expose share_twinerd_session() and --share-twinerd across runner/cli, show Share/noVNC row even over PNG mosaics, and replace \\x1b[2J flash with in-place \\x1b[H/\\x1b[K/\\x1b[J + cursor hide.",
+      "components": [
+        {
+          "name": "tab-share-sso-cli",
+          "paths": [
+            "src/cotutorial/tab_share.py",
+            "src/cotutorial/runner.py",
+            "src/cotutorial/cli.py",
+            "tests/test_tab_share.py"
+          ]
+        },
+        {
+          "name": "graph-gui-polish",
+          "paths": [
+            "src/cotutorial/graph_view.py",
+            "tests/test_graph_view.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Optional --share-twinerd, --share-scope, --share-users, --share-access flags on run and registry run; share_twinerd_session() helper."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": [
+          "loading",
+          "empty",
+          "error",
+          "success"
+        ],
+        "evidence": [
+          "tests/test_graph_view.py"
+        ]
+      },
+      "rollback": "Revert ticket-132 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_tab_share.py tests/test_graph_view.py -q",
+          "PYTHONPATH=src pytest -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "tab_share and graph_view tests, full suite, and governance-check pass cleanly."
+      }
+    ]
+  }
+}

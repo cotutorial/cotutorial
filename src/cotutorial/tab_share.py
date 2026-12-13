@@ -22,6 +22,8 @@ from cotutorial.browser_picker import (
 from cotutorial.ops_bridge import _resolve_tellmesh_auth
 from cotutorial.secret_relay import list_recent_browser_tabs
 
+DEFAULT_SHARE_TWINERD_BASE = "https://share.twinerd.com"
+
 _SENSITIVE_QUERY_KEYS = frozenset({
     "token",
     "access_token",
@@ -276,14 +278,53 @@ def store_tab_session_in_lockerless(
     }
 
 
+def _attach_share_twinerd(item: Any) -> Any:
+    if not isinstance(item, dict):
+        return item
+    out = dict(item)
+    sid = str(out.get("share_id") or "").strip()
+    if sid and _SHARE_ID_RE.match(sid) and not out.get("share_twinerd"):
+        base = (os.environ.get("TWINERD_SHARE_BASE") or DEFAULT_SHARE_TWINERD_BASE).rstrip("/")
+        out["share_twinerd"] = f"{base}/s/{sid}"
+    return out
+
+
 def _resolve_tab_sessions_auth(*, acting_user: str = "") -> Tuple[str, str, str]:
     origin, op_token = _resolve_tellmesh_auth()
     creds = load_credentials() or {}
     actor = acting_user.strip().lower() or str(creds.get("email") or os.environ.get("TELLMESH_ACTING_USER") or "").strip().lower()
+    pa_token = str(creds.get("access_token") or "").strip()
+    # Explicit non-Heyasa bearer tokens (e.g. TELLMESH_DECISION_TOKEN / operator token) take priority;
+    # Heyasa's hsc_* CLI token is rejected by /login/tab-sessions-api.php, so prefer PersonAuth pa_at_* over hsc_*.
+    if op_token and not op_token.startswith("hsc_"):
+        return origin, op_token, actor
+    if pa_token.startswith("pa_at_"):
+        return origin, pa_token, ""
     if op_token:
         return origin, op_token, actor
-    pa_token = str(creds.get("access_token") or "").strip()
     return origin, pa_token, ""
+
+
+def _resolve_tab_sessions_auth_candidates(*, acting_user: str = "") -> List[Tuple[str, str, str]]:
+    origin, primary_tok, primary_actor = _resolve_tab_sessions_auth(acting_user=acting_user)
+    candidates: List[Tuple[str, str, str]] = []
+    seen_tokens: set[str] = set()
+    if primary_tok:
+        candidates.append((origin, primary_tok, primary_actor))
+        seen_tokens.add(primary_tok)
+
+    creds = load_credentials() or {}
+    pa_token = str(creds.get("access_token") or "").strip()
+    if pa_token.startswith("pa_at_") and pa_token not in seen_tokens:
+        candidates.append((origin, pa_token, ""))
+        seen_tokens.add(pa_token)
+
+    env_or_cfg_origin, op_token = _resolve_tellmesh_auth()
+    eff_actor = acting_user.strip().lower() or str(creds.get("email") or os.environ.get("TELLMESH_ACTING_USER") or "").strip().lower()
+    if op_token and op_token not in seen_tokens:
+        candidates.append((env_or_cfg_origin or origin, op_token, eff_actor))
+        seen_tokens.add(op_token)
+    return candidates
 
 
 def tellmesh_tab_sessions_request(
@@ -297,8 +338,8 @@ def tellmesh_tab_sessions_request(
     opener: Any = None,
 ) -> Tuple[bool, int, Dict[str, Any]]:
     """Send a secret-checked request to TellMesh `/login/tab-sessions-api.php`."""
-    origin, token, resolved_actor = _resolve_tab_sessions_auth(acting_user=acting_user)
-    if not token:
+    candidates = _resolve_tab_sessions_auth_candidates(acting_user=acting_user)
+    if not candidates:
         return False, 401, {
             "ok": False,
             "code": "tellmesh_token_missing",
@@ -312,34 +353,42 @@ def tellmesh_tab_sessions_request(
         for k, v in query.items():
             if v:
                 params[k] = v
-    url = f"{origin}/login/tab-sessions-api.php?{urllib.parse.urlencode(params)}"
-    headers: Dict[str, str] = {
-        "Accept": "application/json",
-        "Authorization": f"Bearer {token}",
-    }
-    if method.upper() == "POST":
-        headers["X-Tellmesh-Tab-Sessions"] = "1"
-    if resolved_actor:
-        headers["X-Tellmesh-Acting-User"] = resolved_actor
-
     raw = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
-    if raw is not None:
-        headers["Content-Type"] = "application/json"
-
-    req = urllib.request.Request(url, data=raw, method=method.upper(), headers=headers)
     url_open = opener or urllib.request.urlopen
-    try:
-        with url_open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return True, int(getattr(resp, "status", 200)), data if isinstance(data, dict) else {"raw": data}
-    except urllib.error.HTTPError as exc:
+
+    last_status = 401
+    last_err: Dict[str, Any] = {"ok": False, "code": "auth_required", "error": "Unauthorized"}
+    for origin, token, resolved_actor in candidates:
+        url = f"{origin}/login/tab-sessions-api.php?{urllib.parse.urlencode(params)}"
+        headers: Dict[str, str] = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+        }
+        if method.upper() == "POST":
+            headers["X-Tellmesh-Tab-Sessions"] = "1"
+        if resolved_actor:
+            headers["X-Tellmesh-Acting-User"] = resolved_actor
+        if raw is not None:
+            headers["Content-Type"] = "application/json"
+
+        req = urllib.request.Request(url, data=raw, method=method.upper(), headers=headers)
         try:
-            err = json.loads(exc.read().decode("utf-8", errors="replace"))
-        except Exception:
-            err = {"ok": False, "error": f"http_{exc.code}"}
-        return False, int(exc.code), err if isinstance(err, dict) else {"ok": False, "error": str(err)}
-    except Exception as exc:
-        return False, 503, {"ok": False, "code": "tellmesh_unreachable", "error": str(exc)}
+            with url_open(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return True, int(getattr(resp, "status", 200)), data if isinstance(data, dict) else {"raw": data}
+        except urllib.error.HTTPError as exc:
+            try:
+                err = json.loads(exc.read().decode("utf-8", errors="replace"))
+            except Exception:
+                err = {"ok": False, "error": f"http_{exc.code}"}
+            last_status = int(exc.code)
+            last_err = err if isinstance(err, dict) else {"ok": False, "error": str(err)}
+            if last_status == 401:
+                continue
+            return False, last_status, last_err
+        except Exception as exc:
+            return False, 503, {"ok": False, "code": "tellmesh_unreachable", "error": str(exc)}
+    return False, last_status, last_err
 
 
 def share_browser_tab_session(
@@ -456,18 +505,94 @@ def share_browser_tab_session(
             "tellmesh_manage_url": manage_url,
         }
 
-    item = data["item"]
+    item = _attach_share_twinerd(data["item"])
     return {
         "schema": "cotutorial.tab-share/v1",
         "status": "shared",
         "http_status": http_status,
         "share_id": item.get("share_id"),
+        "share_twinerd": item.get("share_twinerd"),
         "url_twinerd": item.get("url_twinerd"),
         "twinerd_portal_url": item.get("twinerd_portal_url"),
         "tellmesh_manage_url": manage_url,
         "item": item,
         "session_store": session_store,
     }
+
+
+def _resolve_self_share_email(*, acting_user: str = "", opener: Any = None) -> str:
+    if acting_user.strip():
+        return acting_user.strip().lower()
+    creds = load_credentials() or {}
+    email = str(creds.get("email") or os.environ.get("TELLMESH_ACTING_USER") or "").strip().lower()
+    if email:
+        return email
+    pa_token = str(creds.get("access_token") or "").strip()
+    if pa_token.startswith("pa_at_"):
+        issuer = str(creds.get("issuer") or "https://personauth.com").rstrip("/")
+        req = urllib.request.Request(
+            f"{issuer}/oauth/userinfo",
+            headers={"Authorization": f"Bearer {pa_token}", "Accept": "application/json"},
+        )
+        url_open = opener or urllib.request.urlopen
+        try:
+            with url_open(req, timeout=5.0) as resp:
+                info = json.loads(resp.read().decode("utf-8"))
+                resolved = str((info or {}).get("email") or "").strip().lower()
+                if resolved:
+                    return resolved
+        except Exception:
+            pass
+    return ""
+
+
+def share_twinerd_session(
+    session: Any,
+    *,
+    title: str = "",
+    scope: str = "",
+    allowed_users: Union[str, Sequence[str]] = (),
+    access_level: str = "view",
+    ttl_s: int = 3600,
+    acting_user: str = "",
+    opener: Any = None,
+) -> Dict[str, Any]:
+    """Mint a live `share.twinerd.com` + `url.twinerd.com` TellMesh share for a bound Twinerd session."""
+    bound_url = str(getattr(session, "bound_url", "") or "").strip()
+    if not bound_url:
+        raise ValueError("Twinerd session has no bound_url to share.")
+    parsed = urllib.parse.urlparse(bound_url)
+    host = (parsed.hostname or "twinerd.com").strip().lower()
+    display = str(getattr(session, "display", "") or "").strip()
+    novnc_url = str(getattr(session, "novnc_url", "") or "").strip()
+    vm = str(getattr(session, "vm", "default") or "default").strip() or "default"
+
+    eff_scope = scope.strip() or f"scope://{host}/cotutorial/live"
+    if isinstance(allowed_users, str):
+        users_in: Union[str, List[str]] = allowed_users.strip()
+    else:
+        users_in = [str(u).strip() for u in (allowed_users or ()) if str(u).strip()]
+    if not users_in:
+        self_email = _resolve_self_share_email(acting_user=acting_user, opener=opener)
+        if not self_email:
+            raise ValueError("Brak odbiorcy (--share-users lub zalogowanego konta PersonAuth) dla --share-twinerd.")
+        users_in = [self_email]
+
+    return share_browser_tab_session(
+        url=bound_url,
+        title=(title or f"Twinerd {display or host}").strip()[:120],
+        scope=eff_scope,
+        allowed_users=users_in,
+        access_level=access_level,
+        open_mode="both",
+        ttl_s=ttl_s,
+        vm=vm,
+        novnc_url=novnc_url or None,
+        display=display or None,
+        store_session=False,
+        acting_user=acting_user,
+        opener=opener,
+    )
 
 
 def list_shared_tab_sessions(
@@ -487,11 +612,14 @@ def list_shared_tab_sessions(
         acting_user=acting_user,
         opener=opener,
     )
+    out_data = dict(data)
+    if isinstance(out_data.get("items"), list):
+        out_data["items"] = [_attach_share_twinerd(it) for it in out_data["items"]]
     return {
         "schema": "cotutorial.tab-share-list/v1",
         "status": "ok" if ok else "error",
         "http_status": http_status,
-        **data,
+        **out_data,
     }
 
 
@@ -511,11 +639,14 @@ def revoke_shared_tab_session(
         acting_user=acting_user,
         opener=opener,
     )
+    out_data = dict(data)
+    if isinstance(out_data.get("item"), dict):
+        out_data["item"] = _attach_share_twinerd(out_data["item"])
     return {
         "schema": "cotutorial.tab-share-revoke/v1",
         "status": "revoked" if ok else "error",
         "http_status": http_status,
-        **data,
+        **out_data,
     }
 
 

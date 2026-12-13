@@ -213,6 +213,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--novnc-url", dest="novnc_url", default=None, help="Target noVNC URL to bind X11 display for --executor twinerd")
     p_run.add_argument("--no-transfer-session", dest="no_transfer_session", action="store_true",
                        help="Disable automatic domain-scoped host browser cookie/sessionStorage transfer")
+    p_run.add_argument("--share-twinerd", dest="share_twinerd", action="store_true",
+                       help="Create and display a live TellMesh https://share.twinerd.com/s/<id> browser/noVNC link")
+    p_run.add_argument("--share-scope", dest="share_scope", default="",
+                       help="Optional wellmanifest/scope URI for --share-twinerd (default: scope://<host>/cotutorial/live)")
+    p_run.add_argument("--share-users", dest="share_users", default="",
+                       help="Comma-separated allowed users/emails for --share-twinerd (default: logged-in PersonAuth email)")
+    p_run.add_argument("--share-access", dest="share_access", choices=("view", "interactive"), default="view",
+                       help="Access mode for --share-twinerd (default: view)")
     p_run.add_argument("--twinerd", action="store_true", help="Attach Twinerd VM noVNC guide/demo execution")
     p_run.add_argument("--twinerd-mode", choices=("guide", "demo"), default="guide")
     p_run.add_argument("--vm", default="default")
@@ -501,6 +509,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--browser", choices=("auto", "firefox", "chrome", "chromium", "brave"), default="auto")
     p_reg_run.add_argument("--novnc-url", dest="novnc_url", default=None, help="Target noVNC URL for --executor twinerd")
     p_reg_run.add_argument("--no-transfer-session", dest="no_transfer_session", action="store_true")
+    p_reg_run.add_argument("--share-twinerd", dest="share_twinerd", action="store_true",
+                           help="Create and display a live TellMesh https://share.twinerd.com/s/<id> browser/noVNC link")
+    p_reg_run.add_argument("--share-scope", dest="share_scope", default="",
+                           help="Optional wellmanifest/scope URI for --share-twinerd (default: scope://<host>/cotutorial/live)")
+    p_reg_run.add_argument("--share-users", dest="share_users", default="",
+                           help="Comma-separated allowed users/emails for --share-twinerd (default: logged-in PersonAuth email)")
+    p_reg_run.add_argument("--share-access", dest="share_access", choices=("view", "interactive"), default="view",
+                           help="Access mode for --share-twinerd (default: view)")
     p_reg_run.add_argument("--vm", default="default")
     p_reg_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
     p_reg_run.add_argument("--cdp-port", type=int, default=0)
@@ -592,6 +608,10 @@ def _registry_invocation_hint(target: str, tut, args) -> str:
             extra += " --human-done"
         if getattr(args, "allow_shell_probes", False):
             extra += " --allow-shell-probes"
+        if getattr(args, "share_twinerd", False):
+            extra += " --share-twinerd"
+        if getattr(args, "graph", False):
+            extra += " -g"
         return f"!cotutorial registry run {target} --executor twinerd{extra} --yes"
 
     commands = [entry["command"] for step in tut.steps for entry in _declared_step_commands(step)]
@@ -604,6 +624,55 @@ def _registry_invocation_hint(target: str, tut, args) -> str:
     if getattr(args, "allow_shell_probes", False):
         flags += " --allow-shell-probes"
     return f"!cotutorial registry run {target} --executor shell --yes {flags}"
+
+
+def _parse_share_users(raw: Any) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    return tuple(u.strip() for u in str(raw).split(",") if u.strip())
+
+
+def _collect_twinerd_live_links(
+    run: Any,
+    *,
+    gui_state: Optional[Dict[str, Any]] = None,
+    executor: str = "",
+    share_requested: bool = False,
+) -> List[str]:
+    """Collect clickable share.twinerd.com, url.twinerd.com, and local noVNC links for Twinerd runs."""
+    g = dict(gui_state or {})
+    share_url = str(g.get("share_url") or "")
+    url_twinerd = str(g.get("url_twinerd") or "")
+    novnc_url = str(g.get("novnc_url") or "")
+    share_error = str(g.get("share_error") or "")
+
+    saw_twinerd = bool(executor == "twinerd" or novnc_url or share_url)
+    for rec in (getattr(run, "step_results", None) or {}).values():
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("executor") == "twinerd" or rec.get("display") or rec.get("novnc_url"):
+            saw_twinerd = True
+        if not share_url and rec.get("share_twinerd"):
+            share_url = str(rec["share_twinerd"])
+        if not url_twinerd and rec.get("url_twinerd"):
+            url_twinerd = str(rec["url_twinerd"])
+        if not novnc_url and (rec.get("novnc_url") or rec.get("vm_novnc_url")):
+            novnc_url = str(rec.get("novnc_url") or rec.get("vm_novnc_url"))
+        if not share_error and rec.get("share_error"):
+            share_error = str(rec["share_error"])
+
+    lines: List[str] = []
+    if share_url:
+        lines.append(f"share.twinerd.com: !{share_url}")
+    if url_twinerd:
+        lines.append(f"url.twinerd.com:   !{url_twinerd}")
+    if novnc_url:
+        lines.append(f"Twinerd noVNC:     !{novnc_url}")
+    if share_error:
+        lines.append(f"note: TellMesh share unavailable: {redact_secrets(share_error)}")
+    elif saw_twinerd and not share_requested and not share_url:
+        lines.append("Tip: pass --share-twinerd to mint a TellMesh share link on https://share.twinerd.com/s/<id>.")
+    return lines
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -859,6 +928,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     vm=args.vm, connector=args.connector,
                     cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
                     on_step_event=(live_renderer.handle_event if live_renderer else None),
+                    share_twinerd=bool(getattr(args, "share_twinerd", False)),
+                    share_scope=str(getattr(args, "share_scope", "") or ""),
+                    share_users=_parse_share_users(getattr(args, "share_users", "")),
+                    share_access=str(getattr(args, "share_access", "view") or "view"),
                 )
         else:
             tut, run = run_tutorial(
@@ -875,6 +948,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 vm=args.vm, connector=args.connector,
                 cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
                 on_step_event=(live_renderer.handle_event if live_renderer else None),
+                share_twinerd=bool(getattr(args, "share_twinerd", False)),
+                share_scope=str(getattr(args, "share_scope", "") or ""),
+                share_users=_parse_share_users(getattr(args, "share_users", "")),
+                share_access=str(getattr(args, "share_access", "view") or "view"),
             )
         tw_res = None
         if args.twinerd:
@@ -899,6 +976,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
         elif use_graph:
             extra_lines = [f'note: --cmd entry matched no step and ran nothing: "{entry}"' for entry in _unused_allowlist_entries(tut, args.cmd)]
             gui_st = dict(live_renderer.gui_state) if live_renderer else {}
+            extra_lines.extend(
+                _collect_twinerd_live_links(
+                    run,
+                    gui_state=gui_st,
+                    executor=args.executor,
+                    share_requested=bool(getattr(args, "share_twinerd", False)),
+                )
+            )
             if portal_sync_res is not None:
                 extra_lines.append(f"!{portal_sync_res['run']['reuse_url']}")
             if tw_res:
@@ -911,6 +996,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(format_run_report(tut, run))
             for entry in _unused_allowlist_entries(tut, args.cmd):
                 print(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
+            for link_line in _collect_twinerd_live_links(
+                run,
+                executor=args.executor,
+                share_requested=bool(getattr(args, "share_twinerd", False)),
+            ):
+                print(link_line)
             if portal_sync_res is not None:
                 print(f"!{portal_sync_res['run']['reuse_url']}")
             if tw_res:
@@ -1310,7 +1401,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
             try:
                 if args.list_shares:
                     res = list_shared_tab_sessions(scope=args.scope, acting_user=args.acting_user)
-                    print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"shares={len(res.get('items') or [])} status={res.get('status')}")
+                    if args.json:
+                        print(json.dumps(res, indent=2, ensure_ascii=False))
+                    else:
+                        print(f"shares={len(res.get('items') or [])} status={res.get('status')}")
+                        for item in res.get("items") or []:
+                            share_link = item.get("share_twinerd") or item.get("url_twinerd") or ""
+                            print(f"  {item.get('share_id')} | {item.get('title')} | !{share_link}")
                     return 0 if res.get("status") == "ok" else 1
                 if args.revoke:
                     res = revoke_shared_tab_session(args.revoke, acting_user=args.acting_user)
@@ -1353,9 +1450,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"Manage UI: !{res.get('tellmesh_manage_url')}")
                 elif res.get("status") == "shared":
                     print(f"Shared tab {res.get('share_id')} ({res.get('session_store', {}).get('note', '')})")
-                    print(f"url.twinerd.com: !{res.get('url_twinerd')}")
-                    print(f"Twinerd Portal:  !{res.get('twinerd_portal_url')}")
-                    print(f"TellMesh Manage: !{res.get('tellmesh_manage_url')}")
+                    if res.get("share_twinerd"):
+                        print(f"share.twinerd.com: !{res.get('share_twinerd')}")
+                    print(f"url.twinerd.com:   !{res.get('url_twinerd')}")
+                    print(f"Twinerd Portal:    !{res.get('twinerd_portal_url')}")
+                    print(f"TellMesh Manage:   !{res.get('tellmesh_manage_url')}")
                 else:
                     print(f"share-tab failed ({res.get('http_status')}): {redact_secrets(str(res.get('error')))}", file=sys.stderr)
             return 0 if res.get("status") in ("shared", "dry_run") else 1
@@ -1620,20 +1719,36 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 connector=args.connector,
                 cdp_port=args.cdp_port,
                 on_step_event=(live_renderer.handle_event if live_renderer else None),
+                share_twinerd=bool(getattr(args, "share_twinerd", False)),
+                share_scope=str(getattr(args, "share_scope", "") or ""),
+                share_users=_parse_share_users(getattr(args, "share_users", "")),
+                share_access=str(getattr(args, "share_access", "view") or "view"),
             )
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
             if args.json:
                 print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False))
             elif use_graph:
-                extra_lines: List[str] = []
+                gui_st = dict(live_renderer.gui_state) if live_renderer else {}
+                extra_lines = _collect_twinerd_live_links(
+                    run,
+                    gui_state=gui_st,
+                    executor=args.executor,
+                    share_requested=bool(getattr(args, "share_twinerd", False)),
+                )
                 if run.overall_status != "completed":
                     extra_lines.append(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
                     extra_lines.append(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
-                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(live_renderer.gui_state if live_renderer else None)))
+                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None)))
             else:
                 print(format_run_report(tut, run))
+                for link_line in _collect_twinerd_live_links(
+                    run,
+                    executor=args.executor,
+                    share_requested=bool(getattr(args, "share_twinerd", False)),
+                ):
+                    print(link_line)
                 if run.overall_status != "completed":
                     print(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
