@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -191,15 +192,67 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + pad)
 
 
+def _parse_expiry_epoch(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value)
+    if isinstance(value, str) and (text := value.strip()):
+        try:
+            dt = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+        except ValueError as exc:
+            raise ValueError("Invalid TellMesh grant receipt expires_at") from exc
+        if dt.tzinfo is None:
+            raise ValueError("Invalid TellMesh grant receipt expires_at")
+        return int(dt.astimezone(timezone.utc).timestamp())
+    raise ValueError("Invalid TellMesh grant receipt expires_at")
+
+
+def _canonical_portal_receipt_bytes(payload: Dict[str, Any]) -> bytes:
+    without_sig = {k: v for k, v in payload.items() if k != "signature"}
+    return json.dumps(without_sig, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def lease_tellmesh_grant_hmac() -> Optional[str]:
+    """Lease the TellMesh grant HMAC key from Lockerless in memory without logging or printing it."""
+    try:
+        proc = subprocess.run(
+            [
+                "lockerless",
+                "lease",
+                "--name",
+                "tellmesh-grant-hmac",
+                "--origin",
+                "https://tellmesh.com",
+                "--field",
+                "api_key",
+                "--purpose",
+                "cotutorial-verify-grant",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        data = json.loads(proc.stdout)
+        secret = data.get("secret") if isinstance(data, dict) else None
+        return secret if isinstance(secret, str) and secret else None
+    except Exception:
+        return None
+
+
 def verify_grant_receipt(
     receipt_token: str,
     *,
     required_uri: Optional[str] = None,
     required_effect: Optional[str] = None,
     hmac_secret: Optional[str] = None,
+    require_hmac: bool = False,
     now: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Validate tellmesh.grant-receipt/v1 (`tmrcpt1.<b64url>` or `<payload>.<sig>`)."""
+    """Validate tellmesh.grant-receipt/v1 (`tmrcpt1.<b64url>` Format A or `tmrcpt1.<b64>.<sig>` Format B)."""
     if not isinstance(receipt_token, str) or not receipt_token.startswith("tmrcpt1."):
         raise ValueError("TellMesh grant receipt must start with 'tmrcpt1.'")
     parts = receipt_token.split(".")
@@ -210,9 +263,14 @@ def verify_grant_receipt(
         raise ValueError("Unsupported TellMesh grant receipt schema")
 
     ts = int(now if now is not None else time.time())
-    exp = payload.get("expires_at")
-    if isinstance(exp, (int, float)) and ts > int(exp):
+    exp = _parse_expiry_epoch(payload.get("expires_at"))
+    if exp is not None and ts > exp:
         raise ValueError("TellMesh grant receipt expired")
+
+    approved_by = str(payload.get("approved_by") or "").strip()
+    principal = str(payload.get("principal") or "").strip()
+    if approved_by and principal and approved_by == principal:
+        raise ValueError("TellMesh grant self-approval denied")
 
     if required_uri:
         pattern = str(payload.get("uri_pattern") or payload.get("uri") or "")
@@ -220,15 +278,28 @@ def verify_grant_receipt(
             raise ValueError(f"TellMesh grant URI mismatch: {required_uri!r} not covered by {pattern!r}")
 
     if required_effect:
-        effects = payload.get("effects") or []
-        if required_effect not in effects:
+        effects = {str(e) for e in (payload.get("effects") or [])}
+        aliases = {"exec": {"exec", "execute"}, "execute": {"exec", "execute"}}
+        accepted = aliases.get(required_effect, {required_effect})
+        if not (effects & accepted):
             raise ValueError(f"TellMesh grant lacks required effect {required_effect!r}")
 
     secret = hmac_secret or os.environ.get("OQLLM_TELLMESH_RECEIPT_SECRET", "")
-    if secret and len(parts) == 3:
+    if require_hmac and not secret:
+        raise ValueError("TellMesh grant HMAC secret required for verification")
+    if len(parts) == 3 and secret:
         expected = hmac.new(secret.encode("utf-8"), parts[1].encode("ascii"), hashlib.sha256).digest()
         actual = _b64url_decode(parts[2])
         if not hmac.compare_digest(expected, actual):
+            raise ValueError("TellMesh grant HMAC signature invalid")
+    elif len(parts) == 2 and secret:
+        embedded_sig = str(payload.get("signature") or "").strip().lower()
+        if not embedded_sig:
+            raise ValueError("TellMesh portal grant missing embedded signature")
+        expected_hex = hmac.new(
+            secret.encode("utf-8"), _canonical_portal_receipt_bytes(payload), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(expected_hex, embedded_sig):
             raise ValueError("TellMesh grant HMAC signature invalid")
 
     return payload

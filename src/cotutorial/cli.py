@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import secrets
 import shlex
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterator, List, Optional
 from urllib.parse import urlparse
 
 from cotutorial import redact_secrets
@@ -25,6 +27,7 @@ from cotutorial.auth import (
 from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
 from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures, tutorial_to_taskand_dag
 from cotutorial.env_to_lockerless import format_env_import_report, import_env_to_lockerless, parse_name_map
+from cotutorial.ops_bridge import parse_var_entries, render_tutorial_vars
 from cotutorial.oql_bridge import oql_to_tutorial
 from cotutorial.oql_config_bridge import handle_config_nl, handle_from_oql_uribus, handle_to_oql
 from cotutorial.oqllm_bridge import (
@@ -53,6 +56,7 @@ from cotutorial.runner import (
     load_run,
     plan_tutorial,
     run_tutorial,
+    runs_directory,
     serve_stdio,
     verify_tutorial,
 )
@@ -70,6 +74,18 @@ from cotutorial.secret_relay import (
 from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp, run_twinerd_demo, run_twinerd_guide
 from cotutorial.uribus_runtime import emit_tutorial_uribus_jsonl, execute_tutorial_uribus
 from cotutorial.workspace_server import create_workspace_server
+
+
+@contextlib.contextmanager
+def _rendered_tutorial_file(tut) -> Iterator[Path]:
+    target_dir = runs_directory()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    path = target_dir / f"_rendered_{secrets.token_hex(6)}.json"
+    path.write_text(json.dumps(tut.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -139,6 +155,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
     p_verify.add_argument("target")
+    p_verify.add_argument("--var", dest="vars", action="append", default=[], metavar="KEY=VALUE",
+                          help="Substitute {{KEY}} template variable (repeatable)")
     p_verify.add_argument("--json", action="store_true")
 
     p_run = sub.add_parser("run", help="Execute hybrid machine+human tutorial (optionally inside Twinerd VM)")
@@ -155,6 +173,8 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Exact step command to allow (repeatable); STEP_ID=COMMAND binds one step")
     p_run.add_argument("--probe", dest="probe", action="append", default=[], metavar="STEP_ID=JSON",
                        help="Supply a read-step probe at run time (repeatable), e.g. step-4={\"type\":\"git_ref\",\"ref\":\"HEAD\"}")
+    p_run.add_argument("--var", dest="vars", action="append", default=[], metavar="KEY=VALUE",
+                       help="Substitute {{KEY}} template variable (repeatable)")
     p_run.add_argument("--yes", action="store_true", help="Authorize mutating machine steps")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
@@ -584,7 +604,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.command == "verify":
-        tut, run = verify_tutorial(args.target)
+        if args.vars:
+            rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
+            with _rendered_tutorial_file(rendered) as rendered_path:
+                tut, run = verify_tutorial(str(rendered_path))
+        else:
+            tut, run = verify_tutorial(args.target)
         print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
         return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
 
@@ -593,10 +618,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
             return 2
         if args.executor == "uribus":
-            if args.human_step or args.receipt_out or args.allow_shell_probes:
-                print("--human-step, --receipt-out and --allow-shell-probes are not supported with --executor uribus; use --executor standard", file=sys.stderr)
-                return 2
             tut_obj = None if args.resume_run_id else plan_tutorial(args.target)[0]
+            if tut_obj is not None and args.vars:
+                tut_obj = render_tutorial_vars(tut_obj, parse_var_entries(args.vars))
             log_path = Path(args.uribus_log) if args.uribus_log else (Path.home() / ".config" / "cotutorial" / "runs" / f"{args.resume_run_id or args.target}.uribus.jsonl")
             tut, run, uribus_summary = execute_tutorial_uribus(
                 tut_obj,
@@ -608,6 +632,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 grant_receipt=args.grant_receipt,
                 resume_run_id=args.resume_run_id,
                 mark_human_done=args.human_done,
+                human_steps=tuple(args.human_step),
+                receipt_out=args.receipt_out,
+                allowed_commands=tuple(args.cmd),
+                allow_shell_probes=args.allow_shell_probes,
                 urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
             )
             if args.json:
@@ -626,14 +654,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     )
                     print(f"!{ps['run']['reuse_url']}")
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
-        tut, run = run_tutorial(
-            args.target or "", dry_run=args.dry_run, yes=args.yes,
-            grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
-            human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
-            allow_shell_probes=args.allow_shell_probes,
-            executor=args.executor, allowed_commands=tuple(args.cmd),
-            probe_overrides=tuple(args.probe),
-        )
+        if args.vars and not args.resume_run_id:
+            rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
+            with _rendered_tutorial_file(rendered) as rendered_path:
+                tut, run = run_tutorial(
+                    str(rendered_path), dry_run=args.dry_run, yes=args.yes,
+                    grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
+                    human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
+                    allow_shell_probes=args.allow_shell_probes,
+                    executor=args.executor, allowed_commands=tuple(args.cmd),
+                    probe_overrides=tuple(args.probe),
+                )
+        else:
+            tut, run = run_tutorial(
+                args.target or "", dry_run=args.dry_run, yes=args.yes,
+                grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
+                human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
+                allow_shell_probes=args.allow_shell_probes,
+                executor=args.executor, allowed_commands=tuple(args.cmd),
+                probe_overrides=tuple(args.probe),
+            )
         tw_res = None
         if args.twinerd:
             tw_res = (

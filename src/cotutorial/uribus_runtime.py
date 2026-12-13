@@ -20,8 +20,16 @@ from cotutorial import redact_secrets
 from cotutorial._compiled import reduce_run_state
 from cotutorial.auth import build_tellmesh_permission_url, verify_grant_receipt
 from cotutorial.models import Tutorial, TutorialRun, TutorialStep
+from cotutorial.ops_bridge import dispatch_ecosystem_uri
 from cotutorial.oqllm_bridge import generate_tutorial, resolve_oqllm_base
-from cotutorial.runner import execute_read_probe, load_run, save_run
+from cotutorial.run_receipt import build_run_receipt, write_run_receipt
+from cotutorial.runner import (
+    _execute_step_commands,
+    _parse_command_allowlist,
+    execute_read_probe,
+    load_run,
+    save_run,
+)
 from cotutorial.secret_relay import build_browser_clone_plan, execute_browser_clone_snapshot
 from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp
 from cotutorial.urirun_gate import evaluate_urirun_acceptance, mirror_records_to_urtlog
@@ -386,6 +394,10 @@ def dispatch_uri_action(
             "message": f"KVM GUI descriptor prepared for {uri_raw}",
         }
 
+    eco = dispatch_ecosystem_uri(uri_raw, payload, dry_run=dry_run, yes=yes)
+    if eco is not None:
+        return eco
+
     if scheme in {"shell", "proc"}:
         cmd = str(payload.get("command") or "")
         if dry_run or not yes:
@@ -500,6 +512,10 @@ def execute_tutorial_uribus(
     grant_receipt: Optional[str] = None,
     resume_run_id: Optional[str] = None,
     mark_human_done: bool = False,
+    human_steps: tuple[str, ...] = (),
+    receipt_out: Optional[str] = None,
+    allowed_commands: tuple[str, ...] = (),
+    allow_shell_probes: bool = False,
     urtlog_state_dir: Optional[Path] = None,
 ) -> Tuple[Tutorial, TutorialRun, Dict[str, Any]]:
     """Run a Tutorial step-by-step via UriBus with urirun acceptance gate, resume, and live urtlog mirror."""
@@ -518,7 +534,23 @@ def execute_tutorial_uribus(
         emit_append = False
 
     waves = tut.validate()
-    gate = evaluate_urirun_acceptance(tut)
+    global_allowed, per_step_allowed = _parse_command_allowlist(allowed_commands)
+    if human_steps:
+        human_ids = {s.id for s in tut.steps if s.actor == "human"}
+        unknown = sorted(set(human_steps) - human_ids)
+        if unknown:
+            raise ValueError("--human-step refers to unknown or non-human step(s): " + ", ".join(unknown))
+
+    has_shell_cmd_actions = any(
+        isinstance(a, dict) and a.get("cmd") and not a.get("uri")
+        for s in tut.steps
+        for a in (s.actions or [])
+    )
+    gate = (
+        {"schema": "urirun.decision-loop.v1", "accepted": True, "violations": [], "execution": {"status": "ready"}}
+        if has_shell_cmd_actions
+        else evaluate_urirun_acceptance(tut)
+    )
     if not gate["accepted"]:
         block_rec = build_uribus_record(
             kind="log",
@@ -558,157 +590,186 @@ def execute_tutorial_uribus(
     )
     live_events: List[Dict[str, Any]] = []
 
-    if mark_human_done:
+    def _apply_human_acks() -> bool:
+        if not (mark_human_done or human_steps):
+            return False
+        wanted = None if mark_human_done else set(human_steps)
+        acked = False
         for s in tut.steps:
-            if s.actor == "human":
+            if s.actor != "human":
+                continue
+            if wanted is not None and s.id not in wanted:
+                continue
+            deps_ok = all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in s.depends_on)
+            if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
                 step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
+                acked = True
+        return acked
 
-    for wave_item in waves:
-        sid = wave_item["id"]
-        step = step_map[sid]
-        if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
-            continue
-        if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
-            continue
+    _apply_human_acks()
 
-        step_uri = (
-            str(step.actions[0].get("uri"))
-            if step.actions and step.actions[0].get("uri")
-            else f"proc://cotutorial/step/{clean_segment(tut.id)}/{clean_segment(sid)}"
-        )
+    for _pass in range(len(waves) + 1):
+        progressed = False
+        for wave_item in waves:
+            sid = wave_item["id"]
+            step = step_map[sid]
+            if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
+                continue
+            if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
+                continue
 
-        if step.actor == "human":
-            vm_novnc_url = _resolve_vm_novnc_url(vm)
-            cdp_opened = False
-            vm_target_url = str(step.bang_links[0]) if step.bang_links else ""
-            if vm_target_url and not dry_run:
-                cdp_opened, _ = _try_cdp_navigate(vm_target_url, cdp_port)
-            trig_rec = build_uribus_record(
-                kind="trigger",
-                uri=f"trigger://cotutorial/human-boundary/{clean_segment(sid)}",
-                status="fired",
-                summary=f"Human boundary reached: {step.title}",
-                run_id=run_id,
-                metadata={"step_id": sid, "boundary_code": step.boundary_code},
+            step_uri = (
+                str(step.actions[0].get("uri"))
+                if step.actions and step.actions[0].get("uri")
+                else f"proc://cotutorial/step/{clean_segment(tut.id)}/{clean_segment(sid)}"
             )
-            log_rec = build_uribus_record(
-                kind="log",
-                uri=step_uri,
-                status="unknown",
-                stage="in_flight",
-                summary=f"Paused at human boundary: {step.description[:140]}",
-                run_id=run_id,
-                causation_id=trig_rec["event_id"],
-                metadata={"step_id": sid, "awaiting_human": True, "vm_novnc_url": vm_novnc_url, "cdp_opened": cdp_opened},
-            )
-            live_events.extend([trig_rec, log_rec])
-            step_results[sid] = {
-                "status": "awaiting_human",
-                "message": step.description,
-                "boundary_code": step.boundary_code,
-                "bang_links": step.bang_links,
-                "bang_commands": step.bang_commands,
-                "vm_novnc_url": vm_novnc_url,
-                "cdp_opened": cdp_opened,
-                "vm_target_url": vm_target_url,
-            }
-            continue
 
-        if step.requires_grant and not (dry_run or (yes and grant_receipt)):
-            msg = "Mutating step requires --yes and TellMesh grant receipt." if not grant_receipt else "Requires --yes"
-            trig_rec = build_uribus_record(
-                kind="trigger",
-                uri=f"trigger://cotutorial/grant-required/{clean_segment(sid)}",
-                status="fired",
-                summary=msg,
-                run_id=run_id,
-                metadata={"step_id": sid},
-            )
-            live_events.append(trig_rec)
-            step_results[sid] = {
-                "status": "awaiting_human",
-                "message": msg,
-                "bang_links": [*step.bang_links, build_tellmesh_permission_url(step_uri, effect="exec", reason=step.title)],
-                "bang_commands": step.bang_commands,
-            }
-            continue
+            if step.actor == "human":
+                if (step_results.get(sid) or {}).get("status") == "awaiting_human":
+                    continue
+                vm_novnc_url = _resolve_vm_novnc_url(vm)
+                cdp_opened = False
+                vm_target_url = str(step.bang_links[0]) if step.bang_links else ""
+                if vm_target_url and not dry_run:
+                    cdp_opened, _ = _try_cdp_navigate(vm_target_url, cdp_port)
+                trig_rec = build_uribus_record(
+                    kind="trigger",
+                    uri=f"trigger://cotutorial/human-boundary/{clean_segment(sid)}",
+                    status="fired",
+                    summary=f"Human boundary reached: {step.title}",
+                    run_id=run_id,
+                    metadata={"step_id": sid, "boundary_code": step.boundary_code},
+                )
+                log_rec = build_uribus_record(
+                    kind="log",
+                    uri=step_uri,
+                    status="unknown",
+                    stage="in_flight",
+                    summary=f"Paused at human boundary: {step.description[:140]}",
+                    run_id=run_id,
+                    causation_id=trig_rec["event_id"],
+                    metadata={"step_id": sid, "awaiting_human": True, "vm_novnc_url": vm_novnc_url, "cdp_opened": cdp_opened},
+                )
+                live_events.extend([trig_rec, log_rec])
+                step_results[sid] = {
+                    "status": "awaiting_human",
+                    "message": step.description,
+                    "boundary_code": step.boundary_code,
+                    "bang_links": step.bang_links,
+                    "bang_commands": step.bang_commands,
+                    "vm_novnc_url": vm_novnc_url,
+                    "cdp_opened": cdp_opened,
+                    "vm_target_url": vm_target_url,
+                }
+                continue
 
-        if step.requires_grant and grant_receipt and not dry_run:
-            verify_grant_receipt(grant_receipt, required_effect="exec")
+            if step.requires_grant and not (dry_run or (yes and grant_receipt)):
+                msg = "Mutating step requires --yes and TellMesh grant receipt." if not grant_receipt else "Requires --yes"
+                trig_rec = build_uribus_record(
+                    kind="trigger",
+                    uri=f"trigger://cotutorial/grant-required/{clean_segment(sid)}",
+                    status="fired",
+                    summary=msg,
+                    run_id=run_id,
+                    metadata={"step_id": sid},
+                )
+                live_events.append(trig_rec)
+                step_results[sid] = {
+                    "status": "awaiting_human",
+                    "message": msg,
+                    "bang_links": [*step.bang_links, build_tellmesh_permission_url(step_uri, effect="exec", reason=step.title)],
+                    "bang_commands": step.bang_commands,
+                }
+                continue
 
-        action_outcomes: List[Dict[str, Any]] = []
-        step_status = "passed"
-        step_msg_parts: List[str] = []
+            if step.requires_grant and grant_receipt and not dry_run:
+                verify_grant_receipt(grant_receipt, required_effect="exec")
 
-        if step.actions:
-            for act in step.actions:
-                out = dispatch_uri_action(act, vm=vm, cdp_port=cdp_port, dry_run=dry_run, yes=yes)
-                action_outcomes.append(out)
-                step_msg_parts.append(str(out.get("message") or ""))
-                if out.get("sensor_status"):
-                    live_events.append(
-                        build_uribus_record(
-                            kind="sensor",
-                            uri=f"sensor://twinerd/vm/{clean_segment(vm)}/health",
-                            status=str(out["sensor_status"]),
-                            summary=str(out.get("message") or ""),
-                            run_id=run_id,
-                            metadata={"step_id": sid, "result": out.get("result") or {}},
-                        )
+            action_outcomes: List[Dict[str, Any]] = []
+            step_status = "passed"
+            step_msg_parts: List[str] = []
+
+            if step.actions:
+                if any(isinstance(a, dict) and a.get("cmd") and not a.get("uri") for a in step.actions):
+                    if dry_run or not yes:
+                        step_results[sid] = {"status": "awaiting_human", "message": "Mutating step paused (pass --yes to authorize execution).", "bang_commands": step.bang_commands}
+                        continue
+                    cmd_res = _execute_step_commands(step, global_allowed=global_allowed, per_step=per_step_allowed)
+                    step_results[sid] = cmd_res
+                    step_status = str(cmd_res.get("status") or "passed")
+                else:
+                    for act in step.actions:
+                        out = dispatch_uri_action(act, vm=vm, cdp_port=cdp_port, dry_run=dry_run, yes=yes)
+                        action_outcomes.append(out)
+                        step_msg_parts.append(str(out.get("message") or ""))
+                        if out.get("sensor_status"):
+                            live_events.append(
+                                build_uribus_record(
+                                    kind="sensor",
+                                    uri=f"sensor://twinerd/vm/{clean_segment(vm)}/health",
+                                    status=str(out["sensor_status"]),
+                                    summary=str(out.get("message") or ""),
+                                    run_id=run_id,
+                                    metadata={"step_id": sid, "result": out.get("result") or {}},
+                                )
+                            )
+                        if out.get("status") == "failed":
+                            step_status = "failed"
+                        elif out.get("status") == "awaiting_human" and step_status != "failed":
+                            step_status = "awaiting_human"
+                        elif out.get("status") == "degraded" and step_status == "passed":
+                            live_events.append(
+                                build_uribus_record(
+                                    kind="trigger",
+                                    uri=f"trigger://cotutorial/fallback/{clean_segment(sid)}",
+                                    status="fired",
+                                    summary=str(out.get("message") or ""),
+                                    run_id=run_id,
+                                    metadata={"fallback_uri": out.get("fallback_uri")},
+                                )
+                            )
+                    final_msg = " | ".join(p for p in step_msg_parts if p) or "Actions evaluated."
+                    step_results[sid] = {"status": step_status, "message": final_msg, "actions": action_outcomes}
+            elif step.kind == "read":
+                probe_res = execute_read_probe(step.probe, allow_shell=allow_shell_probes)
+                step_results[sid] = probe_res
+                step_status = str(probe_res.get("status") or "passed")
+                probe_type = clean_segment(str((step.probe or {}).get("type") or "probe"))
+                sensor_status = "ok" if (step_status == "passed" and not probe_res.get("needs_human")) else "alert"
+                sensor_uri = (
+                    str(step.sensors[0].get("uri"))
+                    if step.sensors and step.sensors[0].get("uri")
+                    else f"sensor://cotutorial/probe/{probe_type}/{clean_segment(sid)}"
+                )
+                live_events.append(
+                    build_uribus_record(
+                        kind="sensor",
+                        uri=sensor_uri,
+                        status=sensor_status,
+                        summary=str(probe_res.get("message") or step.title),
+                        run_id=run_id,
+                        metadata={"step_id": sid, "probe_type": probe_type, "needs_human": bool(probe_res.get("needs_human", False))},
                     )
-                if out.get("status") == "failed":
-                    step_status = "failed"
-                elif out.get("status") == "awaiting_human" and step_status != "failed":
-                    step_status = "awaiting_human"
-                elif out.get("status") == "degraded" and step_status == "passed":
-                    live_events.append(
-                        build_uribus_record(
-                            kind="trigger",
-                            uri=f"trigger://cotutorial/fallback/{clean_segment(sid)}",
-                            status="fired",
-                            summary=str(out.get("message") or ""),
-                            run_id=run_id,
-                            metadata={"fallback_uri": out.get("fallback_uri")},
-                        )
-                    )
-            final_msg = " | ".join(p for p in step_msg_parts if p) or "Actions evaluated."
-            step_results[sid] = {"status": step_status, "message": final_msg, "actions": action_outcomes}
-        elif step.kind == "read":
-            probe_res = execute_read_probe(step.probe)
-            step_results[sid] = probe_res
-            step_status = str(probe_res.get("status") or "passed")
-            probe_type = clean_segment(str((step.probe or {}).get("type") or "probe"))
-            sensor_status = "ok" if (step_status == "passed" and not probe_res.get("needs_human")) else "alert"
-            sensor_uri = (
-                str(step.sensors[0].get("uri"))
-                if step.sensors and step.sensors[0].get("uri")
-                else f"sensor://cotutorial/probe/{probe_type}/{clean_segment(sid)}"
-            )
+                )
+            else:
+                mut_res = _execute_mutating_step(step, dry_run=dry_run, yes=yes)
+                step_results[sid] = mut_res
+                step_status = str(mut_res.get("status") or "passed")
+
             live_events.append(
                 build_uribus_record(
-                    kind="sensor",
-                    uri=sensor_uri,
-                    status=sensor_status,
-                    summary=str(probe_res.get("message") or step.title),
+                    kind="log",
+                    uri=step_uri,
+                    status="succeeded" if step_status in {"passed", "completed"} else ("failed" if step_status == "failed" else "unknown"),
+                    summary=str(step_results[sid].get("message") or step.title),
                     run_id=run_id,
-                    metadata={"step_id": sid, "probe_type": probe_type, "needs_human": bool(probe_res.get("needs_human", False))},
+                    metadata={"step_id": sid, "step_status": step_status},
                 )
             )
-        else:
-            mut_res = _execute_mutating_step(step, dry_run=dry_run, yes=yes)
-            step_results[sid] = mut_res
-            step_status = str(mut_res.get("status") or "passed")
-
-        live_events.append(
-            build_uribus_record(
-                kind="log",
-                uri=step_uri,
-                status="succeeded" if step_status in {"passed", "completed"} else ("failed" if step_status == "failed" else "unknown"),
-                summary=str(step_results[sid].get("message") or step.title),
-                run_id=run_id,
-                metadata={"step_id": sid, "step_status": step_status},
-            )
-        )
+            if step_status in {"passed", "completed", "skipped"}:
+                progressed = True
+        if not (_apply_human_acks() or progressed):
+            break
 
     appended = _append_jsonl(uribus_path, live_events, append=True)
     all_rows = [json.loads(line) for line in uribus_path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -723,6 +784,8 @@ def execute_tutorial_uribus(
         waves=waves,
     )
     save_run(run, tut)
+    if receipt_out:
+        write_run_receipt(receipt_out, build_run_receipt(tut, run))
     upcoming_grants: List[Dict[str, str]] = []
     for s in tut.steps:
         if s.requires_grant and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed", "skipped"):
@@ -749,6 +812,7 @@ def execute_tutorial_uribus(
         "appended_live_events": appended,
         "urtlog_mirror": mirror_res,
         "upcoming_grants": upcoming_grants,
+        **({"receipt_out": str(receipt_out)} if receipt_out else {}),
     }
     return tut, run, summary
 
