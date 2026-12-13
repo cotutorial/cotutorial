@@ -499,6 +499,46 @@
           ]
         }
       ]
+    },
+    {
+      "id": "multi-surface-tui-gui-vui",
+      "title": "Multi-surface TUI + GUI + VUI scenario (local / Twinerd / willmux / Docker / SSH)",
+      "summary": "Runs an interactive PTY TUI step, Twinerd desktop GUI observation, and willmux VUI DSL translation under unified surface fail-closed execution with cryptographic receipt output.",
+      "tags": ["tui", "gui", "vui", "surface", "twinerd", "willmux", "docker", "ssh", "powierzchnie"],
+      "steps": [
+        {
+          "id": "step-tui",
+          "title": "TUI PTY interactive echo",
+          "actor": "machine",
+          "kind": "write",
+          "description": "Execute interactive Python prompt inside an isolated Linux PTY.",
+          "bang_commands": [
+            "tui-action '{\"action\":\"pty_run\",\"argv\":[\"python3\",\"-c\",\"x=input(\\\"ASK> \\\");print(\\\"GOT:\\\"+x)\"],\"inputs\":[\"live-tui-ok\"],\"expect_text\":\"GOT:live-tui-ok\"}'"
+          ]
+        },
+        {
+          "id": "step-gui",
+          "title": "GUI Twinerd desktop windows list",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": ["step-tui"],
+          "description": "Observe Twinerd desktop windows over twinerd-mcp.",
+          "bang_commands": [
+            "gui-action '{\"action\":\"windows_list\",\"target_id\":\"default\"}'"
+          ]
+        },
+        {
+          "id": "step-vui",
+          "title": "VUI willmux DSL translation",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": ["step-gui"],
+          "description": "Translate Polish voice utterance into willmux DSL fail-closed.",
+          "bang_commands": [
+            "vui-action '{\"action\":\"assert_voice_dsl\",\"utterance\":\"pokaż stan\",\"expect_dsl\":\"view @f\"}'"
+          ]
+        }
+      ]
     }
   ]
 }
