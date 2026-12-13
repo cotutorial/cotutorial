@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-120",
+  "summary": "Bind browser picker and workspace open-tab to live noVNC X11 display with --ozone-platform=x11",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-120/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/browser_picker.py",
+    "src/cotutorial/workspace_server.py",
+    "tests/test_browser_tab_picker.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "aa1959293be2881e3310d3f90206c61d3e411117",
+    "targetBranch": "main",
+    "outcome": "Resolve live running Xtigervnc/noVNC displays matching workspace novnc_url, launch Chrome with --ozone-platform=x11 and stripped Wayland/Xauthority env on the target display, and keep workspace iframe synced.",
+    "nonGoals": [
+      "Modifying host Firefox/Wayland settings outside Twinerd display sessions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Resolve live noVNC X11 displays from running Xtigervnc+bridge processes before falling back to discover_twinerd_targets, and launch Chrome directly on X11 with stripped Wayland env and display-scoped profile.",
+      "components": [
+        {
+          "name": "cotutorial-browser-tab-picker-x11",
+          "paths": [
+            "src/cotutorial/browser_picker.py",
+            "src/cotutorial/workspace_server.py",
+            "tests/test_browser_tab_picker.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "open_selected_tab_in_twinerd accepts novnc_url and binds to live X11 display"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": ["loading", "empty", "error", "success"],
+        "evidence": ["tests/test_browser_tab_picker.py"]
+      },
+      "rollback": "Revert the ticket/120 commit; previous launch_vm_browser_with_cdp call is restored."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest tests/test_browser_tab_picker.py tests/test_secret_relay.py tests/test_workspace_form.py -q"
+        ],
+        "evidence": "Unit tests verify live noVNC display matching, Wayland/Xauthority stripping, --ozone-platform=x11 argv, and workspace novnc_url forwarding."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Managed governance gate passes GOV-PASS."
+      }
+    ]
+  }
+}

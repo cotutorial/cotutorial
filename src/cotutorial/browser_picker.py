@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
 import sys
+import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -14,7 +22,7 @@ from cotutorial.secret_relay import (
     execute_browser_clone_snapshot,
     list_recent_browser_tabs,
 )
-from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp
+from cotutorial.twinerd_bridge import discover_twinerd_targets
 
 TELLMESH_TWINERD_CONNECT_URL = (
     "https://tellmesh.com/login/connect.html?portal=user-cotutorial-com&scope=resources&ttl=7d&group=twinerd"
@@ -153,23 +161,288 @@ def interactive_pick_browser_and_tab(
     return select_browser_and_tab(snapshot, browser=chosen_browser, tab_index=tab_idx)
 
 
+_XVN_DISPLAY_RE = re.compile(r"\b(?:Xtigervnc|Xvnc)\s+(:\d+)\b")
+_RFB_PORT_RE = re.compile(r"-rfbport(?:=|\s+)(\d+)")
+_GEOMETRY_RE = re.compile(r"-geometry(?:=|\s+)(\d+x\d+)")
+_BRIDGE_RE = re.compile(r"twinerd-bridge.*?--listen\s+(?:127\.0\.0\.1:)?(\d+)\s+--target\s+(?:127\.0\.0\.1:)?(\d+)")
+_WEBSOCKIFY_RE = re.compile(r"websockify.*?--web\s+\S+\s+(\d+)\s+(?:127\.0\.0\.1:)?(\d+)")
+_PREFERRED_NOVNC_WS_PORTS = {6098: 0, 32869: 1, 52373: 2}
+
+
+def discover_live_novnc_displays(ps_output: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Map running Xtigervnc/Xvnc displays to live twinerd-bridge/websockify noVNC ports."""
+    if ps_output is None:
+        try:
+            ps_output = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True, timeout=5, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            ps_output = ""
+
+    vnc_by_rfb: Dict[int, Dict[str, Any]] = {}
+    bridges_by_rfb: Dict[int, int] = {}
+    for raw_line in (ps_output or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m_vnc = _XVN_DISPLAY_RE.search(line)
+        if m_vnc:
+            m_rfb = _RFB_PORT_RE.search(line)
+            if m_rfb:
+                rfb_port = int(m_rfb.group(1))
+                m_geo = _GEOMETRY_RE.search(line)
+                vnc_by_rfb[rfb_port] = {
+                    "display": m_vnc.group(1),
+                    "rfb_port": rfb_port,
+                    "geometry": m_geo.group(1) if m_geo else "1024x768",
+                }
+            continue
+        m_br = _BRIDGE_RE.search(line) or _WEBSOCKIFY_RE.search(line)
+        if m_br:
+            bridges_by_rfb[int(m_br.group(2))] = int(m_br.group(1))
+
+    entries: List[Dict[str, Any]] = []
+    seen_displays: set[str] = set()
+    for rfb_port, info in vnc_by_rfb.items():
+        ws_port = bridges_by_rfb.get(rfb_port)
+        if ws_port is None or info["display"] in seen_displays:
+            continue
+        seen_displays.add(info["display"])
+        entries.append(
+            {
+                "display": info["display"],
+                "ws_port": ws_port,
+                "rfb_port": rfb_port,
+                "geometry": info["geometry"],
+                "novnc_url": f"http://127.0.0.1:{ws_port}/vnc.html?autoconnect=true&resize=scale",
+            }
+        )
+
+    def _rank(item: Dict[str, Any]) -> tuple[int, int]:
+        ws = int(item["ws_port"])
+        disp_num = int(str(item["display"]).lstrip(":") or "9999")
+        pref = _PREFERRED_NOVNC_WS_PORTS.get(ws, 10 + (0 if disp_num < 120 else 1000))
+        return (pref, disp_num)
+
+    entries.sort(key=_rank)
+    return entries
+
+
+def resolve_live_twinerd_display(
+    *,
+    display: Optional[str] = None,
+    novnc_url: Optional[str] = None,
+    vm: str = "default",
+    ps_output: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve the active Twinerd X11 display and noVNC URL without spawning throwaway VMs."""
+    live = discover_live_novnc_displays(ps_output=ps_output)
+    clean_url = (novnc_url or "").strip() or None
+    clean_display = (display or "").strip() or None
+
+    if clean_url:
+        parsed_port = urllib.parse.urlparse(clean_url).port
+        if parsed_port is not None:
+            for item in live:
+                if int(item["ws_port"]) == int(parsed_port):
+                    return {**item, "novnc_url": clean_url}
+
+    if clean_display:
+        for item in live:
+            if item["display"] == clean_display:
+                return {**item, "novnc_url": clean_url or item["novnc_url"]}
+        return {"display": clean_display, "ws_port": None, "rfb_port": None, "geometry": "1024x768", "novnc_url": clean_url}
+
+    if live:
+        return dict(live[0])
+
+    targets = discover_twinerd_targets().get("targets") or []
+    for t in targets:
+        if t.get("target_id") == vm or t.get("display"):
+            return {
+                "display": str(t.get("display") or ":100"),
+                "ws_port": urllib.parse.urlparse(str(t.get("novnc_url") or "")).port,
+                "rfb_port": None,
+                "geometry": str(t.get("resolution") or "1024x768"),
+                "novnc_url": str(t.get("novnc_url") or "") or None,
+            }
+    return {"display": ":100", "ws_port": None, "rfb_port": None, "geometry": "1024x768", "novnc_url": clean_url}
+
+
+def _build_x11_chrome_env(display: str) -> Dict[str, str]:
+    """Build subprocess env bound strictly to the target X11 display without Wayland/Xauthority leaks."""
+    env = dict(os.environ)
+    env["DISPLAY"] = display
+    env["XDG_SESSION_TYPE"] = "x11"
+    for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY"):
+        env.pop(key, None)
+    return env
+
+
+def _resolve_chrome_bin() -> str:
+    for cand in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    return "/usr/bin/google-chrome"
+
+
+def _find_free_loopback_port(start_port: int, *, span: int = 20) -> int:
+    for candidate in range(int(start_port), int(start_port) + span):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.2)
+            if sock.connect_ex(("127.0.0.1", candidate)) != 0:
+                return candidate
+    return int(start_port)
+
+
+def _cdp_answers(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/json/version", timeout=0.4) as resp:
+            return int(getattr(resp, "status", 200)) == 200
+    except Exception:
+        return False
+
+
+def _launch_chrome_on_x11_display(
+    *,
+    url: str,
+    display: str,
+    profile_dir: Path,
+    cdp_port: int = 9224,
+    geometry: str = "1024x768",
+    execute: bool = False,
+) -> Dict[str, Any]:
+    """Plan or launch X11 Chrome directly inside the Twinerd Xtigervnc display."""
+    m_geo = re.fullmatch(r"(\d+)x(\d+)", str(geometry or "1024x768"))
+    width, height = (m_geo.group(1), m_geo.group(2)) if m_geo else ("1024", "768")
+    chrome_bin = _resolve_chrome_bin()
+    eff_port = int(cdp_port)
+
+    def _build_argv(port_val: int) -> List[str]:
+        return [
+            chrome_bin,
+            "--ozone-platform=x11",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-position=0,0",
+            f"--window-size={width},{height}",
+            f"--user-data-dir={profile_dir}",
+            f"--remote-debugging-port={int(port_val)}",
+            "--remote-debugging-address=127.0.0.1",
+            "--new-window",
+            url,
+        ]
+
+    if not execute:
+        return {
+            "schema": "cotutorial.vm-browser-cdp/v1",
+            "status": "planned",
+            "display": display,
+            "cdp_port": eff_port,
+            "cdp_url": f"http://127.0.0.1:{eff_port}",
+            "profile_dir": str(profile_dir),
+            "command": shlex.join(_build_argv(eff_port)),
+            "requested_url": url,
+        }
+
+    # Reuse already-live Chrome owning this display profile + CDP port by opening a new tab.
+    if os.path.lexists(profile_dir / "SingletonLock") and _cdp_answers(eff_port):
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{eff_port}/json/new?{urllib.parse.quote(url, safe='')}",
+                method="PUT",
+            )
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                if int(getattr(resp, "status", 200)) == 200:
+                    return {
+                        "schema": "cotutorial.vm-browser-cdp/v1",
+                        "status": "ready",
+                        "launched_via": "cdp_new_tab",
+                        "display": display,
+                        "cdp_port": eff_port,
+                        "cdp_url": f"http://127.0.0.1:{eff_port}",
+                        "profile_dir": str(profile_dir),
+                        "command": f"PUT http://127.0.0.1:{eff_port}/json/new",
+                        "requested_url": url,
+                    }
+        except Exception:
+            pass
+
+    if _cdp_answers(eff_port):
+        eff_port = _find_free_loopback_port(eff_port + 1)
+
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    for lock_name in ("SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"):
+        try:
+            (profile_dir / lock_name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    argv = _build_argv(eff_port)
+    subprocess.Popen(
+        argv,
+        env=_build_x11_chrome_env(display),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+    ready = False
+    deadline = time.time() + 5.0
+    origin = f"{urllib.parse.urlparse(url).scheme}://{urllib.parse.urlparse(url).netloc}"
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{eff_port}/json/list", timeout=0.6) as resp:
+                targets = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                urls = [str(t.get("url") or "") for t in targets if isinstance(t, dict)]
+                if any(u.startswith(origin) for u in urls):
+                    ready = True
+                    break
+        except Exception:
+            pass
+        time.sleep(0.25)
+
+    return {
+        "schema": "cotutorial.vm-browser-cdp/v1",
+        "status": "ready" if ready else "launched_cdp_pending",
+        "launched_via": "x11_subprocess",
+        "display": display,
+        "cdp_port": eff_port,
+        "cdp_url": f"http://127.0.0.1:{eff_port}",
+        "profile_dir": str(profile_dir),
+        "command": shlex.join(argv),
+        "requested_url": url,
+    }
+
+
 def open_selected_tab_in_twinerd(
     *,
     browser: str,
     url: str,
     vm: str = "default",
     display: Optional[str] = None,
+    novnc_url: Optional[str] = None,
     cdp_port: int = 9224,
     clone_domain: bool = False,
     execute: bool = False,
     home: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Open a selected tab URL in Twinerd Chrome CDP (with optional domain clone)."""
+    """Open a selected tab URL in Twinerd X11 Chrome CDP matched to the active noVNC display."""
     safe_url = validate_open_tab_url(url)
     domain = urllib.parse.urlparse(safe_url).hostname or ""
     norm_browser = (browser or "auto").strip().lower()
     if norm_browser == "all":
         norm_browser = "auto"
+
+    resolved = resolve_live_twinerd_display(display=display, novnc_url=novnc_url, vm=vm)
+    resolved_display = str(resolved.get("display") or ":100")
+    resolved_novnc = resolved.get("novnc_url")
+    resolved_geom = str(resolved.get("geometry") or "1024x768")
+    disp_num = resolved_display.lstrip(":") or "100"
+    base_home = (home or Path.home()).resolve()
+    profile_dir = base_home / ".local" / "share" / "twinerd" / "vms" / vm / "home" / f"picker-display-{disp_num}"
 
     clone_plan = None
     clone_exec = None
@@ -184,21 +457,14 @@ def open_selected_tab_in_twinerd(
             selected_b = str(clone_plan.get("selected_browser") or norm_browser)
             clone_exec = execute_browser_clone_snapshot(selected_b, vm, home=home)
 
-    launch_res = launch_vm_browser_with_cdp(
-        vm=vm,
+    launch_res = _launch_chrome_on_x11_display(
         url=safe_url,
+        display=resolved_display,
+        profile_dir=profile_dir,
         cdp_port=cdp_port,
-        display=display,
+        geometry=resolved_geom,
         execute=execute,
     )
-    targets = discover_twinerd_targets().get("targets") or []
-    novnc_url = None
-    for t in targets:
-        if t.get("target_id") == vm and t.get("novnc_url"):
-            novnc_url = str(t["novnc_url"])
-            break
-    if novnc_url is None and targets and targets[0].get("novnc_url"):
-        novnc_url = str(targets[0]["novnc_url"])
 
     return {
         "schema": "cotutorial.browser-tab-open/v1",
@@ -206,8 +472,10 @@ def open_selected_tab_in_twinerd(
         "url": safe_url,
         "domain": domain,
         "vm_name": vm,
+        "display": resolved_display,
+        "cdp_url": launch_res.get("cdp_url"),
         "execute": bool(execute),
-        "novnc_url": novnc_url,
+        "novnc_url": resolved_novnc,
         "tellmesh_connect_url": TELLMESH_TWINERD_CONNECT_URL,
         "clone_plan": clone_plan,
         "clone_execution": clone_exec,
@@ -227,6 +495,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list-only", action="store_true", help="List detected browsers and top tabs, then exit")
     parser.add_argument("--vm", default="default", help="Twinerd target/VM name (default: default)")
     parser.add_argument("--display", default=None, help="Override X display for Twinerd browser launch (e.g. :100)")
+    parser.add_argument("--novnc-url", default=None, help="Bind browser launch to the X11 display behind this noVNC URL")
     parser.add_argument("--cdp-port", type=int, default=9224, help="Chrome CDP port in Twinerd (default: 9224)")
     parser.add_argument("--clone-domain", action="store_true", help="Build (and if --execute, snapshot) domain clone")
     parser.add_argument("--execute", action="store_true", help="Launch selected URL in Twinerd browser")
@@ -261,6 +530,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             url=selection["url"],
             vm=args.vm,
             display=args.display,
+            novnc_url=args.novnc_url,
             cdp_port=args.cdp_port,
             clone_domain=bool(args.clone_domain),
             execute=bool(args.execute),

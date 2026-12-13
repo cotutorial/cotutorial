@@ -70,7 +70,10 @@ def render_workspace_html(*, csrf_token: str, vm_name: str = "default", novnc_ur
 <body>
   <div class="card">
     <h2>Twinerd VM Monitor ({safe_vm}) — Local Loopback Workspace</h2>
-    <input id="novnc" type="url" value="{safe_novnc}">
+    <div style="display:flex;gap:8px;align-items:center;">
+      <input id="novnc" type="url" value="{safe_novnc}">
+      <button type="button" style="white-space:nowrap;" onclick="connectNoVnc()">Połącz noVNC</button>
+    </div>
     <iframe id="frame" src="{safe_novnc}" title="Twinerd noVNC"></iframe>
     <button type="button" onclick="planClone()">1. Clone Host Browser Tabs + Lockerless Passwords</button>
     <div style="margin-top:10px;padding-top:10px;border-top:1px solid #253052;">
@@ -184,18 +187,30 @@ async function loadBrowserTabs() {{
   bSel.value = Array.from(bSel.options).some((o) => o.value === prev) ? prev : "all";
   renderTabOptions();
 }}
+function connectNoVnc() {{
+  const inp = document.getElementById("novnc");
+  const frm = document.getElementById("frame");
+  if (inp && frm && inp.value) frm.src = inp.value;
+}}
 async function openSelectedTab() {{
   const item = selectedTabItem();
   if (!item) {{
     document.getElementById("clone-out").textContent = "Wybierz najpierw zakładkę z listy.";
     return;
   }}
+  const novncInp = document.getElementById("novnc");
   const d = await postLocal("/local/open-tab", {{
     browser: item.browser,
     url: item.url,
     vm_name: "{safe_vm}",
+    novnc_url: novncInp ? novncInp.value : "",
     execute: true
   }});
+  if (d && d.novnc_url) {{
+    if (novncInp) novncInp.value = d.novnc_url;
+    const frm = document.getElementById("frame");
+    if (frm && frm.src !== d.novnc_url) frm.src = d.novnc_url;
+  }}
   document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
 }}
 async function planSelectedDomainClone() {{
@@ -507,11 +522,13 @@ def dispatch_workspace_request(
         try:
             safe_url = validate_open_tab_url(str(payload.get("url") or ""))
             cdp_port = int(payload.get("cdp_port") or 9224)
+            req_novnc = str(payload.get("novnc_url") or state.novnc_url or "").strip() or None
             res = open_selected_tab_in_twinerd(
                 browser=str(payload.get("browser") or "auto"),
                 url=safe_url,
                 vm=str(payload.get("vm_name") or state.vm_name),
                 display=str(payload["display"]) if payload.get("display") else None,
+                novnc_url=req_novnc,
                 cdp_port=cdp_port,
                 clone_domain=bool(payload.get("clone_domain", False)),
                 execute=bool(payload.get("execute", False)),
