@@ -24,6 +24,7 @@ from cotutorial.secret_relay import (
     list_recent_browser_tabs,
 )
 from cotutorial.portal_sync import execute_browser_scenario_cdp, list_local_runs, save_executed_run_to_portal
+from cotutorial.tab_share import share_browser_tab_session
 from cotutorial.twinerd_bridge import discover_twinerd_targets
 
 _FORBIDDEN_CHAT_KEYS = (
@@ -89,6 +90,12 @@ def render_workspace_html(*, csrf_token: str, vm_name: str = "default", novnc_ur
         <button type="button" onclick="openSelectedTab()">Otwórz wybraną zakładkę w Twinerd</button>
         <button type="button" onclick="planSelectedDomainClone()">Zaplanuj klonowanie wybranej domeny</button>
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;"><input id="transfer-session" type="checkbox" checked style="width:auto;margin:0;"> Przenieś sesję z przeglądarki (cookies/sessionStorage tylko dla tej domeny)</label>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;margin-top:8px;align-items:center;">
+        <input id="share-scope" type="text" placeholder="Zakres (np. twinerd.com/heyasa/subactor-ops)">
+        <input id="share-users" type="text" placeholder="Odbiorcy (e-mail lub pa_..., po przecinku)">
+        <select id="share-access" style="width:auto;"><option value="view">view (podgląd)</option><option value="interactive">interactive</option></select>
+        <button type="button" onclick="shareSelectedTab()">Udostępnij w TellMesh -&gt; url.twinerd.com</button>
       </div>
     </div>
     <pre id="clone-out"></pre>
@@ -223,6 +230,27 @@ async function planSelectedDomainClone() {{
     browser: item ? item.browser : selectedBrowser(),
     domains: domains,
     vm_name: "{safe_vm}"
+  }});
+  document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
+}}
+async function shareSelectedTab() {{
+  const item = selectedTabItem();
+  if (!item) {{
+    document.getElementById("clone-out").textContent = "Wybierz najpierw zakładkę z listy.";
+    return;
+  }}
+  const novncInp = document.getElementById("novnc");
+  const trChk = document.getElementById("transfer-session");
+  const d = await postLocal("/local/share-tab", {{
+    browser: item.browser,
+    url: item.url,
+    title: item.title || "",
+    scope: (document.getElementById("share-scope") || {{value: ""}}).value,
+    allowed_users: (document.getElementById("share-users") || {{value: ""}}).value,
+    access_level: (document.getElementById("share-access") || {{value: "view"}}).value,
+    vm_name: "{safe_vm}",
+    novnc_url: novncInp ? novncInp.value : "",
+    store_session: trChk ? Boolean(trChk.checked) : true
   }});
   document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
 }}
@@ -540,6 +568,29 @@ def dispatch_workspace_request(
         except ValueError as exc:
             return 400, "application/json", json.dumps({"ok": False, "error": "invalid_request", "message": str(exc)}, ensure_ascii=False).encode("utf-8")
         return 200, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
+
+    if p == "/local/share-tab":
+        try:
+            ttl_raw = int(payload.get("ttl_s") or 3600)
+            res = share_browser_tab_session(
+                url=str(payload.get("url") or ""),
+                browser=str(payload.get("browser") or "all"),
+                title=str(payload.get("title") or ""),
+                scope=str(payload.get("scope") or ""),
+                allowed_users=payload.get("allowed_users") or "",
+                access_level=str(payload.get("access_level") or "view"),
+                open_mode=str(payload.get("open_mode") or "both"),
+                ttl_s=ttl_raw,
+                vm=str(payload.get("vm_name") or state.vm_name),
+                novnc_url=str(payload.get("novnc_url") or state.novnc_url or "").strip() or None,
+                display=str(payload["display"]) if payload.get("display") else None,
+                store_session=bool(payload.get("store_session", True)),
+                dry_run=bool(payload.get("dry_run", False)),
+            )
+        except (ValueError, RuntimeError) as exc:
+            return 400, "application/json", json.dumps({"ok": False, "error": "invalid_request", "message": redact_secrets(str(exc))}, ensure_ascii=False).encode("utf-8")
+        status = 200 if res.get("status") in ("shared", "dry_run") else 502
+        return status, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
 
     if p == "/local/chat":
         for bad in _FORBIDDEN_CHAT_KEYS:
