@@ -896,6 +896,11 @@ def run_tutorial(
     share_users: Sequence[str] = (),
     share_access: str = "view",
     share_ttl: int = 3600,
+    surface: str = "auto",
+    env: str = "local",
+    env_target: Optional[str] = None,
+    surface_mcp_client: Optional[Any] = None,
+    surface_runner: Optional[Any] = None,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
@@ -1002,13 +1007,13 @@ def run_tutorial(
             if step.requires_grant and not grant_receipt:
                 links.append(build_tellmesh_permission_url(f"proc://cotutorial/step/{tut.id}/{step.id}/v1", effect="exec", reason=step.title))
                 msg = "Mutating step requires --yes and TellMesh grant receipt."
-            from cotutorial.twinerd_executor import redact_twinerd_action_command
+            from cotutorial.surface_executor import redact_surface_action
 
             return {
                 "status": "awaiting_human",
                 "message": msg,
                 "bang_links": links,
-                "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
+                "bang_commands": [redact_surface_action(c) for c in step.bang_commands],
             }
         if step.requires_grant:
             if not grant_receipt:
@@ -1107,6 +1112,20 @@ def run_tutorial(
             elif twinerd_share_error:
                 step_exec.setdefault("share_error", twinerd_share_error)
             return step_exec
+        if executor == "surface":
+            from cotutorial.surface_executor import execute_surface_step
+
+            return execute_surface_step(
+                step,
+                surface=surface,
+                env=env,
+                env_target=env_target,
+                global_allowed=global_allowed,
+                per_step=per_step_allowed,
+                command_timeout=command_timeout,
+                mcp_client=surface_mcp_client,
+                runner_fn=surface_runner,
+            )
         return {"status": "passed", "message": "Authorized mutating step plan ready."}
 
     if not resume_run_id:
@@ -1206,6 +1225,11 @@ def run_tutorial(
                 share_users=share_users,
                 share_access=share_access,
                 share_ttl=share_ttl,
+                surface=surface,
+                env=env,
+                env_target=env_target,
+                surface_mcp_client=surface_mcp_client,
+                surface_runner=surface_runner,
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)

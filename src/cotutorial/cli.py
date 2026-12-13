@@ -199,7 +199,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--contract-mandate", dest="contract_mandate", default="", help="Path to local uritime.contract-mandate/v1 JSON file")
     p_run.add_argument("--uribus-url", dest="uribus_url", default="", help="UriBus HTTP base URL to resolve --contract")
     p_run.add_argument("--contract-actor", dest="contract_actor", default="agent:cotutorial", help="Executing grantee principal for --contract checks")
-    p_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd"), default="standard")
+    p_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd", "surface"), default="standard")
+    p_run.add_argument("--surface", choices=("auto", "tui", "gui", "vui"), default="auto",
+                       help="Restrict or target TUI, GUI, or VUI surface for --executor surface")
+    p_run.add_argument("--env", choices=("local", "twinerd", "kasm", "willmux", "docker", "ssh"), default="local",
+                       help="Target execution environment for --executor surface (default: local)")
+    p_run.add_argument("--env-target", dest="env_target", default=None,
+                       help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
     p_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                        help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
@@ -500,7 +506,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--probe", dest="probe", action="append", default=[], metavar="STEP_ID=JSON",
                            help="Supply a read-step probe at run time (repeatable)")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
-    p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd"), default="standard")
+    p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd", "surface"), default="standard")
+    p_reg_run.add_argument("--surface", choices=("auto", "tui", "gui", "vui"), default="auto",
+                           help="Restrict or target TUI, GUI, or VUI surface for --executor surface")
+    p_reg_run.add_argument("--env", choices=("local", "twinerd", "kasm", "willmux", "docker", "ssh"), default="local",
+                           help="Target execution environment for --executor surface (default: local)")
+    p_reg_run.add_argument("--env-target", dest="env_target", default=None,
+                           help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
     p_reg_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                            help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
@@ -570,6 +582,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_access.add_argument("--json", action="store_true")
     p_access.add_argument("--select", type=int, default=None)
     p_access.add_argument("--ssh-authorize", action="store_true")
+
+    p_surf = sub.add_parser("surfaces", help="Discover TUI, GUI, and VUI surface backends across local/twinerd/kasm/willmux/docker/ssh")
+    p_surf.add_argument("--env", choices=("all", "local", "twinerd", "kasm", "willmux", "docker", "ssh"), default="all")
+    p_surf.add_argument("--target", default="default")
+    p_surf.add_argument("--json", action="store_true")
 
     return parser
 
@@ -940,6 +957,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     share_scope=str(getattr(args, "share_scope", "") or ""),
                     share_users=_parse_share_users(getattr(args, "share_users", "")),
                     share_access=str(getattr(args, "share_access", "view") or "view"),
+                    surface=str(getattr(args, "surface", "auto") or "auto"),
+                    env=str(getattr(args, "env", "local") or "local"),
+                    env_target=getattr(args, "env_target", None),
                 )
         else:
             tut, run = run_tutorial(
@@ -960,6 +980,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 share_scope=str(getattr(args, "share_scope", "") or ""),
                 share_users=_parse_share_users(getattr(args, "share_users", "")),
                 share_access=str(getattr(args, "share_access", "view") or "view"),
+                surface=str(getattr(args, "surface", "auto") or "auto"),
+                env=str(getattr(args, "env", "local") or "local"),
+                env_target=getattr(args, "env_target", None),
             )
         tw_res = None
         if args.twinerd:
@@ -1732,6 +1755,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 share_scope=str(getattr(args, "share_scope", "") or ""),
                 share_users=_parse_share_users(getattr(args, "share_users", "")),
                 share_access=str(getattr(args, "share_access", "view") or "view"),
+                surface=str(getattr(args, "surface", "auto") or "auto"),
+                env=str(getattr(args, "env", "local") or "local"),
+                env_target=getattr(args, "env_target", None),
             )
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
@@ -1839,6 +1865,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(f"Saved registry tutorial: {effective_id} ({args.visibility})")
                 print(f"!cotutorial run {effective_id}")
             return 0
+
+    if args.command == "surfaces":
+        from cotutorial.surface_executor import discover_surfaces
+
+        info = discover_surfaces(env=args.env, target=args.target)
+        if args.json:
+            print(json.dumps(info, indent=2, ensure_ascii=False))
+        else:
+            for sname, sdata in info["surfaces"].items():
+                print(f"{sname.upper()}: available={sdata['available']} backends={sdata['backends']}")
+            envs = [k for k, v in info["environments"].items() if v.get("available")]
+            print(f"Environments available: {', '.join(envs)}")
+        return 0
 
     if args.command == "mcp":
         return serve_stdio()
