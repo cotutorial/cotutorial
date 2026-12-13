@@ -192,9 +192,142 @@ def test_share_browser_tab_session_dry_run_and_live_create():
 
     assert live["status"] == "shared"
     assert live["url_twinerd"] == "https://url.twinerd.com/s/tbs_0123456789abcdef01234567"
+    assert live["share_twinerd"] == "https://share.twinerd.com/s/tbs_0123456789abcdef01234567"
     assert reqs[0]["headers"]["x-tellmesh-tab-sessions"] == "1"
     assert reqs[0]["headers"]["x-tellmesh-acting-user"] == "tom@example.com"
     assert "RAW_COOKIE_NEVER_TELLMESH" not in json.dumps(reqs[0]["body"])
+
+
+def test_tab_sessions_auth_prefers_personauth_over_hsc_and_retries_401():
+    import io as _io
+    import urllib.error as _uerr
+    from cotutorial.tab_share import _resolve_tab_sessions_auth, tellmesh_tab_sessions_request
+
+    mock_pa = "".join(["pa_", "at_", "mock1234567890"])
+    mock_hsc = "".join(["hsc_", "mock_", "devonly1234"])
+    mock_op = "".join(["op_", "mock_", "stale123456"])
+    with (
+        patch("cotutorial.tab_share._resolve_tellmesh_auth", return_value=("https://tellmesh.com", mock_hsc)),
+        patch("cotutorial.tab_share.load_credentials", return_value=dict(access_token=mock_pa, email="alice@example.com")),
+    ):
+        origin, tok, actor = _resolve_tab_sessions_auth()
+        assert origin == "https://tellmesh.com"
+        assert tok == mock_pa
+        assert actor == ""
+
+        # Simulate stale operator token 401 followed by automatic retry with pa_at_
+        seen_auths: list[str] = []
+
+        class _Resp:
+            status = 200
+
+            def read(self) -> bytes:
+                return json.dumps({"ok": True, "items": [{"share_id": "tbs_0123456789abcdef"}]}).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        def _retry_opener(req, timeout=12.0):
+            hdrs = {k.lower(): v for k, v in req.header_items()}
+            seen_auths.append(hdrs.get("authorization", ""))
+            if len(seen_auths) == 1:
+                raise _uerr.HTTPError(req.full_url, 401, "Unauthorized", {}, _io.BytesIO(b'{"ok":false,"code":"invalid_token"}'))
+            return _Resp()
+
+        with patch("cotutorial.tab_share._resolve_tab_sessions_auth", return_value=("https://tellmesh.com", mock_op, "alice@example.com")):
+            ok, st, data = tellmesh_tab_sessions_request("GET", "list", opener=_retry_opener)
+        assert ok is True and st == 200
+        assert seen_auths == [f"Bearer {mock_op}", f"Bearer {mock_pa}"]
+        assert data["items"][0]["share_id"] == "tbs_0123456789abcdef"
+
+
+def test_share_twinerd_session_and_runner_share_flag(tmp_path, monkeypatch):
+    from cotutorial.twinerd_executor import BoundTabSession, TabScopeConfig
+    from cotutorial.runner import run_tutorial
+    from cotutorial.tab_share import share_twinerd_session
+
+    monkeypatch.setenv("COTUTORIAL_HOME", str(tmp_path / "cotutorial-home"))
+    tut_path = tmp_path / "tw-share.json"
+    tut_path.write_text(
+        json.dumps(
+            {
+                "schema": "cotutorial.tutorial/v1",
+                "id": "demo-share-flag",
+                "title": "Demo Share Twinerd",
+                "steps": [
+                    {
+                        "id": "open-home",
+                        "title": "Open Digitname",
+                        "actor": "machine",
+                        "kind": "write",
+                        "description": "Open",
+                        "bang_commands": ['twinerd-action {"action":"navigate","url":"https://digitname.com/"}'],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    session = BoundTabSession(
+        scope=TabScopeConfig(bound_url="https://digitname.com/", bound_host="digitname.com", vm="default"),
+        display=":100",
+        novnc_url="http://127.0.0.1:32869/vnc.html?autoconnect=true",
+        cdp_port=9246,
+        target_id="tab-1",
+        ws_url="ws://127.0.0.1:9246/devtools/page/1",
+    )
+    opener, reqs = _fake_urlopen_factory(
+        {
+            "ok": True,
+            "item": {
+                "share_id": "tbs_0123456789abcdef01234567",
+                "url_twinerd": "https://url.twinerd.com/s/tbs_0123456789abcdef01234567",
+                "twinerd_portal_url": "https://twinerd.com/portal/?tab=sessions&share=tbs_0123456789abcdef01234567",
+            },
+        }
+    )
+
+    mock_cred = "".join(["pa_", "at_", "mock_share_1234"])
+    with (
+        patch("cotutorial.tab_share.load_credentials", return_value=dict(access_token=mock_cred, email="tom@example.com")),
+        patch("cotutorial.tab_share._resolve_tellmesh_auth", return_value=("https://tellmesh.com", "")),
+        patch("cotutorial.tab_share.resolve_live_twinerd_display", return_value={"display": ":100", "novnc_url": session.novnc_url}),
+    ):
+        minted = share_twinerd_session(session, title="Live Tab", opener=opener)
+        assert minted["status"] == "shared"
+        assert minted["share_twinerd"] == "https://share.twinerd.com/s/tbs_0123456789abcdef01234567"
+        assert reqs[0]["body"]["scope"] == "scope://digitname.com/cotutorial/live"
+        assert reqs[0]["body"]["allowed_users"] == ["tom@example.com"]
+        assert reqs[0]["body"]["twinerd_ref"]["novnc_url"] == session.novnc_url
+
+    events: list[dict] = []
+    with patch(
+        "cotutorial.tab_share.share_twinerd_session",
+        return_value={
+            "status": "shared",
+            "share_id": "tbs_fedcba987654321001234567",
+            "share_twinerd": "https://share.twinerd.com/s/tbs_fedcba987654321001234567",
+            "url_twinerd": "https://url.twinerd.com/s/tbs_fedcba987654321001234567",
+        },
+    ):
+        _tut, run = run_tutorial(
+            str(tut_path),
+            yes=True,
+            executor="twinerd",
+            twinerd_session=session,
+            cdp_runner=lambda *_a, **_kw: {"action": "navigate", "status": "passed", "result": {"href": "https://digitname.com/"}},
+            tab_focus_verifier=lambda *_a: "https://digitname.com/",
+            on_step_event=events.append,
+            share_twinerd=True,
+        )
+
+    assert any(ev.get("event") == "twinerd_session_bound" and ev.get("gui_context", {}).get("share_url") == "https://share.twinerd.com/s/tbs_fedcba987654321001234567" for ev in events)
+    assert run.step_results["open-home"]["share_twinerd"] == "https://share.twinerd.com/s/tbs_fedcba987654321001234567"
+    assert run.step_results["open-home"]["novnc_url"] == session.novnc_url
 
 
 def test_list_and_revoke_tab_sessions():

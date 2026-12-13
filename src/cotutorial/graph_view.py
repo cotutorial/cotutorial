@@ -9,6 +9,7 @@ import signal
 import struct
 import sys
 import threading
+import time
 import zlib
 from typing import Any, Dict, Iterable, List, Optional, Sequence, TextIO, Tuple
 
@@ -582,6 +583,9 @@ def extract_gui_screen_state(
     last_url = str(g.get("url") or "")
     last_display = str(g.get("display") or "")
     last_novnc = str(g.get("novnc_url") or "")
+    last_share_url = str(g.get("share_url") or g.get("share_twinerd") or "")
+    last_url_twinerd = str(g.get("url_twinerd") or "")
+    last_share_error = str(g.get("share_error") or "")
     last_title = str(g.get("title") or "")
     last_excerpt = ""
     cursor_xy: Optional[Tuple[int, int]] = g.get("cursor_xy")
@@ -601,6 +605,12 @@ def extract_gui_screen_state(
                 last_display = str(rec["display"])
             if rec.get("novnc_url") or rec.get("vm_novnc_url"):
                 last_novnc = str(rec.get("novnc_url") or rec.get("vm_novnc_url"))
+            if rec.get("share_twinerd") and not last_share_url:
+                last_share_url = str(rec["share_twinerd"])
+            if rec.get("url_twinerd") and not last_url_twinerd:
+                last_url_twinerd = str(rec["url_twinerd"])
+            if rec.get("share_error") and not last_share_error:
+                last_share_error = str(rec["share_error"])
             for act_res in rec.get("actions") or []:
                 if not isinstance(act_res, dict):
                     continue
@@ -664,6 +674,9 @@ def extract_gui_screen_state(
         "url": last_url or "about:blank",
         "title": last_title or step_title or "GUI Viewport",
         "novnc_url": last_novnc,
+        "share_url": last_share_url,
+        "url_twinerd": last_url_twinerd,
+        "share_error": last_share_error,
         "step_id": step_id,
         "step_title": step_title,
         "status": step_status,
@@ -698,6 +711,9 @@ def render_gui_preview_panel(
     inner_rows_budget = max(4, total_h - 3)  # top border + N canvas rows + status bar + bottom border
 
     state = extract_gui_screen_state(tutorial, step_results, active_step_id=active_step_id, gui_state=gui_state)
+    link_url = state["share_url"] or state["novnc_url"]
+    has_link_row = bool(link_url) and inner_rows_budget >= 4
+    canvas_rows_budget = (inner_rows_budget - 1) if has_link_row else inner_rows_budget
     status = state["status"]
     glyph = _STATUS_GLYPH.get(status, "○")
     action = state["action"].upper()
@@ -713,7 +729,7 @@ def render_gui_preview_panel(
         rendered = render_png_to_canvas(
             bytes(png_bytes),
             cols=inner_w,
-            rows=inner_rows_budget,
+            rows=canvas_rows_budget,
             use_ansi=use_ansi,
             cursor_xy=state.get("cursor_xy"),
             screen_wh=state.get("screen_wh"),
@@ -728,15 +744,15 @@ def render_gui_preview_panel(
         ref_w = max(1, int(ref_w))
         ref_h = max(1, int(ref_h))
         gx = max(0, min(inner_w - 1, int(round((cx / ref_w) * max(1, inner_w - 1)))))
-        gy = max(0, min(inner_rows_budget - 1, int(round((cy / ref_h) * max(1, inner_rows_budget - 1)))))
+        gy = max(0, min(canvas_rows_budget - 1, int(round((cy / ref_h) * max(1, canvas_rows_budget - 1)))))
         end_xy = state.get("drag_end_xy")
         ex_ey = None
         if end_xy is not None:
             ex_ey = (
                 max(0, min(inner_w - 1, int(round((end_xy[0] / ref_w) * max(1, inner_w - 1))))),
-                max(0, min(inner_rows_budget - 1, int(round((end_xy[1] / ref_h) * max(1, inner_rows_budget - 1))))),
+                max(0, min(canvas_rows_budget - 1, int(round((end_xy[1] / ref_h) * max(1, canvas_rows_budget - 1))))),
             )
-        for ry in range(inner_rows_budget):
+        for ry in range(canvas_rows_budget):
             row_chars = ["·" if (rx % 4 == 0 and ry % 2 == 0) else " " for rx in range(inner_w)]
             if ex_ey is not None and ry == ex_ey[1]:
                 row_chars[ex_ey[0]] = "◎"
@@ -801,20 +817,25 @@ def render_gui_preview_panel(
             extra_info = f"frame: {state['frame_bytes']} B ({state['frame_sha256'][:8]})"
         elif state["excerpt"]:
             extra_info = state["excerpt"]
-        elif state["novnc_url"]:
-            extra_info = state["novnc_url"]
-        if extra_info and len(canvas) < inner_rows_budget:
+        if extra_info and len(canvas) < canvas_rows_budget:
             for row in _wrap_plain_line(extra_info, max(8, inner_w - 2)):
-                if len(canvas) >= inner_rows_budget:
+                if len(canvas) >= canvas_rows_budget:
                     break
                 canvas.append(" " + _pad_right(row, inner_w - 2) + " ")
 
-        while len(canvas) < inner_rows_budget:
+        while len(canvas) < canvas_rows_budget:
             canvas.append(" " * inner_w)
 
     lines: List[str] = [top_border]
-    for row in canvas[:inner_rows_budget]:
+    for row in canvas[:canvas_rows_budget]:
         lines.append(f"│{_pad_right(row, inner_w)}│")
+
+    if has_link_row:
+        prefix = "Share: " if state["share_url"] else "noVNC: "
+        link_cell = _pad_right(f"{prefix}{link_url}", inner_w)
+        if use_ansi:
+            link_cell = f"{_CYAN}{link_cell}{_RESET}"
+        lines.append(f"│{link_cell}│")
 
     status_txt = f"{glyph} {action} [{status}] | {state['display']} | {state['step_id']}"
     status_cell = _style_status(_pad_right(status_txt, inner_w), status, use_ansi=use_ansi, bold=(status in ("running", "failed")))
@@ -972,6 +993,7 @@ def render_dag_panel(
     use_ansi: bool = False,
     max_tree_rows: Optional[int] = None,
     max_total_rows: Optional[int] = None,
+    elapsed_seconds: Optional[float] = None,
 ) -> List[str]:
     """Render the right-hand (~40%) DAG panel showing route, forks/joins, and current active step."""
     info = analyze_tutorial_dag(tutorial, step_results, active_step_id=active_step_id)
@@ -988,8 +1010,9 @@ def render_dag_panel(
     current_id: Optional[str] = info["current_step_id"]
 
     lines: List[str] = []
-    bar = _progress_bar(reduced["completed_steps"], reduced["total_steps"], width=min(12, max(6, width - 22)))
-    lines.append(_style_status(f"{bar}  [{overall_status}]", overall_status, use_ansi=use_ansi, bold=True))
+    timer_tag = f" t={elapsed_seconds:.1f}s" if elapsed_seconds is not None else ""
+    bar = _progress_bar(reduced["completed_steps"], reduced["total_steps"], width=min(12, max(6, width - 22 - len(timer_tag))))
+    lines.append(_style_status(f"{bar} [{overall_status}]{timer_tag}", overall_status, use_ansi=use_ansi, bold=True))
 
     if current_id and current_id in step_map:
         cur_step = step_map[current_id]
@@ -1118,6 +1141,7 @@ def render_split_graph_view(
     viewport_height: Optional[int] = None,
     gui_state: Optional[Dict[str, Any]] = None,
     show_gui: Optional[bool] = None,
+    elapsed_seconds: Optional[float] = None,
 ) -> str:
     """Compose the split view: left (~60%) logs, right (~40%) DAG (and GUI screen below when GUI is active)."""
     det_cols, det_lines = detect_terminal_size()
@@ -1142,6 +1166,7 @@ def render_split_graph_view(
                 active_step_id=active_step_id,
                 use_ansi=use_ansi,
                 max_total_rows=dag_budget,
+                elapsed_seconds=elapsed_seconds,
             )
         else:
             body_budget = None
@@ -1154,6 +1179,7 @@ def render_split_graph_view(
                 active_step_id=active_step_id,
                 use_ansi=use_ansi,
                 max_tree_rows=dag_tree_budget,
+                elapsed_seconds=elapsed_seconds,
             )
 
         gui_info = extract_gui_screen_state(tutorial, step_results, active_step_id=active_step_id, gui_state=gui_state)
@@ -1183,6 +1209,7 @@ def render_split_graph_view(
             active_step_id=active_step_id,
             use_ansi=use_ansi,
             max_total_rows=body_budget,
+            elapsed_seconds=elapsed_seconds,
         )
         right_header_label = f"GRAPH / ROUTE ({right_pct}%)"
 
@@ -1313,6 +1340,8 @@ class SplitGraphLiveRenderer:
         self._prev_sigwinch: Any = None
         self._sigwinch_installed: bool = False
         self._painting: bool = False
+        self._started_at: Optional[float] = None
+        self._cursor_hidden: bool = False
 
     def _merge_gui_event(self, event: Dict[str, Any]) -> None:
         for key in ("gui_context", "gui_preview"):
@@ -1353,6 +1382,7 @@ class SplitGraphLiveRenderer:
         self._painting = True
         try:
             term_cols, term_lines = detect_terminal_size(self.stream)
+            elapsed = (time.monotonic() - self._started_at) if self._started_at is not None else None
             frame = render_split_graph_view(
                 tutorial,
                 step_results,
@@ -1364,10 +1394,17 @@ class SplitGraphLiveRenderer:
                 use_ansi=self.use_ansi,
                 viewport_height=max(12, term_lines - 1) if self.is_tty else None,
                 gui_state=self.gui_state,
+                elapsed_seconds=elapsed,
             )
             self.frames.append(frame)
             if self.is_tty:
-                self.stream.write("\x1b[2J\x1b[H" + frame + "\n")
+                prefix = ""
+                if not self._cursor_hidden:
+                    prefix = "\x1b[?25l"
+                    self._cursor_hidden = True
+                # In-place home + erase-to-EOL per line + erase-to-EOS eliminates full-screen \x1b[2J flicker.
+                painted = "\n".join(line + "\x1b[K" for line in frame.splitlines())
+                self.stream.write(f"{prefix}\x1b[H{painted}\x1b[J\n")
                 self.stream.flush()
         finally:
             self._painting = False
@@ -1383,10 +1420,23 @@ class SplitGraphLiveRenderer:
         self._merge_gui_event(event)
 
         if kind == "run_start":
+            self._started_at = time.monotonic()
             self._install_sigwinch()
             self.log_lines.append(f"== {tut_dict.get('title', tut_dict.get('id', 'tutorial'))} ==")
             self.log_lines.append(f"Run ID: {event.get('run_id', '')} | steps={len(tut_dict.get('steps') or [])}")
             self.active_step_id = None
+            self._paint(tut_dict, step_results)
+            return
+
+        if kind == "twinerd_session_bound":
+            if self.gui_state.get("share_url"):
+                self.log_lines.append(f"Twinerd Share: !{self.gui_state['share_url']}")
+            if self.gui_state.get("url_twinerd"):
+                self.log_lines.append(f"Twinerd URL:   !{self.gui_state['url_twinerd']}")
+            if self.gui_state.get("novnc_url"):
+                self.log_lines.append(f"Twinerd noVNC: !{self.gui_state['novnc_url']}")
+            if self.gui_state.get("share_error"):
+                self.log_lines.append(f"Twinerd Share note: {self.gui_state['share_error']}")
             self._paint(tut_dict, step_results)
             return
 
@@ -1426,5 +1476,7 @@ class SplitGraphLiveRenderer:
             self.active_step_id = None
             self._restore_sigwinch()
             if self.is_tty:
-                self.stream.write("\x1b[2J\x1b[H")
+                restore = "\x1b[?25h" if self._cursor_hidden else ""
+                self._cursor_hidden = False
+                self.stream.write(f"{restore}\x1b[2J\x1b[H")
                 self.stream.flush()

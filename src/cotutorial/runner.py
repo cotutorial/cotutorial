@@ -891,6 +891,11 @@ def run_tutorial(
     tab_focus_verifier: Optional[Any] = None,
     lockerless_leaser: Optional[Any] = None,
     on_step_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+    share_twinerd: bool = False,
+    share_scope: str = "",
+    share_users: Sequence[str] = (),
+    share_access: str = "view",
+    share_ttl: int = 3600,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
@@ -930,6 +935,11 @@ def run_tutorial(
             if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
                 step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
 
+    twinerd_share: Optional[Dict[str, Any]] = None
+    twinerd_share_error: str = ""
+    twinerd_bound_emitted: bool = False
+    share_requested = bool(share_twinerd or os.environ.get("COTUTORIAL_SHARE_TWINERD") == "1")
+
     def _build_gui_context() -> Optional[Dict[str, Any]]:
         if executor != "twinerd":
             return None
@@ -940,6 +950,15 @@ def run_tutorial(
                 "url": twinerd_session.bound_url,
                 "novnc_url": twinerd_session.novnc_url,
             })
+        if twinerd_share is not None:
+            if twinerd_share.get("share_twinerd"):
+                ctx["share_url"] = str(twinerd_share["share_twinerd"])
+            if twinerd_share.get("url_twinerd"):
+                ctx["url_twinerd"] = str(twinerd_share["url_twinerd"])
+            if twinerd_share.get("share_id"):
+                ctx["share_id"] = str(twinerd_share["share_id"])
+        if twinerd_share_error:
+            ctx["share_error"] = twinerd_share_error
         return ctx
 
     def _emit_step_event(event_name: str, **payload: Any) -> None:
@@ -959,7 +978,7 @@ def run_tutorial(
         )
 
     def _run_one_step(step: TutorialStep) -> Dict[str, Any]:
-        nonlocal twinerd_session
+        nonlocal twinerd_session, twinerd_share, twinerd_share_error, twinerd_bound_emitted
         sid = step.id
         if step.actor == "human":
             if step.human_input and not dry_run:
@@ -1044,7 +1063,28 @@ def run_tutorial(
                         "error": type(exc).__name__,
                         "message": f"Failed to bind scoped Twinerd browser tab: {redact_secrets(str(exc))}",
                     }
-            return execute_twinerd_step(
+            if not twinerd_bound_emitted:
+                if share_requested and twinerd_share is None:
+                    try:
+                        from cotutorial.tab_share import share_twinerd_session
+
+                        share_res = share_twinerd_session(
+                            twinerd_session,
+                            title=tut.title or tut.id,
+                            scope=share_scope,
+                            allowed_users=share_users,
+                            access_level=share_access,
+                            ttl_s=share_ttl,
+                        )
+                        if share_res.get("status") == "shared":
+                            twinerd_share = share_res
+                        else:
+                            twinerd_share_error = redact_secrets(str(share_res.get("error") or "share_create_failed"))
+                    except Exception as exc:
+                        twinerd_share_error = redact_secrets(str(exc))
+                _emit_step_event("twinerd_session_bound")
+                twinerd_bound_emitted = True
+            step_exec = execute_twinerd_step(
                 step,
                 session=twinerd_session,
                 global_allowed=global_allowed,
@@ -1055,6 +1095,18 @@ def run_tutorial(
                 tab_focus_verifier=tab_focus_verifier,
                 lockerless_leaser=lockerless_leaser,
             )
+            if twinerd_session is not None and getattr(twinerd_session, "novnc_url", ""):
+                step_exec.setdefault("novnc_url", str(twinerd_session.novnc_url))
+            if twinerd_share is not None:
+                if twinerd_share.get("share_id"):
+                    step_exec.setdefault("share_id", str(twinerd_share["share_id"]))
+                if twinerd_share.get("share_twinerd"):
+                    step_exec.setdefault("share_twinerd", str(twinerd_share["share_twinerd"]))
+                if twinerd_share.get("url_twinerd"):
+                    step_exec.setdefault("url_twinerd", str(twinerd_share["url_twinerd"]))
+            elif twinerd_share_error:
+                step_exec.setdefault("share_error", twinerd_share_error)
+            return step_exec
         return {"status": "passed", "message": "Authorized mutating step plan ready."}
 
     if not resume_run_id:
@@ -1149,6 +1201,11 @@ def run_tutorial(
                 tab_focus_verifier=tab_focus_verifier,
                 lockerless_leaser=lockerless_leaser,
                 on_step_event=on_step_event,
+                share_twinerd=share_twinerd,
+                share_scope=share_scope,
+                share_users=share_users,
+                share_access=share_access,
+                share_ttl=share_ttl,
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)

@@ -560,4 +560,48 @@ def test_live_renderer_handles_sigwinch_resize_cleanly(monkeypatch: pytest.Monke
         assert _visible_len(renderer.frames[-1].splitlines()[0]) == 180
         assert len(renderer.frames[-1].splitlines()) == 49
 
+    # Flicker-free live repaint: hides cursor once and uses \x1b[H + \x1b[K + \x1b[J without \x1b[2J flash.
+    tty_buf_before = stream.tell()
+    renderer.handle_event(
+        {
+            "event": "twinerd_session_bound",
+            "run_id": "run_resize",
+            "tutorial": tut,
+            "step_results": {},
+            "gui_context": {
+                "enabled": True,
+                "display": ":100",
+                "novnc_url": "http://127.0.0.1:32869/vnc.html?autoconnect=true",
+                "share_url": "https://share.twinerd.com/s/tbs_0123456789abcdef01234567",
+                "url_twinerd": "https://url.twinerd.com/s/tbs_0123456789abcdef01234567",
+            },
+        }
+    )
+    chunk = stream.getvalue()[tty_buf_before:]
+    assert "\x1b[H" in chunk and "\x1b[K" in chunk and "\x1b[J" in chunk
+    assert "\x1b[2J" not in chunk
+    assert "t=" in renderer.frames[-1]
+    assert "Share: https://share.twinerd.com/s/tbs_0123456789abcdef01234567" in renderer.frames[-1]
+
     renderer.handle_event({"event": "run_finish", "run_id": "run_resize", "tutorial": tut, "step_results": {}})
+    assert stream.getvalue().startswith("\x1b[?25l")
+    assert "\x1b[?25h" in stream.getvalue()
+
+    # Dedicated link row stays visible even when PNG mosaic renders inside GUI SCREEN.
+    png_panel = render_gui_preview_panel(
+        tut,
+        {},
+        width=60,
+        height=12,
+        gui_state={
+            "enabled": True,
+            "display": ":100",
+            "url": "https://digitname.com/",
+            "share_url": "https://share.twinerd.com/s/tbs_0123456789abcdef01234567",
+            "novnc_url": "http://127.0.0.1:32869/vnc.html?autoconnect=true",
+            "png_bytes": _make_test_png_rgb(48, 24),
+        },
+        use_ansi=False,
+    )
+    assert len(png_panel) == 12
+    assert any("Share: https://share.twinerd.com/s/tbs_0123456789abcdef01" in row for row in png_panel)
