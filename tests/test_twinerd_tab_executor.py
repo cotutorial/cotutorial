@@ -202,6 +202,7 @@ def test_execute_twinerd_step_cdp_kvm_and_secret_redaction() -> None:
             encode_twinerd_action_command({"action": "kvm_type", "text": masked_kvm}),
             encode_twinerd_action_command({"action": "kvm_key", "key": "Tab"}),
             encode_twinerd_action_command({"action": "kvm_scroll", "x": 320, "y": 240, "delta_y": -120}),
+            encode_twinerd_action_command({"action": "kvm_wait", "seconds": 0.2}),
         ],
     )
 
@@ -214,13 +215,22 @@ def test_execute_twinerd_step_cdp_kvm_and_secret_redaction() -> None:
     )
     assert out["status"] == "passed"
     assert len(cdp_calls) == 7
-    assert len(out["actions"]) == 12
+    assert len(out["actions"]) == 13
 
     # control_acquire and control_release must wrap every KVM action
     acquire_count = sum(1 for tool, _ in kvm_calls if tool == "control_acquire")
     release_count = sum(1 for tool, _ in kvm_calls if tool == "control_release")
-    assert acquire_count == 5
-    assert release_count == 5
+    assert acquire_count == 6
+    assert release_count == 6
+
+    # Validate exact twinerd-mcp parameter conformance
+    by_tool = {tool: args for tool, args in kvm_calls}
+    assert by_tool["desktop_click"]["client_id"] == "cotutorial-twinerd-tab"
+    assert by_tool["desktop_click"]["button"] == 1
+    assert by_tool["desktop_scroll"]["client_id"] == "cotutorial-twinerd-tab"
+    assert by_tool["text_insert"]["client_id"] == "cotutorial-twinerd-tab"
+    assert by_tool["keyboard_press"] == {"target_id": "default", "client_id": "cotutorial-twinerd-tab", "key": "Tab"}
+    assert by_tool["desktop_wait"] == {"seconds": 0.2}
 
     serialized = json.dumps(out)
     assert "redacted_" + "unit_marker" not in serialized
@@ -695,5 +705,24 @@ def test_bind_allows_empty_pending_preferred_target_and_blocks_external() -> Non
                 {"id": "BAD-TAB", "type": "page", "url": "https://evil.example/", "webSocketDebuggerUrl": "ws://127.0.0.1:9233/devtools/page/BAD-TAB"}
             ],
         )
+
+    # KVM tool error texts must surface cleanly in step diagnostics
+    err_step = TutorialStep(
+        id="kvm-err",
+        title="KVM error surfaced",
+        description="Check MCP error propagation",
+        actor="machine",
+        kind="write",
+        bang_commands=[encode_twinerd_action_command({"action": "kvm_scroll", "x": 10, "y": 20})],
+    )
+    sess = _make_session("https://digitname.com/public", "digitname.com")
+    err_out = execute_twinerd_step(
+        err_step,
+        session=sess,
+        kvm_executor=lambda tool, _args: {"isError": True, "texts": ["Control lock held"]} if tool == "desktop_scroll" else {"isError": False},
+        tab_focus_verifier=lambda _ws, _h: "https://digitname.com/public",
+    )
+    assert err_out["status"] == "failed"
+    assert "Control lock held" in err_out["message"]
 
 
