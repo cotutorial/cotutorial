@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-121",
+  "summary": "Transfer domain-scoped Firefox session cookies and sessionStorage via CDP into Twinerd browser",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-121/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/browser_picker.py",
+    "src/cotutorial/workspace_server.py",
+    "tests/test_browser_tab_picker.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "bd321f6279563aa494b073536bb166dfc4cd4a1e",
+    "targetBranch": "main",
+    "outcome": "Extract domain-family-scoped Firefox persistent/session cookies and sessionStorage in-memory and inject them via loopback Chrome DevTools Protocol before navigating inside Twinerd without ever logging or returning secret values.",
+    "nonGoals": [
+      "Transferring cookies across unrelated domains or persisting host cookies inside git/receipts"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Inject strictly domain-family-scoped Firefox cookies and origin-scoped sessionStorage over loopback CDP WebSocket into Twinerd Chrome before Page.navigate, returning only non-secret counts and host names.",
+      "components": [
+        {
+          "name": "cotutorial-browser-session-transfer",
+          "paths": [
+            "src/cotutorial/browser_picker.py",
+            "src/cotutorial/workspace_server.py",
+            "tests/test_browser_tab_picker.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "open_selected_tab_in_twinerd accepts transfer_session=True (default) and reports non-secret session_transfer summary"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": ["loading", "empty", "error", "success"],
+        "evidence": ["tests/test_browser_tab_picker.py"]
+      },
+      "rollback": "Revert the ticket/121 commit or pass --no-transfer-session."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest tests/test_browser_tab_picker.py tests/test_secret_relay.py tests/test_workspace_form.py -q"
+        ],
+        "evidence": "Unit tests verify domain-family matching, cookie/storage merging, CDP injection, and zero secret exposure."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Managed governance gate passes GOV-PASS."
+      }
+    ]
+  }
+}
