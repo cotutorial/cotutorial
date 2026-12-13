@@ -253,7 +253,7 @@ def _resolve_bound_cdp_target(
             if str(t.get("id") or "") == preferred_target_id:
                 t_url = str(t.get("url") or "")
                 t_host = (urllib.parse.urlparse(t_url).hostname or "").strip().lower()
-                if t_url.startswith("about:blank") or (
+                if not t_url.strip() or t_url.startswith("about:blank") or (
                     t_host and _host_matches_domain_family(t_host, bound_host)
                 ):
                     return dict(t)
@@ -420,6 +420,15 @@ def bind_scoped_tab_session(
     list_fn = target_lister or _cdp_fetch_targets
     targets = list_fn(resolved_port)
     chosen = _resolve_bound_cdp_target(targets, bound_host=bound_host, preferred_target_id=pref_target_id)
+    if target_lister is None and pref_target_id:
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            cur_u = str(chosen.get("url") or "").strip()
+            if cur_u and not cur_u.startswith("about:blank"):
+                break
+            time.sleep(0.15)
+            targets = list_fn(resolved_port)
+            chosen = _resolve_bound_cdp_target(targets, bound_host=bound_host, preferred_target_id=pref_target_id)
 
     sanitized_meta = {
         "transferred": bool(sess_meta.get("transferred", False)),

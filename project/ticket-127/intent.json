@@ -1,0 +1,72 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-127",
+  "summary": "Allow pending empty CDP target URL and poll until initial navigation settles",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-127/**",
+    "src/cotutorial/twinerd_executor.py",
+    "tests/test_twinerd_tab_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "07e7ad18ce92d7c1adb9a805bcdc098e94268a1d",
+    "targetBranch": "main",
+    "outcome": "Allow pending empty initial CDP target URL during Chrome tab startup while preserving fail-closed domain-family scope enforcement.",
+    "nonGoals": [
+      "Relaxing scope checks for non-empty external hosts"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Treat empty initial target url in _resolve_bound_cdp_target like about:blank and poll live Chrome CDP briefly until initial navigation commits.",
+      "components": [
+        {
+          "name": "twinerd-cdp-target-settle",
+          "paths": [
+            "src/cotutorial/twinerd_executor.py",
+            "tests/test_twinerd_tab_executor.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert ticket-127 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_twinerd_tab_executor.py -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Unit test + live 16-step CDP+KVM run on digitname.com/public."
+      }
+    ]
+  }
+}
