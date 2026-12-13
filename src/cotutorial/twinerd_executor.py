@@ -31,6 +31,7 @@ from cotutorial.twinerd_bridge import (
 from cotutorial.ws import send_masked
 
 TWINERD_ACTION_PREFIX = "twinerd-action "
+TWINERD_ACTION_B64_PREFIX = "twinerd-action-b64 "
 
 CDP_ACTION_NAMES = frozenset(
     {
@@ -113,22 +114,45 @@ class BoundTabSession:
 
 
 def encode_twinerd_action_command(action_dict: Dict[str, Any]) -> str:
-    """Encode a structured CDP/KVM action into a registry-storable command string."""
+    """Encode a structured CDP/KVM action into a shell-safe registry-storable command string."""
     if not isinstance(action_dict, dict) or not str(action_dict.get("action") or "").strip():
         raise ValueError("action_dict must be a JSON object with a non-empty 'action' field")
-    return TWINERD_ACTION_PREFIX + json.dumps(action_dict, separators=(",", ":"), ensure_ascii=False)
+    payload = json.dumps(action_dict, separators=(",", ":"), ensure_ascii=False)
+    return TWINERD_ACTION_PREFIX + shlex.quote(payload)
 
 
 def decode_twinerd_action_command(raw_command: str) -> Optional[Dict[str, Any]]:
-    """Decode `twinerd-action <json>` if present; otherwise return None."""
+    """Decode `twinerd-action <json|shlex-quoted>` or `twinerd-action-b64 <b64>` if present."""
     text = str(raw_command or "").strip()
+    if text.startswith(TWINERD_ACTION_B64_PREFIX):
+        b64_body = text[len(TWINERD_ACTION_B64_PREFIX) :].strip()
+        padded = b64_body + ("=" * ((4 - len(b64_body) % 4) % 4))
+        try:
+            decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+            parsed = json.loads(decoded)
+        except Exception as exc:
+            raise ValueError(f"Invalid twinerd-action-b64 payload: {exc}") from exc
+        if not isinstance(parsed, dict) or not str(parsed.get("action") or "").strip():
+            raise ValueError("twinerd-action-b64 payload must decode to an object containing 'action'")
+        return dict(parsed)
+
     if not text.startswith(TWINERD_ACTION_PREFIX):
         return None
     body = text[len(TWINERD_ACTION_PREFIX) :].strip()
     try:
         parsed = json.loads(body)
-    except ValueError as exc:
-        raise ValueError(f"Invalid twinerd-action JSON payload: {exc}") from exc
+    except ValueError:
+        try:
+            tokens = shlex.split(text)
+        except ValueError as exc:
+            raise ValueError(f"Invalid twinerd-action shell payload: {exc}") from exc
+        if len(tokens) == 2 and tokens[0] == TWINERD_ACTION_PREFIX.strip():
+            try:
+                parsed = json.loads(tokens[1])
+            except ValueError as exc:
+                raise ValueError(f"Invalid twinerd-action JSON payload: {exc}") from exc
+        else:
+            raise ValueError("Invalid twinerd-action JSON payload")
     if not isinstance(parsed, dict) or not str(parsed.get("action") or "").strip():
         raise ValueError("twinerd-action JSON must be an object containing 'action'")
     return dict(parsed)
@@ -798,8 +822,11 @@ def execute_twinerd_step(
 
 
 def redact_twinerd_action_command(raw_command: str) -> str:
-    """Redact sensitive input payloads from serialized `twinerd-action <json>` strings."""
-    parsed = decode_twinerd_action_command(raw_command)
+    """Redact sensitive input payloads from serialized `twinerd-action` strings without crashing."""
+    try:
+        parsed = decode_twinerd_action_command(raw_command)
+    except ValueError:
+        return raw_command
     if not parsed:
         return raw_command
     act_name = str(parsed.get("action") or "").strip().lower()

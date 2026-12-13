@@ -1552,9 +1552,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         step_payload["bang_links"] = [str(args.tab_url)]
                     steps.append(step_payload)
             else:
-                encoded_actions = [encode_twinerd_action_command(parse_cli_action_json(a)) for a in (args.action or [])]
-                if args.tab_url and not any('"action":"navigate"' in a or '"action": "navigate"' in a for a in encoded_actions) and encoded_actions:
-                    encoded_actions.insert(0, encode_twinerd_action_command({"action": "navigate", "url": str(args.tab_url)}))
+                parsed_actions = [parse_cli_action_json(a) for a in (args.action or [])]
+                if args.tab_url and parsed_actions and not any(
+                    str(a.get("action") or "").strip().lower() == "navigate" for a in parsed_actions
+                ):
+                    parsed_actions.insert(0, {"action": "navigate", "url": str(args.tab_url)})
+                encoded_actions = [encode_twinerd_action_command(a) for a in parsed_actions]
                 all_cmds = list(args.cmd or []) + encoded_actions
                 if not all_cmds:
                     all_cmds = ["cotutorial doctor --json"]
@@ -1563,9 +1566,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         "id": f"step-{i + 1}",
                         "title": f"Step {i + 1}",
                         "command": c,
+                        **({"actor": "machine", "kind": "write"} if c.startswith("twinerd-action") else {}),
                         **({"expect_exit": args.expect_exit} if args.expect_exit is not None else {}),
                     }
-                    if args.tab_url and i == 0:
+                    if args.tab_url and i == 0 and not c.startswith("twinerd-action"):
                         st_item["bang_links"] = [str(args.tab_url)]
                     steps.append(st_item)
             saved = save_user_registry_tutorial(
