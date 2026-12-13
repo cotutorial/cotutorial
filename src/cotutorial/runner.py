@@ -601,7 +601,15 @@ def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm
     if resolved and not resolved.startswith(("http://", "https://")):
         local_path = Path(resolved).expanduser()
         if local_path.is_file():
-            raw_doc = json.loads(local_path.read_text(encoding="utf-8"))
+            try:
+                raw_doc = json.loads(local_path.read_text(encoding="utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                detail = getattr(exc, "msg", str(exc))
+                raise TutorialNotFoundError(
+                    f"Tutorial file '{local_path}' is not a JSON tutorial ({detail}). "
+                    "`cotutorial verify` requires the JSON form; generate it with "
+                    "`cotutorial generate --format json` (markdown is human-only output)."
+                ) from exc
             if isinstance(raw_doc, dict) and isinstance(raw_doc.get("tutorial"), dict):
                 raw_doc = raw_doc["tutorial"]
             if isinstance(raw_doc, dict):
