@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import secrets
 import shlex
 import sys
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urlparse
 
 from cotutorial import redact_secrets
@@ -17,6 +18,7 @@ from cotutorial._compiled import render_tutorial_markdown
 from cotutorial.auth import (
     DEFAULT_CLIENT_ID,
     DEFAULT_ISSUER,
+    lease_tellmesh_grant_hmac,
     list_lockerless_metadata,
     load_credentials,
     logout,
@@ -24,6 +26,7 @@ from cotutorial.auth import (
     start_device_flow,
     verify_userinfo,
 )
+from cotutorial.contract_enforcer import ContractEnforcer, ContractEnforcerError, load_contract_mandate
 from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
 from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures, tutorial_to_taskand_dag
 from cotutorial.env_to_lockerless import format_env_import_report, import_env_to_lockerless, parse_name_map
@@ -178,6 +181,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--yes", action="store_true", help="Authorize mutating machine steps")
     p_run.add_argument("--dry-run", action="store_true")
     p_run.add_argument("--grant", dest="grant_receipt", help="TellMesh tmrcpt1. grant receipt")
+    p_run.add_argument("--contract", default="", help="UriBus CONTRACT id to enforce fail-closed before running")
+    p_run.add_argument("--contract-mandate", dest="contract_mandate", default="", help="Path to local uritime.contract-mandate/v1 JSON file")
+    p_run.add_argument("--uribus-url", dest="uribus_url", default="", help="UriBus HTTP base URL to resolve --contract")
+    p_run.add_argument("--contract-actor", dest="contract_actor", default="agent:cotutorial", help="Executing grantee principal for --contract checks")
     p_run.add_argument("--executor", choices=("standard", "shell", "uribus"), default="standard")
     p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
@@ -617,6 +624,56 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if not args.target and not args.resume_run_id:
             print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
             return 2
+        contract_eval: Optional[Dict[str, Any]] = None
+        if args.contract or args.contract_mandate:
+            try:
+                tut_for_gate = (
+                    load_run(args.resume_run_id)[0]
+                    if args.resume_run_id
+                    else plan_tutorial(args.target)[0]
+                )
+                if not args.resume_run_id and args.vars:
+                    tut_for_gate = render_tutorial_vars(tut_for_gate, parse_var_entries(args.vars))
+                mandate, c_status, exp_digest, calls_used, mut_used = load_contract_mandate(
+                    contract_id=args.contract,
+                    mandate_path=args.contract_mandate,
+                    uribus_url=args.uribus_url,
+                )
+                hmac_secret = os.environ.get("OQLLM_TELLMESH_RECEIPT_SECRET", "").strip() or lease_tellmesh_grant_hmac() or None
+                enforcer = ContractEnforcer(
+                    mandate,
+                    status=c_status,
+                    expected_digest=exp_digest,
+                    calls_used=calls_used,
+                    mutations_used=mut_used,
+                )
+                contract_eval = enforcer.evaluate_tutorial(
+                    tut_for_gate,
+                    actor=args.contract_actor,
+                    receipt_token=args.grant_receipt,
+                    hmac_secret=hmac_secret,
+                    require_hmac=bool(hmac_secret),
+                )
+            except (ContractEnforcerError, TutorialNotFoundError, FileNotFoundError, ValueError) as exc:
+                err_msg = redact_secrets(str(exc))
+                if args.json:
+                    print(json.dumps({"ok": False, "error": err_msg}, indent=2, ensure_ascii=False))
+                else:
+                    print(f"Contract gate error: {err_msg}", file=sys.stderr)
+                return 1
+            if not contract_eval["allowed"]:
+                blocking = contract_eval.get("blocking_step") or {}
+                if args.json:
+                    print(json.dumps({"contract_evaluation": contract_eval}, indent=2, ensure_ascii=False))
+                else:
+                    print(
+                        f"Contract gate blocked ({contract_eval['verdict']}): "
+                        f"{blocking.get('code')} step={blocking.get('step_id')} — {blocking.get('reason')}",
+                        file=sys.stderr,
+                    )
+                    if contract_eval.get("tellmesh_url"):
+                        print(f"!{contract_eval['tellmesh_url']}")
+                return 2 if contract_eval["verdict"] == "awaiting_human" else 1
         if args.executor == "uribus":
             tut_obj = None if args.resume_run_id else plan_tutorial(args.target)[0]
             if tut_obj is not None and args.vars:
@@ -640,6 +697,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             )
             if args.json:
                 out_obj = {"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}
+                if contract_eval is not None:
+                    out_obj["contract_evaluation"] = contract_eval
                 if args.save_portal:
                     out_obj["portal_sync"] = save_executed_run_to_portal(
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
@@ -689,6 +748,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
         )
         if args.json:
             payload = {"tutorial": tut.to_dict(), "run": run.to_dict(), "twinerd": tw_res}
+            if contract_eval is not None:
+                payload["contract_evaluation"] = contract_eval
             if portal_sync_res is not None:
                 payload["portal_sync"] = portal_sync_res
             print(json.dumps(payload, indent=2, ensure_ascii=False))
