@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import socket
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -41,6 +43,9 @@ CDP_ACTION_NAMES = frozenset(
         "press_key",
         "wait_selector",
         "assert_text",
+        "select",
+        "check",
+        "assert_url",
         "wait",
         "eval",
         "screenshot",
@@ -267,10 +272,104 @@ def _resolve_bound_cdp_target(
     )
 
 
+def find_matching_browser_tab(
+    snapshot: Dict[str, Any],
+    pattern: str,
+    *,
+    browser: str = "auto",
+) -> Dict[str, Any]:
+    """Return the most recent open browser tab matching substring `pattern` in host, URL, or title."""
+    needle = str(pattern or "").strip().lower()
+    if not needle:
+        raise ValueError("tab_match pattern must be non-empty.")
+
+    clean_browser = (browser or "auto").strip().lower()
+    tabs_by_browser = snapshot.get("tabs_by_browser") if isinstance(snapshot.get("tabs_by_browser"), dict) else {}
+    if clean_browser not in ("", "auto", "all"):
+        candidates = list(tabs_by_browser.get(clean_browser) or [])
+        if not candidates:
+            candidates = [
+                item
+                for item in (snapshot.get("tabs") or [])
+                if isinstance(item, dict) and str(item.get("browser") or "").strip().lower() == clean_browser
+            ]
+    else:
+        candidates = list(snapshot.get("tabs") or [])
+        if not candidates:
+            for items in tabs_by_browser.values():
+                if isinstance(items, list):
+                    candidates.extend(items)
+
+    available_hosts: List[str] = []
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        host = (urllib.parse.urlparse(url).hostname or "").strip().lower()
+        if host and host not in available_hosts:
+            available_hosts.append(host)
+        title = str(item.get("title") or "").strip()
+        hay = f"{host} {url} {title}".lower()
+        if needle in hay and url.startswith(("http://", "https://")):
+            return dict(item)
+
+    hosts_hint = ", ".join(available_hosts[:10]) if available_hosts else "(none)"
+    raise ValueError(f"No recent browser tab matched {pattern!r}. Available hosts: {hosts_hint}")
+
+
+def _resolve_lockerless_secret(
+    spec: Dict[str, Any],
+    *,
+    bound_host: str,
+    lockerless_leaser: Optional[Callable[..., Optional[str]]] = None,
+) -> str:
+    """Lease one domain-scoped credential value from Lockerless strictly in memory."""
+    if not isinstance(spec, dict):
+        raise ValueError("lockerless specification must be an object with 'name' and 'origin'")
+    name = str(spec.get("name") or "").strip()
+    origin = str(spec.get("origin") or "").strip()
+    field_name = str(spec.get("field") or "password").strip()
+    if not name or not origin:
+        raise ValueError("lockerless specification requires non-empty 'name' and 'origin'")
+    safe_origin = assert_url_in_tab_scope(origin, bound_host)
+
+    if lockerless_leaser is not None:
+        secret = lockerless_leaser(name=name, origin=safe_origin, field=field_name)
+    else:
+        binary = shutil.which("lockerless") or "lockerless"
+        proc = subprocess.run(
+            [
+                binary,
+                "lease",
+                "--name",
+                name,
+                "--origin",
+                safe_origin,
+                "--field",
+                field_name,
+                "--purpose",
+                "cotutorial-twinerd-tab",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            raise RuntimeError(f"Failed to lease Lockerless entry {name!r} for {bound_host!r} (rc={proc.returncode})")
+        data = json.loads(proc.stdout)
+        secret = data.get("secret") if isinstance(data, dict) else None
+
+    if not isinstance(secret, str) or not secret:
+        raise RuntimeError(f"Lockerless lease returned empty value for {name!r} ({field_name})")
+    return secret
+
+
 def bind_scoped_tab_session(
     *,
     tab_url: Optional[str] = None,
     tab_index: Optional[int] = None,
+    tab_match: Optional[str] = None,
     browser: str = "auto",
     vm: str = "default",
     novnc_url: Optional[str] = None,
@@ -287,10 +386,15 @@ def bind_scoped_tab_session(
         sel = select_browser_and_tab(snapshot, browser=selected_browser or "all", tab_index=int(tab_index))
         safe_url = validate_open_tab_url(str(sel["url"]))
         selected_browser = str(sel.get("browser") or selected_browser)
+    elif tab_match and not tab_url:
+        snapshot = list_recent_browser_tabs(browser=selected_browser or "all", limit=30)
+        sel = find_matching_browser_tab(snapshot, tab_match, browser=selected_browser or "auto")
+        safe_url = validate_open_tab_url(str(sel["url"]))
+        selected_browser = str(sel.get("browser") or selected_browser)
     elif tab_url:
         safe_url = validate_open_tab_url(str(tab_url))
     else:
-        raise ValueError("Pass --tab-url URL or --tab N (host recent browser tab) for --executor twinerd")
+        raise ValueError("Pass --tab-url URL, --tab N, or --tab-match TEXT for --executor twinerd")
 
     bound_host = (urllib.parse.urlparse(safe_url).hostname or "").strip().lower()
     if not bound_host:
@@ -465,6 +569,7 @@ def _default_cdp_action_runner(
         if act == "fill":
             sel = str(action.get("selector") or "")
             val_str = str(action.get("value") or "")
+            source = "lockerless" if action.get("_source_lockerless") else "inline"
             if not sel:
                 raise ValueError("fill action requires 'selector'")
             # Value goes directly to DOM over loopback CDP; NEVER echo or store raw value in result.
@@ -485,7 +590,74 @@ def _default_cdp_action_runner(
                 "action": "fill",
                 "selector": sel,
                 "status": "passed" if ok else "failed",
-                "result": {"found": ok, "value_length": len(val_str), "redacted": True},
+                "result": {"found": ok, "value_length": len(val_str), "redacted": True, "source": source},
+            }
+
+        if act == "select":
+            sel = str(action.get("selector") or "")
+            opt_val = str(action.get("value") or "")
+            if not sel:
+                raise ValueError("select action requires 'selector'")
+            js = (
+                "(() => {"
+                f"const el = document.querySelector({json.dumps(sel)});"
+                "if (!el) return {found:false, matched:false};"
+                f"const want = {json.dumps(opt_val)};"
+                "const opts = Array.from(el.options || []);"
+                "const hit = opts.some(o => o.value === want || o.text === want);"
+                "if (hit) {"
+                "  const byVal = opts.find(o => o.value === want) || opts.find(o => o.text === want);"
+                "  el.value = byVal.value;"
+                "  el.dispatchEvent(new Event('input', {bubbles:true}));"
+                "  el.dispatchEvent(new Event('change', {bubbles:true}));"
+                "}"
+                "return {found:true, matched:hit, value:el.value};"
+                "})()"
+            )
+            val = _eval_value(rpc, js) or {}
+            ok = bool(val.get("found")) and bool(val.get("matched"))
+            return {
+                "action": "select",
+                "selector": sel,
+                "status": "passed" if ok else "failed",
+                "result": _redact_obj(val),
+            }
+
+        if act == "check":
+            sel = str(action.get("selector") or "")
+            if not sel:
+                raise ValueError("check action requires 'selector'")
+            checked = bool(action.get("checked", True))
+            js = (
+                "(() => {"
+                f"const el = document.querySelector({json.dumps(sel)});"
+                "if (!el) return {found:false};"
+                f"el.checked = {json.dumps(checked)};"
+                "el.dispatchEvent(new Event('input', {bubbles:true}));"
+                "el.dispatchEvent(new Event('change', {bubbles:true}));"
+                "return {found:true, checked:Boolean(el.checked)};"
+                "})()"
+            )
+            val = _eval_value(rpc, js) or {}
+            ok = bool(val.get("found")) and (bool(val.get("checked")) == checked)
+            return {
+                "action": "check",
+                "selector": sel,
+                "status": "passed" if ok else "failed",
+                "result": val,
+            }
+
+        if act == "assert_url":
+            contains = str(action.get("contains") or "")
+            ignore_case = bool(action.get("ignore_case", False))
+            href = _verify_live_tab_href(rpc, bound_host, allow_blank=False)
+            hay = href.lower() if ignore_case else href
+            needle = contains.lower() if ignore_case else contains
+            matched = (needle in hay) if needle else True
+            return {
+                "action": "assert_url",
+                "status": "passed" if matched else "failed",
+                "result": _redact_obj({"href": href, "contains": contains, "matched": matched}),
             }
 
         if act == "press_key":
@@ -517,20 +689,38 @@ def _default_cdp_action_runner(
         if act == "assert_text":
             contains = str(action.get("contains") or action.get("text") or "")
             sel = str(action.get("selector") or "")
+            ignore_case = bool(action.get("ignore_case", False))
             if not contains:
                 raise ValueError("assert_text action requires 'contains'")
             js = (
                 f"(() => {{ const root = {json.dumps(sel)} ? document.querySelector({json.dumps(sel)}) : document.body;"
-                " if (!root) return {found:false, matched:false};"
-                f" const txt = String(root.innerText || ''); return {{found:true, matched: txt.includes({json.dumps(contains)})}}; }})()"
+                " if (!root) return {found:false, matched:false, title:String(document.title||'')};"
+                " const txt = String(root.innerText || '');"
+                f" const needle = {json.dumps(contains)};"
+                f" const matched = {json.dumps(ignore_case)} ? txt.toLowerCase().includes(needle.toLowerCase()) : txt.includes(needle);"
+                " const excerpt = matched ? '' : txt.replace(/\\s+/g, ' ').trim().slice(0, 160);"
+                " return {found:true, matched:matched, title:String(document.title||''), excerpt:excerpt}; })()"
             )
             val = _eval_value(rpc, js) or {}
             ok = bool(val.get("found")) and bool(val.get("matched"))
+            result_payload: Dict[str, Any] = {
+                "found": bool(val.get("found")),
+                "matched": bool(val.get("matched")),
+            }
+            if not ok:
+                result_payload.update(
+                    _redact_obj(
+                        {
+                            "title": str(val.get("title") or ""),
+                            "excerpt": str(val.get("excerpt") or ""),
+                        }
+                    )
+                )
             return {
                 "action": "assert_text",
                 "selector": sel or "body",
                 "status": "passed" if ok else "failed",
-                "result": {"found": bool(val.get("found")), "matched": bool(val.get("matched"))},
+                "result": result_payload,
             }
 
         if act == "wait":
@@ -563,13 +753,27 @@ def execute_cdp_tab_action(
     bound_host: str,
     timeout: float = 15.0,
     cdp_runner: Optional[Callable[..., Dict[str, Any]]] = None,
+    lockerless_leaser: Optional[Callable[..., Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Execute one CDP action strictly within `bound_host`."""
     act = str(action.get("action") or "").strip().lower()
     if act == "navigate":
         assert_url_in_tab_scope(str(action.get("url") or ""), bound_host)
+    eff_action = dict(action)
+    if act == "fill" and isinstance(action.get("lockerless"), dict):
+        secret_val = _resolve_lockerless_secret(
+            action["lockerless"],
+            bound_host=bound_host,
+            lockerless_leaser=lockerless_leaser,
+        )
+        eff_action.pop("lockerless", None)
+        eff_action["value"] = secret_val
+        eff_action["_source_lockerless"] = True
     runner_fn = cdp_runner or _default_cdp_action_runner
-    return runner_fn(ws_url, action, bound_host=bound_host, timeout=timeout)
+    res = runner_fn(ws_url, eff_action, bound_host=bound_host, timeout=timeout)
+    if act == "fill" and eff_action.get("_source_lockerless") and isinstance(res.get("result"), dict):
+        res = dict(res, result={**res["result"], "source": "lockerless"})
+    return res
 
 
 def _default_focus_and_verify_bound_tab(ws_url: str, bound_host: str, *, timeout: float = 10.0) -> str:
@@ -588,6 +792,7 @@ def execute_kvm_tab_action(
     kvm_executor: Optional[Callable[[str, Dict[str, Any]], Dict[str, Any]]] = None,
     tab_focus_verifier: Optional[Callable[[str, str], str]] = None,
     cdp_runner: Optional[Callable[..., Dict[str, Any]]] = None,
+    lockerless_leaser: Optional[Callable[..., Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Focus/verify the scoped browser tab, acquire KVM control, execute one KVM action, and release."""
     act = str(action.get("action") or "").strip().lower()
@@ -660,12 +865,21 @@ def execute_kvm_tab_action(
             return {"action": "kvm_scroll", "status": "failed" if res.get("isError") else "passed", "result": {"direction": args["direction"], "amount": args["amount"]}}
 
         if act in ("kvm_type", "text_insert"):
-            txt = str(action.get("text") or action.get("value") or "")
+            source = "inline"
+            if isinstance(action.get("lockerless"), dict):
+                txt = _resolve_lockerless_secret(
+                    action["lockerless"],
+                    bound_host=session.bound_host,
+                    lockerless_leaser=lockerless_leaser,
+                )
+                source = "lockerless"
+            else:
+                txt = str(action.get("text") or action.get("value") or "")
             res = _call("text_insert", {"target_id": session.vm, "text": txt})
             return {
                 "action": "kvm_type",
                 "status": "failed" if res.get("isError") else "passed",
-                "result": {"text_length": len(txt), "redacted": True},
+                "result": {"text_length": len(txt), "redacted": True, "source": source},
             }
 
         if act in ("kvm_key", "keyboard_press"):
@@ -724,6 +938,7 @@ def execute_twinerd_step(
     cdp_runner: Optional[Callable[..., Dict[str, Any]]] = None,
     kvm_executor: Optional[Callable[[str, Dict[str, Any]], Dict[str, Any]]] = None,
     tab_focus_verifier: Optional[Callable[[str, str], str]] = None,
+    lockerless_leaser: Optional[Callable[..., Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Execute one `TutorialStep` strictly within `session` (CDP/KVM actions, or allowlisted shell fallback)."""
     actions = parse_twinerd_step_actions(step)
@@ -757,6 +972,7 @@ def execute_twinerd_step(
                     act,
                     bound_host=session.bound_host,
                     cdp_runner=cdp_runner,
+                    lockerless_leaser=lockerless_leaser,
                 )
             elif act_name in KVM_ACTION_NAMES:
                 res = execute_kvm_tab_action(
@@ -766,6 +982,7 @@ def execute_twinerd_step(
                     kvm_executor=kvm_executor,
                     tab_focus_verifier=tab_focus_verifier,
                     cdp_runner=cdp_runner,
+                    lockerless_leaser=lockerless_leaser,
                 )
             else:
                 res = {"action": act_name, "status": "failed", "error": f"unsupported_twinerd_action:{act_name}"}
@@ -797,10 +1014,19 @@ def execute_twinerd_step(
         entry = {"index": idx + 1, **res}
         outcomes.append(entry)
         if res.get("status") != "passed":
+            result_obj = res.get("result") if isinstance(res.get("result"), dict) else {}
+            diag_parts: List[str] = []
+            if result_obj.get("title"):
+                diag_parts.append(f"title={str(result_obj['title'])!r}")
+            if result_obj.get("excerpt"):
+                diag_parts.append(f"excerpt={str(result_obj['excerpt'])!r}")
+            if res.get("error"):
+                diag_parts.append(f"error={str(res['error'])}")
+            suffix = f" ({', '.join(diag_parts)})" if diag_parts else ""
             return {
                 "status": "failed",
                 "executor": "twinerd",
-                "message": f"Twinerd action {act_name!r} did not pass.",
+                "message": f"Twinerd action {act_name!r} did not pass{suffix}.",
                 "novnc_url": session.novnc_url,
                 "bound_url": session.bound_url,
                 "target_id": session.target_id,

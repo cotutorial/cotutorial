@@ -15,6 +15,7 @@ if str(SRC) not in sys.path:
 
 from cotutorial.cli import main as cli_main  # noqa: E402
 from cotutorial.models import Tutorial, TutorialStep  # noqa: E402
+from cotutorial.oqllm_bridge import analyze_blocker  # noqa: E402
 from cotutorial.portal_sync import tutorial_from_registry_doc  # noqa: E402
 from cotutorial.runner import format_run_report, run_tutorial  # noqa: E402
 from cotutorial.twinerd_executor import (  # noqa: E402
@@ -26,7 +27,9 @@ from cotutorial.twinerd_executor import (  # noqa: E402
     decode_twinerd_action_command,
     encode_twinerd_action_command,
     execute_cdp_tab_action,
+    execute_kvm_tab_action,
     execute_twinerd_step,
+    find_matching_browser_tab,
     parse_twinerd_step_actions,
     redact_twinerd_action_command,
 )
@@ -484,3 +487,182 @@ def test_workspace_server_run_tab_scenario(monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert code == 403
     assert json.loads(body.decode("utf-8"))["error"] == "tab_scope_violation"
+
+    # Supports binding by tab_match without explicit url
+    code, _ct, body = dispatch_workspace_request(
+        state,
+        "POST",
+        "/local/run-tab-scenario",
+        body={"tab_match": "digitname.com", "actions": [{"action": "wait", "seconds": 0.1}], "dry_run": True},
+        csrf_header=csrf_val,
+    )
+    assert code == 200
+    assert json.loads(body.decode("utf-8"))["status"] == "dry_run"
+
+
+def test_tab_match_binding_and_twinerd_tabs_cli(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    snapshot = {
+        "tabs": [
+            {"index": 1, "browser": "firefox", "url": "https://chatgpt.com/c/123?tab=foo", "domain": "chatgpt.com", "title": "Chat"},
+            {"index": 2, "browser": "firefox", "url": "https://digitname.com/public", "domain": "digitname.com", "title": "Digitname Katalog"},
+        ]
+    }
+    hit = find_matching_browser_tab(snapshot, "digitname")
+    assert hit["index"] == 2
+    assert hit["url"] == "https://digitname.com/public"
+
+    with pytest.raises(ValueError, match="Available hosts: chatgpt.com, digitname.com"):
+        find_matching_browser_tab(snapshot, "nonexistent.example")
+
+    import cotutorial.twinerd_executor as te
+
+    monkeypatch.setattr(te, "list_recent_browser_tabs", lambda browser="auto", limit=30: snapshot)
+    session = bind_scoped_tab_session(
+        tab_match="digitname",
+        browser="firefox",
+        opener=lambda **kw: {
+            "display": ":100",
+            "novnc_url": "http://127.0.0.1:6080/vnc.html",
+            "launch": {"cdp_port": 9224},
+            "session_transfer": {"ok": True, "target_id": "TAB-MATCH"},
+        },
+        target_lister=lambda _port: [
+            {"id": "TAB-MATCH", "type": "page", "url": "https://digitname.com/public", "webSocketDebuggerUrl": "ws://127.0.0.1:9224/devtools/page/TAB-MATCH"}
+        ],
+    )
+    assert session.bound_url == "https://digitname.com/public"
+
+    import cotutorial.secret_relay as sr
+
+    monkeypatch.setattr(sr, "list_recent_browser_tabs", lambda browser="all", limit=10: snapshot)
+    rc = cli_main(["twinerd", "tabs", "--browser", "firefox", "--match", "digitname", "--json"])
+    assert rc == 0
+    out_obj = json.loads(capsys.readouterr().out)
+    assert out_obj["count"] == 1
+    assert out_obj["tabs"][0]["domain"] == "digitname.com"
+
+
+def test_domain_bound_lockerless_fill_kvm_type_and_blocker_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _make_session("https://digitname.com/public", "digitname.com")
+    leased_val = "leased-" + "input-marker"
+    seen_cdp: List[str] = []
+    seen_kvm: List[str] = []
+
+    def _fake_leaser(*, name: str, origin: str, field: str) -> str:
+        assert name == "digitname-account"
+        assert origin.startswith("https://digitname.com")
+        assert field == "api_" + "key"
+        return leased_val
+
+    res_fill = execute_cdp_tab_action(
+        session.ws_url,
+        {"action": "fill", "selector": "#tok", "lockerless": {"name": "digitname-account", "origin": "https://digitname.com", "field": "api_" + "key"}},
+        bound_host="digitname.com",
+        cdp_runner=lambda _ws, act, **kw: seen_cdp.append(str(act.get("value"))) or {"action": "fill", "status": "passed", "result": {"found": True, "value_length": len(act["value"]), "redacted": True}},
+        lockerless_leaser=_fake_leaser,
+    )
+    assert seen_cdp == [leased_val]
+    assert res_fill["result"]["source"] == "lockerless"
+    assert leased_val not in json.dumps(res_fill)
+
+    res_kvm = execute_kvm_tab_action(
+        {"action": "kvm_type", "lockerless": {"name": "digitname-account", "origin": "https://app.digitname.com", "field": "api_" + "key"}},
+        session=session,
+        kvm_executor=lambda tool, args: (seen_kvm.append(str(args.get("text"))) if tool == "text_insert" else None) or {"isError": False},
+        tab_focus_verifier=lambda _ws, _h: "https://digitname.com/public",
+        lockerless_leaser=lambda **kw: leased_val,
+    )
+    assert seen_kvm == [leased_val]
+    assert res_kvm["result"]["source"] == "lockerless"
+    assert leased_val not in json.dumps(res_kvm)
+
+    # Cross-domain Lockerless origin MUST be blocked BEFORE calling lockerless_leaser
+    leaser_called: List[str] = []
+    with pytest.raises(TabScopeViolationError):
+        execute_cdp_tab_action(
+            session.ws_url,
+            {"action": "fill", "selector": "#tok", "lockerless": {"name": "other", "origin": "https://evil.example"}},
+            bound_host="digitname.com",
+            lockerless_leaser=lambda **kw: leaser_called.append(kw["origin"]) or "x",
+        )
+    assert leaser_called == []
+
+    # Rich CDP actions (select, check, assert_url, assert_text failure excerpt)
+    step = TutorialStep(
+        id="step-fail",
+        title="Verify rich actions & diagnostic failure",
+        description="Check assert_text excerpt formatting",
+        actor="machine",
+        kind="write",
+        bang_commands=[
+            encode_twinerd_action_command({"action": "select", "selector": "#pub-kind", "value": "company"}),
+            encode_twinerd_action_command({"action": "check", "selector": "#pub-has-loc", "checked": True}),
+            encode_twinerd_action_command({"action": "assert_url", "contains": "/public"}),
+            encode_twinerd_action_command({"action": "assert_text", "contains": "DigitName", "ignore_case": False}),
+        ],
+    )
+    out = execute_twinerd_step(
+        step,
+        session=session,
+        cdp_runner=lambda _ws, act, **kw: (
+            {"action": "assert_text", "status": "failed", "result": {"found": True, "matched": False, "title": "digitname.com", "excerpt": "Publiczny katalog firm"}}
+            if act["action"] == "assert_text"
+            else {"action": act["action"], "status": "passed", "result": {"ok": True}}
+        ),
+    )
+    assert out["status"] == "failed"
+    assert "Publiczny katalog firm" in out["message"]
+
+    # analyze_blocker must ignore empty/None root_cause from OQLLM and fall back cleanly
+    tut = Tutorial(id="t1", title="Test", summary="S", steps=[step])
+    monkeypatch.setattr("cotutorial.oqllm_bridge._chat_completion_json", lambda *a, **k: {"root_cause": None, "next_actor": None})
+    diag = analyze_blocker(tut, "step-fail", {"message": out["message"]}, base_url="http://127.0.0.1:9999")
+    assert diag["source"] == "deterministic-fallback"
+    assert "Publiczny katalog firm" in str(diag["root_cause"])
+
+
+def test_cli_run_cdp_port_default_zero_for_twinerd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tut_file = tmp_path / "tab-flow-cdp.json"
+    tut_file.write_text(
+        json.dumps(
+            {
+                "schema": "cotutorial/v1",
+                "id": "cdp-port-check",
+                "title": "Check default cdp_port forwarding",
+                "steps": [
+                    {
+                        "id": "step-1",
+                        "title": "Observe",
+                        "actor": "machine",
+                        "kind": "write",
+                        "description": "Wait briefly",
+                        "bang_commands": [encode_twinerd_action_command({"action": "wait", "seconds": 0.1})],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    seen_kwargs: Dict[str, Any] = {}
+    session = _make_session()
+    tut_obj = Tutorial.from_dict(json.loads(tut_file.read_text(encoding="utf-8")))
+
+    def _fake_run(target: str, **kwargs: Any):
+        seen_kwargs.update(kwargs)
+        from cotutorial.models import TutorialRun
+
+        return tut_obj, TutorialRun(
+            run_id="run_cdp_test",
+            tutorial_id=tut_obj.id,
+            plan_hash=tut_obj.plan_hash,
+            overall_status="completed",
+            step_results={"step-1": {"status": "passed"}},
+            waves=[],
+        )
+
+    monkeypatch.setattr("cotutorial.cli.run_tutorial", _fake_run)
+    rc = cli_main(["run", str(tut_file), "--executor", "twinerd", "--tab-match", "digitname", "--yes"])
+    assert rc == 0
+    assert seen_kwargs["cdp_port"] == 0
+    assert seen_kwargs["tab_match"] == "digitname"
+

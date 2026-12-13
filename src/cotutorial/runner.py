@@ -878,6 +878,7 @@ def run_tutorial(
     command_timeout: int = DEFAULT_SHELL_COMMAND_TIMEOUT,
     tab_url: Optional[str] = None,
     tab_index: Optional[int] = None,
+    tab_match: Optional[str] = None,
     browser: str = "auto",
     novnc_url: Optional[str] = None,
     transfer_session: bool = True,
@@ -888,6 +889,7 @@ def run_tutorial(
     cdp_runner: Optional[Any] = None,
     kvm_executor: Optional[Any] = None,
     tab_focus_verifier: Optional[Any] = None,
+    lockerless_leaser: Optional[Any] = None,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
@@ -990,14 +992,14 @@ def run_tutorial(
             )
 
             if twinerd_session is None:
-                eff_tab_url = tab_url or (infer_tutorial_tab_url(tut.steps) if tab_index is None else None)
-                if not eff_tab_url and tab_index is None:
+                eff_tab_url = tab_url or (infer_tutorial_tab_url(tut.steps) if (tab_index is None and not tab_match) else None)
+                if not eff_tab_url and tab_index is None and not tab_match:
                     from cotutorial.twinerd_executor import redact_twinerd_action_command
 
                     step_results[sid] = {
                         "status": "awaiting_human",
                         "executor": "twinerd",
-                        "message": "Scoped Twinerd execution requires --tab-url URL or --tab N (or a scoped navigate URL in the tutorial).",
+                        "message": "Scoped Twinerd execution requires --tab-url URL, --tab N, or --tab-match TEXT (or a scoped navigate URL in the tutorial).",
                         "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
                     }
                     continue
@@ -1005,6 +1007,7 @@ def run_tutorial(
                     twinerd_session = bind_scoped_tab_session(
                         tab_url=eff_tab_url,
                         tab_index=tab_index,
+                        tab_match=tab_match,
                         browser=browser,
                         vm=vm,
                         novnc_url=novnc_url,
@@ -1029,6 +1032,7 @@ def run_tutorial(
                 cdp_runner=cdp_runner,
                 kvm_executor=kvm_executor,
                 tab_focus_verifier=tab_focus_verifier,
+                lockerless_leaser=lockerless_leaser,
             )
             continue
         step_results[sid] = {"status": "passed", "message": "Authorized mutating step plan ready."}
@@ -1077,6 +1081,7 @@ def run_tutorial(
                 command_timeout=command_timeout,
                 tab_url=tab_url,
                 tab_index=tab_index,
+                tab_match=tab_match,
                 browser=browser,
                 novnc_url=novnc_url,
                 transfer_session=transfer_session,
@@ -1087,6 +1092,7 @@ def run_tutorial(
                 cdp_runner=cdp_runner,
                 kvm_executor=kvm_executor,
                 tab_focus_verifier=tab_focus_verifier,
+                lockerless_leaser=lockerless_leaser,
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)

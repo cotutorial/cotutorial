@@ -1,0 +1,89 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-126",
+  "summary": "Add twinerd tabs CLI, tab-match binding, domain-bound Lockerless fill/kvm_type, rich CDP actions and blocker diagnostics",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-126/**",
+    "src/cotutorial/twinerd_executor.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/workspace_server.py",
+    "src/cotutorial/oqllm_bridge.py",
+    "tests/test_twinerd_tab_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "5183e906817b2b54c63d35f6087a420386e17810",
+    "targetBranch": "main",
+    "outcome": "Add cotutorial twinerd tabs CLI, --tab-match binding, domain-bound Lockerless fill/kvm_type, select/check/assert_url/ignore_case CDP actions, redacted assertion diagnostics, analyze_blocker fallback, and cdp_port=0 auto-resolution.",
+    "nonGoals": [
+      "Cross-domain Lockerless leasing outside bound browser tab domain family",
+      "Returning raw query parameters or leased secret strings in tab listings or receipts"
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 40,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep all tab-matching, Lockerless origin enforcement, rich CDP actions, and diagnostics localized inside twinerd_executor/runner/cli/workspace_server/oqllm_bridge while maintaining backwards compatibility.",
+      "components": [
+        {
+          "name": "twinerd-tab-ux-and-lockerless",
+          "paths": [
+            "src/cotutorial/twinerd_executor.py",
+            "src/cotutorial/runner.py",
+            "src/cotutorial/oqllm_bridge.py"
+          ]
+        },
+        {
+          "name": "twinerd-tabs-cli-and-workspace",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "src/cotutorial/workspace_server.py",
+            "tests/test_twinerd_tab_executor.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add cotutorial twinerd tabs subcommand and --tab-match option",
+        "Add select, check, assert_url, ignore_case assert_text, and domain-bound lockerless fill/kvm_type"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert ticket-126 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_twinerd_tab_executor.py -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Unit tests and live noVNC Chrome + Twinerd MCP matrix pass."
+      }
+    ]
+  }
+}

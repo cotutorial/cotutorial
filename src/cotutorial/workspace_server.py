@@ -642,6 +642,7 @@ def dispatch_workspace_request(
 
     if p == "/local/run-tab-scenario":
         tab_url = str(payload.get("url") or payload.get("tab_url") or "").strip()
+        tab_match = str(payload.get("tab_match") or "").strip() or None
         target = str(payload.get("target") or payload.get("template_id") or "").strip()
         template_id = str(payload.get("template_id") or "").strip() or None
         browser = str(payload.get("browser") or "auto")
@@ -664,6 +665,7 @@ def dispatch_workspace_request(
                     executor="twinerd",
                     tab_url=tab_url or None,
                     tab_index=tab_index,
+                    tab_match=tab_match,
                     browser=browser,
                     novnc_url=novnc_url,
                     transfer_session=transfer_session,
@@ -689,14 +691,17 @@ def dispatch_workspace_request(
                 ensure_ascii=False,
             ).encode("utf-8")
 
-        if not tab_url:
-            return 400, "application/json", json.dumps({"ok": False, "error": "missing_tab_url", "message": "Provide `url` (or `target`/`template_id`)."}).encode("utf-8")
+        if not tab_url and not tab_match:
+            return 400, "application/json", json.dumps({"ok": False, "error": "missing_tab_url", "message": "Provide `url`, `tab_match`, or `target`/`template_id`."}).encode("utf-8")
 
-        try:
-            tab_url = validate_open_tab_url(tab_url)
-        except ValueError as exc:
-            return 400, "application/json", json.dumps({"ok": False, "error": "invalid_tab_url", "message": redact_secrets(str(exc))}).encode("utf-8")
-        bound_host = (urllib.parse.urlparse(tab_url).hostname or "").strip().lower()
+        if tab_url:
+            try:
+                tab_url = validate_open_tab_url(tab_url)
+            except ValueError as exc:
+                return 400, "application/json", json.dumps({"ok": False, "error": "invalid_tab_url", "message": redact_secrets(str(exc))}).encode("utf-8")
+            bound_host = (urllib.parse.urlparse(tab_url).hostname or "").strip().lower()
+        else:
+            bound_host = ""
 
         raw_actions = payload.get("actions")
         if isinstance(raw_actions, str):
@@ -741,8 +746,9 @@ def dispatch_workspace_request(
 
         try:
             session = bind_scoped_tab_session(
-                tab_url=tab_url,
+                tab_url=tab_url or None,
                 tab_index=tab_index,
+                tab_match=tab_match,
                 browser=browser,
                 vm=vm_name,
                 novnc_url=novnc_url,

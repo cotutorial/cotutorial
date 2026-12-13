@@ -200,6 +200,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--cdp-port", type=int, default=9222)
     p_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
     p_run.add_argument("--tab", dest="tab_index", type=int, default=None, help="Bind --executor twinerd to Nth recent host browser tab")
+    p_run.add_argument("--tab-match", dest="tab_match", default=None, help="Bind --executor twinerd to the recent host browser tab matching this host/title/URL substring")
     p_run.add_argument("--browser", choices=("auto", "firefox", "chrome", "chromium", "brave"), default="auto",
                        help="Host browser source for --tab / --executor twinerd session transfer")
     p_run.add_argument("--novnc-url", dest="novnc_url", default=None, help="Target noVNC URL to bind X11 display for --executor twinerd")
@@ -394,6 +395,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tw_share_tab.add_argument("--dry-run", action="store_true")
     p_tw_share_tab.add_argument("--json", action="store_true")
 
+    p_tw_tabs = tw_sub.add_parser("tabs", help="List recent host browser tabs with 1-based --tab indices for --executor twinerd")
+    p_tw_tabs.add_argument("--browser", choices=("all", "firefox", "chrome", "chromium", "brave"), default="all")
+    p_tw_tabs.add_argument("--limit", type=int, default=10, help="Maximum recent tabs to list (default: 10)")
+    p_tw_tabs.add_argument("--match", default="", help="Optional case-insensitive host/title/URL substring filter")
+    p_tw_tabs.add_argument("--json", action="store_true")
+
     p_query = sub.add_parser("query", help="Query cotutorial UriBus runs with the shared uribus SQL subset")
     p_query.add_argument("sql", nargs="?", default="select *", help="SQL subset (default: select *)")
     p_query.add_argument("--runs-dir", default="", help="Directory with *.uribus.jsonl (default: ~/.config/cotutorial/runs)")
@@ -482,6 +489,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory")
     p_reg_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
     p_reg_run.add_argument("--tab", dest="tab_index", type=int, default=None, help="Bind --executor twinerd to Nth recent host browser tab")
+    p_reg_run.add_argument("--tab-match", dest="tab_match", default=None, help="Bind --executor twinerd to the recent host browser tab matching this host/title/URL substring")
     p_reg_run.add_argument("--browser", choices=("auto", "firefox", "chrome", "chromium", "brave"), default="auto")
     p_reg_run.add_argument("--novnc-url", dest="novnc_url", default=None, help="Target noVNC URL for --executor twinerd")
     p_reg_run.add_argument("--no-transfer-session", dest="no_transfer_session", action="store_true")
@@ -564,7 +572,11 @@ def _registry_invocation_hint(target: str, tut, args) -> str:
     tw_actions = [a for step in tut.steps for a in parse_twinerd_step_actions(step)]
     if tw_actions or getattr(args, "executor", "standard") == "twinerd":
         tab_hint = getattr(args, "tab_url", None) or infer_tutorial_tab_url(tut.steps)
-        extra = f" --tab-url {shlex.quote(tab_hint)}" if tab_hint else ""
+        extra = ""
+        if getattr(args, "tab_match", None):
+            extra += f" --tab-match {shlex.quote(str(args.tab_match))}"
+        elif tab_hint:
+            extra += f" --tab-url {shlex.quote(tab_hint)}"
         if getattr(args, "novnc_url", None):
             extra += f" --novnc-url {shlex.quote(str(args.novnc_url))}"
         if any(step.actor == "human" for step in tut.steps):
@@ -801,11 +813,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     executor=args.executor, allowed_commands=tuple(args.cmd),
                     probe_overrides=tuple(args.probe),
                     command_timeout=args.command_timeout,
-                    tab_url=args.tab_url, tab_index=args.tab_index,
+                    tab_url=args.tab_url, tab_index=args.tab_index, tab_match=args.tab_match,
                     browser=args.browser, novnc_url=args.novnc_url,
                     transfer_session=not bool(args.no_transfer_session),
                     vm=args.vm, connector=args.connector,
-                    cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else (args.cdp_port if args.executor == "twinerd" else 0)),
+                    cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
                 )
         else:
             tut, run = run_tutorial(
@@ -816,11 +828,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 executor=args.executor, allowed_commands=tuple(args.cmd),
                 probe_overrides=tuple(args.probe),
                 command_timeout=args.command_timeout,
-                tab_url=args.tab_url, tab_index=args.tab_index,
+                tab_url=args.tab_url, tab_index=args.tab_index, tab_match=args.tab_match,
                 browser=args.browser, novnc_url=args.novnc_url,
                 transfer_session=not bool(args.no_transfer_session),
                 vm=args.vm, connector=args.connector,
-                cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else (args.cdp_port if args.executor == "twinerd" else 0)),
+                cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
             )
         tw_res = None
         if args.twinerd:
@@ -965,10 +977,46 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         print(f"!{t['novnc_url']}")
                 print(f"!{st['tellmesh_connect_url']}")
             return 0
-        if args.tw_command in ("status", "clone-browser", "secret-relay", "seal-clipboard", "env-to-lockerless", "share-service", "share-tab", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
+        if args.tw_command in ("status", "tabs", "clone-browser", "secret-relay", "seal-clipboard", "env-to-lockerless", "share-service", "share-tab", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
             tut = None
         else:
             tut, _ = plan_tutorial(args.target)
+        if args.tw_command == "tabs":
+            from cotutorial.secret_relay import list_recent_browser_tabs
+
+            snap = list_recent_browser_tabs(browser=args.browser, limit=max(1, int(args.limit)))
+            needle = str(args.match or "").strip().lower()
+            raw_tabs = list(snap.get("tabs") or [])
+            if needle:
+                raw_tabs = [
+                    t for t in raw_tabs
+                    if isinstance(t, dict)
+                    and needle in f"{t.get('browser', '')} {t.get('url', '')} {t.get('title', '')}".lower()
+                ]
+            if args.json:
+                redacted_tabs = [
+                    {
+                        "index": t.get("index"),
+                        "browser": t.get("browser"),
+                        "domain": t.get("domain") or (urlparse(str(t.get("url") or "")).hostname or ""),
+                        "path": urlparse(str(t.get("url") or "")).path or "/",
+                        "title": redact_secrets(str(t.get("title") or "")),
+                    }
+                    for t in raw_tabs
+                    if isinstance(t, dict)
+                ]
+                print(json.dumps({"schema": "cotutorial.browser-tabs-summary/v1", "browser": args.browser, "count": len(redacted_tabs), "tabs": redacted_tabs}, indent=2, ensure_ascii=False))
+            else:
+                print(f"Recent host browser tabs (browser={args.browser}, count={len(raw_tabs)}):")
+                for t in raw_tabs:
+                    if not isinstance(t, dict):
+                        continue
+                    parsed_u = urlparse(str(t.get("url") or ""))
+                    host = t.get("domain") or (parsed_u.hostname or "")
+                    path = parsed_u.path or "/"
+                    title = redact_secrets(str(t.get("title") or ""))[:72]
+                    print(f"  --tab {t.get('index')} --browser {t.get('browser')} | {host}{path} | {title}")
+            return 0
         if args.tw_command == "guide":
             res = run_twinerd_guide(tut, target_id=args.vm, open_browser=not args.no_browser, use_kasm=args.kasm, educational=args.educational)
             if args.json:
@@ -1503,6 +1551,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 command_timeout=args.command_timeout,
                 tab_url=args.tab_url,
                 tab_index=args.tab_index,
+                tab_match=args.tab_match,
                 browser=args.browser,
                 novnc_url=args.novnc_url,
                 transfer_session=not bool(args.no_transfer_session),
