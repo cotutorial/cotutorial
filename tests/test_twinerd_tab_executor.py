@@ -666,3 +666,34 @@ def test_cli_run_cdp_port_default_zero_for_twinerd(tmp_path: Path, monkeypatch: 
     assert seen_kwargs["cdp_port"] == 0
     assert seen_kwargs["tab_match"] == "digitname"
 
+
+def test_bind_allows_empty_pending_preferred_target_and_blocks_external() -> None:
+    session = bind_scoped_tab_session(
+        tab_url="https://digitname.com/public",
+        opener=lambda **kw: {
+            "display": ":98",
+            "novnc_url": "http://127.0.0.1:6080/vnc.html",
+            "launch": {"cdp_port": 9233},
+            "session_transfer": {"ok": True, "target_id": "PENDING-TAB"},
+        },
+        target_lister=lambda _port: [
+            {"id": "PENDING-TAB", "type": "page", "url": "", "webSocketDebuggerUrl": "ws://127.0.0.1:9233/devtools/page/PENDING-TAB"}
+        ],
+    )
+    assert session.target_id == "PENDING-TAB"
+
+    with pytest.raises(TabScopeViolationError):
+        bind_scoped_tab_session(
+            tab_url="https://digitname.com/public",
+            opener=lambda **kw: {
+                "display": ":98",
+                "novnc_url": "http://127.0.0.1:6080/vnc.html",
+                "launch": {"cdp_port": 9233},
+                "session_transfer": {"ok": True, "target_id": "BAD-TAB"},
+            },
+            target_lister=lambda _port: [
+                {"id": "BAD-TAB", "type": "page", "url": "https://evil.example/", "webSocketDebuggerUrl": "ws://127.0.0.1:9233/devtools/page/BAD-TAB"}
+            ],
+        )
+
+
