@@ -72,14 +72,14 @@
       {
         "criterion": "AC-01",
         "commands": [
-          "PYTHONPATH=.:src /home/tom/.local/share/cotutorial/venv/bin/pytest -p no:wellmanifest_governance tests/test_hil_actor_timeline.py tests/test_oqllm_model_probe.py -q"
+          "PYTHONPATH=.:src pytest -p no:wellmanifest_governance tests/test_hil_actor_timeline.py tests/test_oqllm_model_probe.py -q"
         ],
         "evidence": "test_tellmesh_decision_url_and_request_creation and test_oqllm_model_probe pass."
       },
       {
         "criterion": "AC-02",
         "commands": [
-          "PYTHONPATH=.:src /home/tom/.local/share/cotutorial/venv/bin/pytest -p no:wellmanifest_governance tests/test_hil_actor_timeline.py tests/test_uribus_compat.py tests/test_ops_bridge_and_uribus_unification.py tests/test_oqllm_model_probe.py -q",
+          "PYTHONPATH=.:src pytest -p no:wellmanifest_governance tests/test_hil_actor_timeline.py tests/test_uribus_compat.py tests/test_ops_bridge_and_uribus_unification.py tests/test_oqllm_model_probe.py -q",
           "./project/governance-check.sh",
           "wellman check"
         ],
