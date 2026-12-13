@@ -1,0 +1,96 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-130",
+  "summary": "Split --graph right panel into top DAG and bottom pseudo-graphical GUI screen preview",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-130/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/graph_view.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_graph_view.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "7512404460627d917356a32ea086cb45d6b33d1d",
+    "targetBranch": "main",
+    "outcome": "When a GUI environment (Twinerd/CDP/KVM/noVNC) is used with -g/--graph, split the right 40% panel vertically into top DAG window and bottom pseudo-graphical viewport preview.",
+    "nonGoals": [
+      "Splitting the right panel vertically on non-GUI workflows",
+      "Persisting raw PNG screenshots into saved tutorial run state JSON"
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 35,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add pure-stdlib PNG decoding, GUI context auto-detection, DOM/KVM/PNG bottom-right screen renderer, and tree indent depth capping in graph_view.py, fed by transient gui_context/gui_preview events.",
+      "components": [
+        {
+          "name": "gui-screen-renderer",
+          "paths": [
+            "src/cotutorial/graph_view.py",
+            "tests/test_graph_view.py"
+          ]
+        },
+        {
+          "name": "gui-event-propagation",
+          "paths": [
+            "src/cotutorial/runner.py",
+            "src/cotutorial/uribus_runtime.py",
+            "src/cotutorial/cli.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Optional gui_state/show_gui arguments on graph_view renderers and transient gui_context/gui_preview step event fields."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": [
+          "loading",
+          "empty",
+          "error",
+          "success"
+        ],
+        "evidence": [
+          "tests/test_graph_view.py"
+        ]
+      },
+      "rollback": "Revert ticket-130 commit; non-GUI --graph behavior remains unsplit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_graph_view.py -q",
+          "PYTHONPATH=src pytest -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "9 tests in test_graph_view.py, 276 full pytest tests, and governance-check pass cleanly."
+      }
+    ]
+  }
+}

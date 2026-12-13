@@ -790,7 +790,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 tut_obj = render_tutorial_vars(tut_obj, parse_var_entries(args.vars))
             log_path = Path(args.uribus_log) if args.uribus_log else (Path.home() / ".config" / "cotutorial" / "runs" / f"{args.resume_run_id or args.target}.uribus.jsonl")
             use_graph = bool(getattr(args, "graph", False) and not args.json)
-            live_renderer = SplitGraphLiveRenderer(stream=sys.stdout) if use_graph else None
+            live_renderer = SplitGraphLiveRenderer(
+                stream=sys.stdout,
+                gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+            ) if use_graph else None
             tut, run, uribus_summary = execute_tutorial_uribus(
                 tut_obj,
                 uribus_path=log_path,
@@ -824,7 +827,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
                     )
                     extra_lines.append(f"!{ps['run']['reuse_url']}")
-                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines))
+                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(live_renderer.gui_state if live_renderer else None)))
             else:
                 print(format_run_report(tut, run))
                 print(f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})")
@@ -835,7 +838,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"!{ps['run']['reuse_url']}")
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         use_graph = bool(getattr(args, "graph", False) and not args.json)
-        live_renderer = SplitGraphLiveRenderer(stream=sys.stdout) if use_graph else None
+        live_renderer = SplitGraphLiveRenderer(
+            stream=sys.stdout,
+            gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+        ) if use_graph else None
         if args.vars and not args.resume_run_id:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
             with _rendered_tutorial_file(rendered) as rendered_path:
@@ -892,11 +898,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         elif use_graph:
             extra_lines = [f'note: --cmd entry matched no step and ran nothing: "{entry}"' for entry in _unused_allowlist_entries(tut, args.cmd)]
+            gui_st = dict(live_renderer.gui_state) if live_renderer else {}
             if portal_sync_res is not None:
                 extra_lines.append(f"!{portal_sync_res['run']['reuse_url']}")
             if tw_res:
-                extra_lines.append(f"Twinerd VM noVNC: !{tw_res.get('novnc_url') or tw_res.get('tellmesh_connect_url')}")
-            print(format_run_report_graph(tut, run, extra_log_lines=extra_lines))
+                novnc = tw_res.get("novnc_url") or tw_res.get("tellmesh_connect_url")
+                extra_lines.append(f"Twinerd VM noVNC: !{novnc}")
+                if novnc:
+                    gui_st.update({"enabled": True, "novnc_url": novnc})
+            print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None)))
         else:
             print(format_run_report(tut, run))
             for entry in _unused_allowlist_entries(tut, args.cmd):
@@ -1555,7 +1565,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.reg_command == "run":
             use_graph = bool(getattr(args, "graph", False) and not args.json)
-            live_renderer = SplitGraphLiveRenderer(stream=sys.stdout) if use_graph else None
+            live_renderer = SplitGraphLiveRenderer(
+                stream=sys.stdout,
+                gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+            ) if use_graph else None
             if args.executor == "uribus":
                 if args.human_step or args.receipt_out or args.allow_shell_probes:
                     print("--human-step, --receipt-out and --allow-shell-probes are not supported with --executor uribus; use --executor standard", file=sys.stderr)
@@ -1580,7 +1593,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if args.json:
                     print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}, indent=2, ensure_ascii=False))
                 elif use_graph:
-                    print(format_run_report_graph(tut, run))
+                    print(format_run_report_graph(tut, run, gui_state=(live_renderer.gui_state if live_renderer else None)))
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
@@ -1618,7 +1631,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     extra_lines.append(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
                     extra_lines.append(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
-                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines))
+                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(live_renderer.gui_state if live_renderer else None)))
             else:
                 print(format_run_report(tut, run))
                 if run.overall_status != "completed":
