@@ -1,0 +1,86 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-119",
+  "summary": "Add multi-browser and top-10 recent tabs picker for Twinerd workspace and CLI",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-119/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/browser_picker.py",
+    "src/cotutorial/secret_relay.py",
+    "src/cotutorial/workspace_server.py",
+    "tests/test_browser_tab_picker.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "6d117b6af54ceef8937e80540c5428469470d136",
+    "targetBranch": "main",
+    "outcome": "Rank active browser profiles including Snap Firefox, expose list_recent_browser_tabs (top 10 per browser and combined), add interactive CLI picker cotutorial.browser_picker, and add browser/tab picker routes and UI in workspace_server.py.",
+    "nonGoals": [
+      "Modifying src/cotutorial/cli.py or portal_sync.py while ticket-118 holds those paths"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 4,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep all host tab/history reading read-only and secret-redacted using stdlib mozLz4 slicing and sqlite3 :memory: backups, and expose selection via a standalone module and existing workspace HTTP server without touching cli.py.",
+      "components": [
+        {
+          "name": "cotutorial-browser-tab-picker",
+          "paths": [
+            "src/cotutorial/secret_relay.py",
+            "src/cotutorial/browser_picker.py",
+            "src/cotutorial/workspace_server.py",
+            "tests/test_browser_tab_picker.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "list_recent_browser_tabs, cotutorial.browser_picker, and workspace_server GET /local/browser-tabs + POST /local/open-tab"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": ["loading", "empty", "error", "success"],
+        "evidence": ["tests/test_browser_tab_picker.py"]
+      },
+      "rollback": "Revert the ticket/119 commit; existing detect_host_browsers and extract_open_browser_tabs signatures remain backwards-compatible."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest tests/test_browser_tab_picker.py tests/test_secret_relay.py tests/test_workspace_form.py -q"
+        ],
+        "evidence": "Unit tests verify Snap Firefox ranking, fast mozLz4 decompression, recency sorting, interactive CLI picker, and workspace HTTP endpoints."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Managed governance gate passes GOV-PASS."
+      }
+    ]
+  }
+}
