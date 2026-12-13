@@ -221,7 +221,7 @@ def test_github_app_template_emits_all_5_modes_upcoming_grants_and_step4_dry_run
     )
     monkeypatch.setattr(
         "cotutorial.uribus_runtime.execute_read_probe",
-        lambda probe: {"status": "passed", "needs_human": True, "message": "Missing willman-integration in heyasa"},
+        lambda probe, **_kwargs: {"status": "passed", "needs_human": True, "message": "Missing willman-integration in heyasa"},
     )
 
     urtlog_src = Path("/home/tom/github/uritime/urtlog/src")
