@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from cotutorial import redact_secrets
 from cotutorial._compiled import reduce_run_state, render_terminal_view
@@ -890,6 +890,7 @@ def run_tutorial(
     kvm_executor: Optional[Any] = None,
     tab_focus_verifier: Optional[Any] = None,
     lockerless_leaser: Optional[Any] = None,
+    on_step_event: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
@@ -929,29 +930,38 @@ def run_tutorial(
             if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
                 step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
 
-    for item in waves:
-        sid = item["id"]
-        step = step_map[sid]
-        if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
-            continue
-        if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
-            continue
+    def _emit_step_event(event_name: str, **payload: Any) -> None:
+        if on_step_event is None:
+            return
+        on_step_event(
+            {
+                "event": event_name,
+                "run_id": run_id,
+                "tutorial": tut,
+                "step_results": dict(step_results),
+                **payload,
+            }
+        )
+
+    def _run_one_step(step: TutorialStep) -> Dict[str, Any]:
+        nonlocal twinerd_session
+        sid = step.id
         if step.actor == "human":
             if step.human_input and not dry_run:
-                step_results[sid] = wait_for_human_input(step)
-                continue
-            step_results[sid] = {
-                "status": "awaiting_human", "message": step.description, "boundary_code": step.boundary_code,
-                "bang_links": step.bang_links, "bang_commands": step.bang_commands,
+                return wait_for_human_input(step)
+            return {
+                "status": "awaiting_human",
+                "message": step.description,
+                "boundary_code": step.boundary_code,
+                "bang_links": step.bang_links,
+                "bang_commands": step.bang_commands,
             }
-            continue
         if step.kind == "read":
             override = probe_override_map.get(sid)
             result = execute_read_probe(override or step.probe, allow_shell=allow_shell_probes)
             if override is not None:
                 result = dict(result, probe_source="override")
-            step_results[sid] = result
-            continue
+            return result
         if dry_run or not yes:
             links = list(step.bang_links)
             msg = "Mutating step paused (pass --yes to authorize execution)."
@@ -960,30 +970,28 @@ def run_tutorial(
                 msg = "Mutating step requires --yes and TellMesh grant receipt."
             from cotutorial.twinerd_executor import redact_twinerd_action_command
 
-            step_results[sid] = {
+            return {
                 "status": "awaiting_human",
                 "message": msg,
                 "bang_links": links,
                 "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
             }
-            continue
         if step.requires_grant:
             if not grant_receipt:
                 uri = f"proc://cotutorial/step/{tut.id}/{step.id}/v1"
-                step_results[sid] = {
-                    "status": "awaiting_human", "message": "Missing TellMesh tmrcpt1. grant receipt for mutating step.",
+                return {
+                    "status": "awaiting_human",
+                    "message": "Missing TellMesh tmrcpt1. grant receipt for mutating step.",
                     "bang_links": [build_tellmesh_permission_url(uri, effect="exec", reason=step.title)],
                 }
-                continue
             verify_grant_receipt(grant_receipt, required_effect="exec")
         if executor == "shell":
-            step_results[sid] = _execute_step_commands(
+            return _execute_step_commands(
                 step,
                 global_allowed=global_allowed,
                 per_step=per_step_allowed,
                 command_timeout=command_timeout,
             )
-            continue
         if executor == "twinerd":
             from cotutorial.twinerd_executor import (
                 bind_scoped_tab_session,
@@ -996,13 +1004,12 @@ def run_tutorial(
                 if not eff_tab_url and tab_index is None and not tab_match:
                     from cotutorial.twinerd_executor import redact_twinerd_action_command
 
-                    step_results[sid] = {
+                    return {
                         "status": "awaiting_human",
                         "executor": "twinerd",
                         "message": "Scoped Twinerd execution requires --tab-url URL, --tab N, or --tab-match TEXT (or a scoped navigate URL in the tutorial).",
                         "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
                     }
-                    continue
                 try:
                     twinerd_session = bind_scoped_tab_session(
                         tab_url=eff_tab_url,
@@ -1016,14 +1023,13 @@ def run_tutorial(
                         connector=connector,
                     )
                 except Exception as exc:
-                    step_results[sid] = {
+                    return {
                         "status": "failed",
                         "executor": "twinerd",
                         "error": type(exc).__name__,
                         "message": f"Failed to bind scoped Twinerd browser tab: {redact_secrets(str(exc))}",
                     }
-                    continue
-            step_results[sid] = execute_twinerd_step(
+            return execute_twinerd_step(
                 step,
                 session=twinerd_session,
                 global_allowed=global_allowed,
@@ -1034,8 +1040,23 @@ def run_tutorial(
                 tab_focus_verifier=tab_focus_verifier,
                 lockerless_leaser=lockerless_leaser,
             )
+        return {"status": "passed", "message": "Authorized mutating step plan ready."}
+
+    if not resume_run_id:
+        _emit_step_event("run_start")
+
+    total_waves = len(waves)
+    for index, item in enumerate(waves, start=1):
+        sid = item["id"]
+        step = step_map[sid]
+        if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
             continue
-        step_results[sid] = {"status": "passed", "message": "Authorized mutating step plan ready."}
+        if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
+            continue
+        _emit_step_event("step_start", step_id=sid, step=step, index=index, total=total_waves)
+        step_res = _run_one_step(step)
+        step_results[sid] = step_res
+        _emit_step_event("step_finish", step_id=sid, step=step, result=step_res, index=index, total=total_waves)
 
     if mark_human_done or human_steps:
         # Acknowledgements are normally applied before execution, but a gate can only be
@@ -1093,6 +1114,7 @@ def run_tutorial(
                 kvm_executor=kvm_executor,
                 tab_focus_verifier=tab_focus_verifier,
                 lockerless_leaser=lockerless_leaser,
+                on_step_event=on_step_event,
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)
@@ -1106,6 +1128,7 @@ def run_tutorial(
         from cotutorial.run_receipt import build_run_receipt, write_run_receipt
 
         write_run_receipt(receipt_out, build_run_receipt(tut, run))
+    _emit_step_event("run_finish", run=run)
     return tut, run
 
 

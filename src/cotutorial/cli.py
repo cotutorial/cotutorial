@@ -54,6 +54,11 @@ from cotutorial.portal_sync import (
     save_executed_run_to_portal,
     save_user_registry_tutorial,
 )
+from cotutorial.graph_view import (
+    SplitGraphLiveRenderer,
+    format_plan_graph,
+    format_run_report_graph,
+)
 from cotutorial.runner import (
     TutorialNotFoundError,
     format_run_report,
@@ -161,12 +166,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--emit-uribus", default="", help="Write 5-mode UriBus JSONL output to PATH")
     p_plan.add_argument("--uribus-mode", choices=("template", "plan"), default="template")
     p_plan.add_argument("--to-taskand", action="store_true", help="Export tutorial DAG as taskand v2.2 Blueprint JSON")
+    p_plan.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% waves/logs | 40% DAG route & branches)")
     p_plan.add_argument("--json", action="store_true")
 
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
     p_verify.add_argument("target")
     p_verify.add_argument("--var", dest="vars", action="append", default=[], metavar="KEY=VALUE",
                           help="Substitute {{KEY}} template variable (repeatable)")
+    p_verify.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% logs | 40% DAG route & branches)")
     p_verify.add_argument("--json", action="store_true")
 
     p_run = sub.add_parser("run", help="Execute hybrid machine+human tutorial (optionally inside Twinerd VM)")
@@ -212,6 +219,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
     p_run.add_argument("--save-portal", action="store_true", help="Save executed run to api.cotutorial.com/v1/runs for reuse on user.cotutorial.com")
     p_run.add_argument("--api-base", default=DEFAULT_API_BASE, help="Override cotutorial API base URL")
+    p_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% logs | 40% live DAG route, forks & active step)")
     p_run.add_argument("--json", action="store_true")
 
     p_runs = sub.add_parser("runs", help="List, save, or execute browser scenarios on user.cotutorial.com (/v1/runs)")
@@ -498,6 +506,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--cdp-port", type=int, default=0)
     p_reg_run.add_argument("--save-portal", action="store_true")
     p_reg_run.add_argument("--api-base", default=DEFAULT_API_BASE)
+    p_reg_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% logs | 40% live DAG route, forks & active step)")
     p_reg_run.add_argument("--json", action="store_true")
 
     p_reg_save = reg_sub.add_parser("save", help="Save a tutorial into PersonAuth user registry")
@@ -691,6 +700,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if emit_meta is not None:
                 payload["uribus_emit"] = emit_meta
             print(json.dumps(payload, indent=2, ensure_ascii=False))
+        elif getattr(args, "graph", False):
+            extra = (
+                [f"UriBus JSONL emitted ({emit_meta['mode']}): {emit_meta['path']} ({emit_meta['event_count']} events)"]
+                if emit_meta is not None
+                else None
+            )
+            print(format_plan_graph(tut, waves, extra_log_lines=extra))
         else:
             print(f"Tutorial: {tut.id} (plan_hash=sha256:{tut.plan_hash})")
             for w in waves:
@@ -706,7 +722,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 tut, run = verify_tutorial(str(rendered_path))
         else:
             tut, run = verify_tutorial(args.target)
-        print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
+        if args.json:
+            print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False))
+        elif getattr(args, "graph", False):
+            print(format_run_report_graph(tut, run))
+        else:
+            print(format_run_report(tut, run))
         return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
 
     if args.command == "run":
@@ -768,6 +789,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if tut_obj is not None and args.vars:
                 tut_obj = render_tutorial_vars(tut_obj, parse_var_entries(args.vars))
             log_path = Path(args.uribus_log) if args.uribus_log else (Path.home() / ".config" / "cotutorial" / "runs" / f"{args.resume_run_id or args.target}.uribus.jsonl")
+            use_graph = bool(getattr(args, "graph", False) and not args.json)
+            live_renderer = SplitGraphLiveRenderer(stream=sys.stdout) if use_graph else None
             tut, run, uribus_summary = execute_tutorial_uribus(
                 tut_obj,
                 uribus_path=log_path,
@@ -783,6 +806,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 allowed_commands=tuple(args.cmd),
                 allow_shell_probes=args.allow_shell_probes,
                 urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
+                on_step_event=(live_renderer.handle_event if live_renderer else None),
             )
             if args.json:
                 out_obj = {"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}
@@ -793,6 +817,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
                     )
                 print(json.dumps(out_obj, indent=2, ensure_ascii=False))
+            elif use_graph:
+                extra_lines = [f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})"]
+                if args.save_portal:
+                    ps = save_executed_run_to_portal(
+                        tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
+                    )
+                    extra_lines.append(f"!{ps['run']['reuse_url']}")
+                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines))
             else:
                 print(format_run_report(tut, run))
                 print(f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})")
@@ -802,6 +834,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     )
                     print(f"!{ps['run']['reuse_url']}")
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+        use_graph = bool(getattr(args, "graph", False) and not args.json)
+        live_renderer = SplitGraphLiveRenderer(stream=sys.stdout) if use_graph else None
         if args.vars and not args.resume_run_id:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
             with _rendered_tutorial_file(rendered) as rendered_path:
@@ -818,6 +852,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     transfer_session=not bool(args.no_transfer_session),
                     vm=args.vm, connector=args.connector,
                     cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
+                    on_step_event=(live_renderer.handle_event if live_renderer else None),
                 )
         else:
             tut, run = run_tutorial(
@@ -833,6 +868,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 transfer_session=not bool(args.no_transfer_session),
                 vm=args.vm, connector=args.connector,
                 cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
+                on_step_event=(live_renderer.handle_event if live_renderer else None),
             )
         tw_res = None
         if args.twinerd:
@@ -854,6 +890,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if portal_sync_res is not None:
                 payload["portal_sync"] = portal_sync_res
             print(json.dumps(payload, indent=2, ensure_ascii=False))
+        elif use_graph:
+            extra_lines = [f'note: --cmd entry matched no step and ran nothing: "{entry}"' for entry in _unused_allowlist_entries(tut, args.cmd)]
+            if portal_sync_res is not None:
+                extra_lines.append(f"!{portal_sync_res['run']['reuse_url']}")
+            if tw_res:
+                extra_lines.append(f"Twinerd VM noVNC: !{tw_res.get('novnc_url') or tw_res.get('tellmesh_connect_url')}")
+            print(format_run_report_graph(tut, run, extra_log_lines=extra_lines))
         else:
             print(format_run_report(tut, run))
             for entry in _unused_allowlist_entries(tut, args.cmd):
@@ -1511,6 +1554,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"  curl -fsSL \"{args.api_base.rstrip('/')}/v1/user/tutorials/{tid}?format=shell\"")
             return 0
         if args.reg_command == "run":
+            use_graph = bool(getattr(args, "graph", False) and not args.json)
+            live_renderer = SplitGraphLiveRenderer(stream=sys.stdout) if use_graph else None
             if args.executor == "uribus":
                 if args.human_step or args.receipt_out or args.allow_shell_probes:
                     print("--human-step, --receipt-out and --allow-shell-probes are not supported with --executor uribus; use --executor standard", file=sys.stderr)
@@ -1528,11 +1573,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     grant_receipt=args.grant_receipt,
                     mark_human_done=args.human_done,
                     urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
+                    on_step_event=(live_renderer.handle_event if live_renderer else None),
                 )
                 if args.save_portal:
                     save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
                 if args.json:
                     print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}, indent=2, ensure_ascii=False))
+                elif use_graph:
+                    print(format_run_report_graph(tut, run))
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
@@ -1558,13 +1606,23 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 vm=args.vm,
                 connector=args.connector,
                 cdp_port=args.cdp_port,
+                on_step_event=(live_renderer.handle_event if live_renderer else None),
             )
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
-            print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False) if args.json else format_run_report(tut, run))
-            if not args.json and run.overall_status != "completed":
-                print(_registry_invocation_hint(args.target, tut, args))
-            if not args.json:
+            if args.json:
+                print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False))
+            elif use_graph:
+                extra_lines: List[str] = []
+                if run.overall_status != "completed":
+                    extra_lines.append(_registry_invocation_hint(args.target, tut, args))
+                for entry in _unused_allowlist_entries(tut, args.cmd):
+                    extra_lines.append(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
+                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines))
+            else:
+                print(format_run_report(tut, run))
+                if run.overall_status != "completed":
+                    print(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
                     print(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
