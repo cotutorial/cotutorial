@@ -84,10 +84,11 @@ def render_workspace_html(*, csrf_token: str, vm_name: str = "default", novnc_ur
       <select id="tab-select">
         <option value="">Ładowanie 10 ostatnich zakładek...</option>
       </select>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;align-items:center;">
         <button type="button" onclick="loadBrowserTabs()">Odśwież zakładki</button>
         <button type="button" onclick="openSelectedTab()">Otwórz wybraną zakładkę w Twinerd</button>
         <button type="button" onclick="planSelectedDomainClone()">Zaplanuj klonowanie wybranej domeny</button>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;"><input id="transfer-session" type="checkbox" checked style="width:auto;margin:0;"> Przenieś sesję z przeglądarki (cookies/sessionStorage tylko dla tej domeny)</label>
       </div>
     </div>
     <pre id="clone-out"></pre>
@@ -199,11 +200,13 @@ async function openSelectedTab() {{
     return;
   }}
   const novncInp = document.getElementById("novnc");
+  const trChk = document.getElementById("transfer-session");
   const d = await postLocal("/local/open-tab", {{
     browser: item.browser,
     url: item.url,
     vm_name: "{safe_vm}",
     novnc_url: novncInp ? novncInp.value : "",
+    transfer_session: trChk ? Boolean(trChk.checked) : true,
     execute: true
   }});
   if (d && d.novnc_url) {{
@@ -531,6 +534,7 @@ def dispatch_workspace_request(
                 novnc_url=req_novnc,
                 cdp_port=cdp_port,
                 clone_domain=bool(payload.get("clone_domain", False)),
+                transfer_session=bool(payload.get("transfer_session", True)),
                 execute=bool(payload.get("execute", False)),
             )
         except ValueError as exc:

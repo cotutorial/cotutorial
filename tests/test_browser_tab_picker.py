@@ -214,7 +214,7 @@ def test_interactive_picker_and_cli_selection(tmp_path: Path, capsys) -> None:
         assert browser_picker.main(["--list-only", "--json"]) == 0
         assert "ionos.example" in capsys.readouterr().out
 
-        assert browser_picker.main(["--browser", "firefox", "--tab", "1", "--execute", "--json"]) == 0
+        assert browser_picker.main(["--browser", "firefox", "--tab", "1", "--no-transfer-session", "--execute", "--json"]) == 0
         payload = json.loads(capsys.readouterr().out)
         assert payload["schema"] == "cotutorial.browser-tab-open/v1"
         assert payload["url"] == "https://ionos.example/console"
@@ -274,6 +274,7 @@ def test_workspace_server_browser_tabs_and_open_tab_routes() -> None:
     assert "browser-select" in doc
     assert "tab-select" in doc
     assert "connectNoVnc()" in doc
+    assert "transfer-session" in doc
     assert "/local/browser-tabs" in doc
     assert "/local/open-tab" in doc
 
@@ -299,7 +300,7 @@ def test_workspace_server_browser_tabs_and_open_tab_routes() -> None:
             state,
             "POST",
             "/local/open-tab",
-            {"browser": "firefox", "url": "https://ionos.example/console", "execute": True},
+            {"browser": "firefox", "url": "https://ionos.example/console", "transfer_session": False, "execute": True},
             csrf_header="csrf-abc",
         )
         assert ok_code == 200
@@ -312,5 +313,101 @@ def test_workspace_server_browser_tabs_and_open_tab_routes() -> None:
             novnc_url="http://127.0.0.1:32869/vnc.html?autoconnect=true&resize=scale",
             cdp_port=9224,
             clone_domain=False,
+            transfer_session=False,
             execute=True,
         )
+
+
+def test_domain_family_matching_and_firefox_session_transfer_never_leaks_values(tmp_path: Path) -> None:
+    assert browser_picker._host_matches_domain_family(".ionos.de", "front-cloudpanel.ionos.com") is True
+    assert browser_picker._host_matches_domain_family("cloudpanel.ionos.de", "front-cloudpanel.ionos.com") is True
+    assert browser_picker._host_matches_domain_family("dcd.ionos.com", "front-cloudpanel.ionos.com") is True
+    assert browser_picker._host_matches_domain_family(".github.com", "front-cloudpanel.ionos.com") is False
+    assert browser_picker._host_matches_domain_family("subactor.com", "front-cloudpanel.ionos.com") is False
+
+    prof = tmp_path / "snap" / "firefox" / "common" / ".mozilla" / "firefox" / "active.default"
+    (prof / "sessionstore-backups").mkdir(parents=True)
+
+    cookies_db = prof / "cookies.sqlite"
+    con = sqlite3.connect(cookies_db)
+    con.execute(
+        "CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER)"
+    )
+    con.execute("INSERT INTO moz_cookies VALUES (1, '.ionos.de', 'PERSIST', 'dummy_persist_val', '/', 1900000000, 1, 1, 0)")
+    con.execute("INSERT INTO moz_cookies VALUES (2, 'front-cloudpanel.ionos.com', 'INSECURE_NONE', 'dummy_insecure_val', '/', 1900000000, 0, 0, 0)")
+    con.execute("INSERT INTO moz_cookies VALUES (3, '.github.com', 'GH_SESS', 'dummy_github_exclude', '/', 1900000000, 1, 1, 1)")
+    con.commit()
+    con.close()
+
+    target_url = "https://front-cloudpanel.ionos.com/corevps/servers/658a220a-46f1-4b12-9098-e404c3982dda/console"
+    panel_url = "https://cloudpanel.ionos.de/panel/corevps/servers/658a220a-46f1-4b12-9098-e404c3982dda"
+    recovery_doc = {
+        "windows": [
+            {
+                "tabs": [
+                    {
+                        "index": 1,
+                        "lastAccessed": 9000,
+                        "entries": [{"url": target_url, "title": "IONOS Console"}],
+                        "storage": {
+                            "https://front-cloudpanel.ionos.com": {"panelState": "dummy_ss_console"},
+                            "https://dcd.ionos.com": {"dcdState": "dummy_ss_dcd"},
+                            "https://github.com": {"unrelated": "dummy_unrelated_ss"},
+                        },
+                    },
+                    {
+                        "index": 1,
+                        "lastAccessed": 8000,
+                        "entries": [{"url": panel_url, "title": "Cloud Panel"}],
+                    },
+                ]
+            }
+        ],
+        "cookies": [
+            {"host": ".ionos.de", "name": "SESS_IONOS", "value": "dummy_sess_val", "path": "/", "secure": True, "httponly": True, "sameSite": 1},
+            {"host": ".google.com", "name": "NID", "value": "dummy_google_exclude", "path": "/", "secure": True, "httponly": True},
+        ],
+    }
+    (prof / "sessionstore-backups" / "recovery.jsonlz4").write_bytes(_encode_mozlz4_literal(json.dumps(recovery_doc).encode("utf-8")))
+
+    bundle = browser_picker._extract_firefox_session_bundle(target_url, home=tmp_path)
+    cookie_names = {c["name"] for c in bundle["cookies"]}
+    assert cookie_names == {"PERSIST", "INSECURE_NONE", "SESS_IONOS"}
+    insecure_cookie = [c for c in bundle["cookies"] if c["name"] == "INSECURE_NONE"][0]
+    assert "sameSite" not in insecure_cookie  # Chrome rejects sameSite=None without secure=True
+    assert sorted(bundle["session_storage"].keys()) == ["https://dcd.ionos.com", "https://front-cloudpanel.ionos.com"]
+    assert bundle["fallback_panel_url"] == panel_url
+
+    injected_calls: list[dict] = []
+
+    def fake_inject(*, cdp_port: int, url: str, cookies: list, session_storage: dict) -> dict:
+        injected_calls.append({"cdp_port": cdp_port, "url": url, "cookies": cookies, "session_storage": session_storage})
+        return {
+            "transferred": True,
+            "target_id": "t-1",
+            "cookies_transferred": len(cookies),
+            "session_storage_origins": sorted(session_storage.keys()),
+            "session_storage_keys_count": 2,
+        }
+
+    with patch("cotutorial.browser_picker.resolve_live_twinerd_display", return_value={"display": ":100", "ws_port": 32869, "geometry": "1024x768", "novnc_url": "http://127.0.0.1:32869/vnc.html"}), patch(
+        "cotutorial.browser_picker._launch_chrome_on_x11_display",
+        return_value={"schema": "cotutorial.vm-browser-cdp/v1", "status": "ready", "display": ":100", "cdp_port": 9225, "cdp_url": "http://127.0.0.1:9225"},
+    ), patch("cotutorial.browser_picker._cdp_inject_session_and_navigate", side_effect=fake_inject):
+        res = browser_picker.open_selected_tab_in_twinerd(
+            browser="firefox",
+            url=target_url,
+            vm="default",
+            cdp_port=9225,
+            transfer_session=True,
+            execute=True,
+            home=tmp_path,
+        )
+
+    assert len(injected_calls) == 1
+    assert res["session_transfer"]["transferred"] is True
+    assert res["session_transfer"]["cookies_transferred"] == 3
+    assert res["session_transfer"]["fallback_panel_url"] == panel_url
+    dumped = json.dumps(res)
+    for forbidden in ("dummy_persist_val", "dummy_sess_val", "dummy_ss_console", "dummy_ss_dcd", "dummy_github_exclude", "dummy_google_exclude", "dummy_insecure_val"):
+        assert forbidden not in dumped
