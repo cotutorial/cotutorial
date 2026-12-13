@@ -5,9 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import importlib.util
 import json
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -319,6 +317,7 @@ def test_http_uribus_resolve_and_lockerless_operation_lease() -> None:
     mandate = _sample_mandate()
     digest = compute_mandate_digest(mandate)
     leaked_marker = "sk-unit-" + "redacted-marker"
+    proof_placeholder = "tmrcpt1." + "placeholder"
     seen: list[tuple[str, Dict[str, Any], Dict[str, str]]] = []
 
     class _Handler(BaseHTTPRequestHandler):
@@ -376,7 +375,7 @@ def test_http_uribus_resolve_and_lockerless_operation_lease() -> None:
             entry="deploy-staging",
             field="api_key",
             scope="deploy",
-            grant_proof_token="tmrcpt1.dummy",
+            grant_proof_token=proof_placeholder,
             actor="agent:cotutorial",
             call_id="call-1",
             ttl=90,
@@ -393,7 +392,7 @@ def test_http_uribus_resolve_and_lockerless_operation_lease() -> None:
                 entry="*",
                 field="api_key",
                 scope="deploy",
-                grant_proof_token="tmrcpt1.dummy",
+                grant_proof_token=proof_placeholder,
                 actor="agent:cotutorial",
                 call_id="call-2",
             )
@@ -408,7 +407,7 @@ def test_http_uribus_resolve_and_lockerless_operation_lease() -> None:
                 entry="trigger-error",
                 field="api_key",
                 scope="deploy",
-                grant_proof_token="tmrcpt1.dummy",
+                grant_proof_token=proof_placeholder,
                 actor="agent:cotutorial",
                 call_id="call-3",
             )
