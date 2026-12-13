@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from cotutorial import redact_secrets
 from cotutorial._compiled import reduce_run_state
 from cotutorial.auth import build_tellmesh_permission_url, verify_grant_receipt
+from cotutorial.hil_runtime import extract_hil_actor_timeline, resolve_hil_status_stage
 from cotutorial.models import Tutorial, TutorialRun, TutorialStep
 from cotutorial.ops_bridge import dispatch_ecosystem_uri
 from cotutorial.oqllm_bridge import generate_tutorial, resolve_oqllm_base
@@ -603,6 +604,25 @@ def execute_tutorial_uribus(
             deps_ok = all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in s.depends_on)
             if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
                 step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
+                app_st, app_sg = resolve_hil_status_stage("approved")
+                s_uri = (
+                    str(s.actions[0].get("uri"))
+                    if s.actions and s.actions[0].get("uri")
+                    else f"proc://cotutorial/step/{clean_segment(tut.id)}/{clean_segment(s.id)}"
+                )
+                live_events.append(
+                    build_uribus_record(
+                        kind="log",
+                        uri=s_uri,
+                        status=app_st,
+                        stage=app_sg,
+                        actor="human:operator",
+                        custody={"commissioned_by": "service:cotutorial", "delegation_chain": ["service:cotutorial", "human:operator"], "executed_by": "human:operator", "recipients": ["service:cotutorial"]},
+                        summary=f"Human gate approved for {s.title}",
+                        run_id=run_id,
+                        metadata={"step_id": s.id, "hil_status": "approved", "hil_stage": "human_decided"},
+                    )
+                )
                 acked = True
         return acked
 
@@ -640,15 +660,24 @@ def execute_tutorial_uribus(
                     run_id=run_id,
                     metadata={"step_id": sid, "boundary_code": step.boundary_code},
                 )
+                aw_st, aw_sg = resolve_hil_status_stage("awaiting_human")
                 log_rec = build_uribus_record(
                     kind="log",
                     uri=step_uri,
-                    status="unknown",
-                    stage="in_flight",
+                    status=aw_st,
+                    stage=aw_sg,
+                    actor="service:cotutorial",
                     summary=f"Paused at human boundary: {step.description[:140]}",
                     run_id=run_id,
                     causation_id=trig_rec["event_id"],
-                    metadata={"step_id": sid, "awaiting_human": True, "vm_novnc_url": vm_novnc_url, "cdp_opened": cdp_opened},
+                    metadata={
+                        "step_id": sid,
+                        "hil_status": "awaiting_human",
+                        "hil_stage": "awaiting_human",
+                        "awaiting_human": True,
+                        "vm_novnc_url": vm_novnc_url,
+                        "cdp_opened": cdp_opened,
+                    },
                 )
                 live_events.extend([trig_rec, log_rec])
                 step_results[sid] = {
@@ -731,7 +760,11 @@ def execute_tutorial_uribus(
                     final_msg = " | ".join(p for p in step_msg_parts if p) or "Actions evaluated."
                     step_results[sid] = {"status": step_status, "message": final_msg, "actions": action_outcomes}
             elif step.kind == "read":
-                probe_res = execute_read_probe(step.probe, allow_shell=allow_shell_probes)
+                probe_res = (
+                    execute_read_probe(step.probe, allow_shell=allow_shell_probes)
+                    if allow_shell_probes
+                    else execute_read_probe(step.probe)
+                )
                 step_results[sid] = probe_res
                 step_status = str(probe_res.get("status") or "passed")
                 probe_type = clean_segment(str((step.probe or {}).get("type") or "probe"))
@@ -756,14 +789,33 @@ def execute_tutorial_uribus(
                 step_results[sid] = mut_res
                 step_status = str(mut_res.get("status") or "passed")
 
+            if step_status in {"passed", "completed"} and step.kind == "write":
+                log_st, log_sg = resolve_hil_status_stage("deployed")
+                log_actor = "executor:cotutorial-shell"
+                hil_meta = {"hil_status": "deployed", "hil_stage": "deployed"}
+            elif step_status in {"passed", "completed"}:
+                log_st, log_sg = resolve_hil_status_stage("verified")
+                log_actor = "verifier:cotutorial-probe"
+                hil_meta = {"hil_status": "succeeded", "hil_stage": "verified"}
+            elif step_status == "failed":
+                log_st, log_sg = resolve_hil_status_stage("failed")
+                log_actor = "executor:cotutorial-shell" if step.kind == "write" else "verifier:cotutorial-probe"
+                hil_meta = {"hil_status": "failed", "hil_stage": "completed"}
+            else:
+                log_st, log_sg = resolve_hil_status_stage("awaiting_human")
+                log_actor = "service:cotutorial"
+                hil_meta = {"hil_status": "awaiting_human", "hil_stage": "awaiting_human"}
             live_events.append(
                 build_uribus_record(
                     kind="log",
                     uri=step_uri,
-                    status="succeeded" if step_status in {"passed", "completed"} else ("failed" if step_status == "failed" else "unknown"),
+                    status=log_st,
+                    stage=log_sg,
+                    actor=log_actor,
+                    custody={"commissioned_by": "service:cotutorial", "delegation_chain": ["service:cotutorial", log_actor], "executed_by": log_actor, "recipients": ["service:cotutorial"]},
                     summary=str(step_results[sid].get("message") or step.title),
                     run_id=run_id,
-                    metadata={"step_id": sid, "step_status": step_status},
+                    metadata={"step_id": sid, "step_status": step_status, **hil_meta},
                 )
             )
             if step_status in {"passed", "completed", "skipped"}:
@@ -812,6 +864,7 @@ def execute_tutorial_uribus(
         "appended_live_events": appended,
         "urtlog_mirror": mirror_res,
         "upcoming_grants": upcoming_grants,
+        "hil_timeline": extract_hil_actor_timeline(all_rows, run_id=run_id),
         **({"receipt_out": str(receipt_out)} if receipt_out else {}),
     }
     return tut, run, summary
