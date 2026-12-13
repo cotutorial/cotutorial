@@ -480,8 +480,9 @@ def analyze_blocker(
             )
             user_prompt = f"Tutorial: {tutorial.id}\nStep: {step_id}\nObservation: {safe_obs}"
             res = _chat_completion_json(sys_prompt, user_prompt, base_url=base_url, api_key=api_key)
-            res["source"] = "oqllm"
-            return res
+            if isinstance(res, dict) and str(res.get("root_cause") or "").strip():
+                res["source"] = "oqllm"
+                return res
         except Exception:
             pass
 
