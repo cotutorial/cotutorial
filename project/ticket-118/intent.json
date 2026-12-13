@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-118",
+  "summary": "Add CLI cotutorial runs --revalidate and --apply support",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-118/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/portal_sync.py",
+    "tests/test_portal_sync_revalidate.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "6d117b6af54ceef8937e80540c5428469470d136",
+    "targetBranch": "main",
+    "outcome": "Add patch_portal_run and revalidate_portal_runs to portal_sync.py plus cotutorial runs --revalidate [--apply] CLI flags to detect duplicate scenario runs and merged/closed PR runs fail-closed.",
+    "nonGoals": [
+      "Modifying runner execution semantics or auto-approving TellMesh decisions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep revalidation read-only unless --apply is passed, and keep TellMesh-pending runs open even when an unrelated PR link is closed.",
+      "components": [
+        {
+          "name": "cotutorial-cli-portal-sync",
+          "paths": [
+            "src/cotutorial/portal_sync.py",
+            "src/cotutorial/cli.py",
+            "tests/test_portal_sync_revalidate.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "cotutorial runs supports --revalidate and --apply flags"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket/118 commit; cotutorial runs preserves existing behavior."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest tests/test_portal_sync_revalidate.py -q"
+        ],
+        "evidence": "Unit tests verify deduplication, PR resolution, TellMesh preservation, fail-closed gh checker, and CLI flags."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Managed governance gate passes GOV-PASS."
+      }
+    ]
+  }
+}

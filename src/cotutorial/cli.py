@@ -50,6 +50,7 @@ from cotutorial.portal_sync import (
     list_local_runs,
     list_portal_executed_runs,
     list_user_registry_tutorials,
+    revalidate_portal_runs,
     save_executed_run_to_portal,
     save_user_registry_tutorial,
 )
@@ -206,6 +207,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_runs.add_argument("--cdp-port", type=int, default=0, help="Existing Chrome CDP port (0 = launch ephemeral Chromium)")
     p_runs.add_argument("--headed", action="store_true", help="Run Chromium non-headless (e.g. inside Twinerd DISPLAY)")
     p_runs.add_argument("--vm", default="default")
+    p_runs.add_argument("--revalidate", action="store_true", help="Inspect open /v1/runs queue entries for duplicates or merged PRs")
+    p_runs.add_argument("--apply", action="store_true", help="With --revalidate, PATCH superseded/resolved runs on api.cotutorial.com")
     p_runs.add_argument("--api-base", default=DEFAULT_API_BASE)
     p_runs.add_argument("--json", action="store_true")
 
@@ -764,6 +767,18 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
 
     if args.command == "runs":
+        if args.revalidate:
+            rep = revalidate_portal_runs(api_base=args.api_base, apply=bool(args.apply))
+            if args.json:
+                print(json.dumps(rep, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"Revalidate open={rep['before_open']} superseded={rep['superseded']} "
+                    f"resolved={rep['resolved']} kept_open={rep['kept_open']} apply={rep['apply']}"
+                )
+                for act in rep["actions"]:
+                    print(f"  {act['run_id']}  ->  {act['recommended_action']} (applied={act['applied']})")
+            return 0
         if args.browser_url:
             res = execute_browser_scenario_cdp(
                 args.browser_url,

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -199,6 +200,170 @@ def list_portal_executed_runs(
     req = urllib.request.Request(url, headers=_auth_headers())
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+_GH_PR_RE = re.compile(r"https://github\.com/([^/]+)/([^/]+)/pull/(\d+)")
+_CLOSED_RUN_STATUSES = {
+    "superseded",
+    "dismissed",
+    "stale",
+    "resolved",
+    "completed",
+    "executed",
+    "passed",
+    "succeeded",
+    "deployed",
+    "verified",
+    "canceled",
+}
+
+
+def patch_portal_run(
+    run_id: str,
+    updates: Dict[str, Any],
+    *,
+    api_base: Optional[str] = None,
+    bearer_token: Optional[str] = None,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """Patch an existing portal run on `api.cotutorial.com/v1/runs/{id}`."""
+    base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    rid = urllib.parse.quote(str(run_id), safe="")
+    req = urllib.request.Request(
+        f"{base}/v1/runs/{rid}",
+        data=json.dumps(_redact_obj(dict(updates)), ensure_ascii=False).encode("utf-8"),
+        headers=_auth_headers(bearer_token=bearer_token, content_type=True),
+        method="PATCH",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _default_pr_state_checker(owner: str, repo: str, pr_num: str) -> Optional[Dict[str, Any]]:
+    try:
+        proc = subprocess.run(
+            ["gh", "api", f"repos/{owner}/{repo}/pulls/{pr_num}", "--jq", "{state:.state,merged:.merged}"],
+            capture_output=True,
+            text=True,
+            timeout=12,
+        )
+        if proc.returncode != 0:
+            return None
+        info = json.loads(proc.stdout)
+        return info if isinstance(info, dict) else None
+    except Exception:
+        return None
+
+
+def _is_open_portal_queue_run(run: Dict[str, Any]) -> bool:
+    st = str(run.get("status") or "").strip().lower()
+    ov = str(run.get("overall_status") or st).strip().lower()
+    if st in _CLOSED_RUN_STATUSES or ov in _CLOSED_RUN_STATUSES:
+        return False
+    if ov == "awaiting_human" or st == "awaiting_human":
+        return True
+    return any(isinstance(s, dict) and s.get("status") == "awaiting_human" for s in (run.get("steps_summary") or []))
+
+
+def revalidate_portal_runs(
+    *,
+    api_base: Optional[str] = None,
+    apply: bool = False,
+    pr_state_checker=None,
+    now: Optional[int] = None,
+    limit: int = 50,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """Inspect open portal queue runs for duplicates or closed PRs and optionally patch them."""
+    base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    checker = pr_state_checker or _default_pr_state_checker
+    req = urllib.request.Request(f"{base}/v1/runs?limit={int(limit)}", headers=_auth_headers())
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        listing = json.loads(resp.read().decode("utf-8"))
+
+    raw_runs = listing.get("runs") if isinstance(listing.get("runs"), list) else []
+    open_runs = [r for r in raw_runs if isinstance(r, dict) and _is_open_portal_queue_run(r)]
+    open_runs.sort(
+        key=lambda r: (int(r.get("updated_at") or 0), int(r.get("created_at") or 0), str(r.get("run_id") or "")),
+        reverse=True,
+    )
+
+    now_ts = int(now if now is not None else time.time())
+    seen_scenarios: set[str] = set()
+    actions: List[Dict[str, Any]] = []
+
+    for run in open_runs:
+        run_id = str(run.get("run_id") or "")
+        scenario_id = str(run.get("scenario_id") or run.get("template_id") or run_id)
+        updated_at = int(run.get("updated_at") or 0)
+        age_seconds = max(0, now_ts - updated_at) if updated_at > 0 else 0
+
+        if scenario_id in seen_scenarios:
+            entry: Dict[str, Any] = {
+                "run_id": run_id,
+                "scenario_id": scenario_id,
+                "age_seconds": age_seconds,
+                "recommended_action": "superseded",
+                "applied": False,
+            }
+            if apply:
+                patch_portal_run(run_id, {"status": "superseded", "overall_status": "superseded"}, api_base=base, timeout=timeout)
+                entry["applied"] = True
+            actions.append(entry)
+            continue
+        seen_scenarios.add(scenario_id)
+
+        recommended = "keep_open"
+        reason = "awaiting_decision"
+        try:
+            plan_req = urllib.request.Request(f"{base}/v1/plans/{urllib.parse.quote(run_id, safe='')}", headers=_auth_headers())
+            with urllib.request.urlopen(plan_req, timeout=timeout) as p_resp:
+                plan = json.loads(p_resp.read().decode("utf-8"))
+        except Exception:
+            plan = {}
+
+        prs: set[tuple[str, str, str]] = set()
+        has_tellmesh_pending = False
+        for step in (plan.get("steps") or []):
+            if not isinstance(step, dict):
+                continue
+            step_status = str(step.get("status") or "pending").lower()
+            for link in (step.get("bang_links") or []):
+                text = str(link)
+                m = _GH_PR_RE.search(text)
+                if m:
+                    prs.add((m.group(1), m.group(2), m.group(3)))
+                if "tellmesh.com" in text.lower() and step_status not in {"passed", "done"}:
+                    has_tellmesh_pending = True
+
+        if prs and not has_tellmesh_pending:
+            states = [checker(owner, repo, pr_num) for (owner, repo, pr_num) in sorted(prs)]
+            if all(isinstance(st, dict) and (st.get("merged") is True or st.get("state") == "closed") for st in states):
+                recommended = "resolved"
+                reason = f"all_prs_closed_or_merged:{len(prs)}"
+
+        entry = {
+            "run_id": run_id,
+            "scenario_id": scenario_id,
+            "age_seconds": age_seconds,
+            "recommended_action": recommended,
+            "reason": reason,
+            "applied": False,
+        }
+        if apply and recommended == "resolved":
+            patch_portal_run(run_id, {"status": "resolved", "overall_status": "completed"}, api_base=base, timeout=timeout)
+            entry["applied"] = True
+        actions.append(entry)
+
+    return {
+        "schema": "cotutorial.runs-revalidation/v1",
+        "apply": bool(apply),
+        "before_open": len(open_runs),
+        "superseded": sum(1 for a in actions if a["recommended_action"] == "superseded"),
+        "resolved": sum(1 for a in actions if a["recommended_action"] == "resolved"),
+        "kept_open": sum(1 for a in actions if a["recommended_action"] == "keep_open"),
+        "actions": actions,
+    }
 
 
 def save_user_registry_tutorial(
