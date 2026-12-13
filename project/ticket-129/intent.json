@@ -1,0 +1,96 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-129",
+  "summary": "Add --graph (-g) split-screen terminal view with 40% live DAG route and branches panel",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-129/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/graph_view.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_graph_view.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1e2032adbee82a405a12e4b0c8c0e61e39bf18f0",
+    "targetBranch": "main",
+    "outcome": "Add -g / --graph split-screen view (60% logs on the left, 40% live DAG route/forks/active-step panel on the right) for cotutorial plan, verify, run, and registry run.",
+    "nonGoals": [
+      "Replacing the existing plain checklist output when --graph is not passed",
+      "Adding heavy external TUI or curses runtime dependencies"
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 45,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Create a pure-stdlib split-screen DAG & log renderer in src/cotutorial/graph_view.py, emit step lifecycle events via optional on_step_event hooks in runner.py and uribus_runtime.py, and wire -g/--graph into cli.py.",
+      "components": [
+        {
+          "name": "split-graph-renderer",
+          "paths": [
+            "src/cotutorial/graph_view.py",
+            "tests/test_graph_view.py"
+          ]
+        },
+        {
+          "name": "runner-cli-integration",
+          "paths": [
+            "src/cotutorial/runner.py",
+            "src/cotutorial/uribus_runtime.py",
+            "src/cotutorial/cli.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add optional -g/--graph flag to CLI subcommands (plan, verify, run, registry run) and optional on_step_event callback to run_tutorial/execute_tutorial_uribus."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": [
+          "loading",
+          "empty",
+          "error",
+          "success"
+        ],
+        "evidence": [
+          "tests/test_graph_view.py"
+        ]
+      },
+      "rollback": "Revert ticket-129 commits; non-graph CLI behavior is unchanged."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_graph_view.py -q",
+          "PYTHONPATH=src pytest -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "All unit tests, full pytest suite, live branching demo, and governance-check pass."
+      }
+    ]
+  }
+}
