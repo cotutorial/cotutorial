@@ -8,10 +8,12 @@ import re
 import secrets
 import shutil
 import subprocess
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional
 
 from cotutorial import __version__, redact_secrets
+from cotutorial.browser_picker import open_selected_tab_in_twinerd, validate_open_tab_url
 from cotutorial.oqllm_bridge import resolve_oqllm_token
 from cotutorial.secret_relay import (
     build_browser_clone_plan,
@@ -19,6 +21,7 @@ from cotutorial.secret_relay import (
     build_service_share_plan,
     create_ephemeral_secret_relay,
     execute_seal_clipboard,
+    list_recent_browser_tabs,
 )
 from cotutorial.portal_sync import execute_browser_scenario_cdp, list_local_runs, save_executed_run_to_portal
 from cotutorial.twinerd_bridge import discover_twinerd_targets
@@ -70,6 +73,20 @@ def render_workspace_html(*, csrf_token: str, vm_name: str = "default", novnc_ur
     <input id="novnc" type="url" value="{safe_novnc}">
     <iframe id="frame" src="{safe_novnc}" title="Twinerd noVNC"></iframe>
     <button type="button" onclick="planClone()">1. Clone Host Browser Tabs + Lockerless Passwords</button>
+    <div style="margin-top:10px;padding-top:10px;border-top:1px solid #253052;">
+      <h4>2. Wybierz przeglądarkę i jedną z 10 ostatnich zakładek</h4>
+      <select id="browser-select" onchange="onBrowserChange()">
+        <option value="all">Wszystkie przeglądarki (top 10)</option>
+      </select>
+      <select id="tab-select">
+        <option value="">Ładowanie 10 ostatnich zakładek...</option>
+      </select>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+        <button type="button" onclick="loadBrowserTabs()">Odśwież zakładki</button>
+        <button type="button" onclick="openSelectedTab()">Otwórz wybraną zakładkę w Twinerd</button>
+        <button type="button" onclick="planSelectedDomainClone()">Zaplanuj klonowanie wybranej domeny</button>
+      </div>
+    </div>
     <pre id="clone-out"></pre>
   </div>
   <div class="split">
@@ -103,9 +120,95 @@ async function postLocal(path, body) {{
   return r.json();
 }}
 async function planClone() {{
-  const d = await postLocal("/local/clone-plan", {{browser:"auto", vm_name:"{safe_vm}"}});
+  const d = await postLocal("/local/clone-plan", {{browser: selectedBrowser(), vm_name:"{safe_vm}"}});
   document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
 }}
+let BROWSER_TABS_STATE = null;
+function selectedBrowser() {{
+  const el = document.getElementById("browser-select");
+  return el ? (el.value || "all") : "all";
+}}
+function selectedTabItem() {{
+  const sel = document.getElementById("tab-select");
+  if (!sel || !sel.value) return null;
+  const parts = sel.value.split("|");
+  const idx = parseInt(parts[0], 10);
+  const b = selectedBrowser();
+  const list = (b === "all")
+    ? (BROWSER_TABS_STATE && BROWSER_TABS_STATE.tabs) || []
+    : ((BROWSER_TABS_STATE && BROWSER_TABS_STATE.tabs_by_browser && BROWSER_TABS_STATE.tabs_by_browser[b]) || []);
+  return list[idx] || null;
+}}
+function renderTabOptions() {{
+  const tabSel = document.getElementById("tab-select");
+  if (!tabSel) return;
+  const b = selectedBrowser();
+  const list = (b === "all")
+    ? (BROWSER_TABS_STATE && BROWSER_TABS_STATE.tabs) || []
+    : ((BROWSER_TABS_STATE && BROWSER_TABS_STATE.tabs_by_browser && BROWSER_TABS_STATE.tabs_by_browser[b]) || []);
+  tabSel.innerHTML = "";
+  if (!list.length) {{
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Brak wykrytych ostatnich zakładek";
+    tabSel.appendChild(opt);
+    return;
+  }}
+  list.forEach((t, i) => {{
+    const opt = document.createElement("option");
+    opt.value = String(i) + "|" + t.browser;
+    const labelTitle = t.title ? (t.title + " — ") : "";
+    opt.textContent = "[" + (i + 1) + "] [" + t.browser + "] " + labelTitle + t.url;
+    tabSel.appendChild(opt);
+  }});
+}}
+function onBrowserChange() {{
+  renderTabOptions();
+}}
+async function loadBrowserTabs() {{
+  const r = await fetch("/local/browser-tabs?browser=all&limit=10");
+  BROWSER_TABS_STATE = await r.json();
+  const bSel = document.getElementById("browser-select");
+  const prev = bSel.value || "all";
+  bSel.innerHTML = "";
+  const allOpt = document.createElement("option");
+  allOpt.value = "all";
+  allOpt.textContent = "Wszystkie przeglądarki (top " + ((BROWSER_TABS_STATE.tabs || []).length) + ")";
+  bSel.appendChild(allOpt);
+  (BROWSER_TABS_STATE.browsers || []).forEach((b) => {{
+    const opt = document.createElement("option");
+    opt.value = b.browser;
+    opt.textContent = b.browser + " (" + (b.tab_count || 0) + " zakładek)";
+    bSel.appendChild(opt);
+  }});
+  bSel.value = Array.from(bSel.options).some((o) => o.value === prev) ? prev : "all";
+  renderTabOptions();
+}}
+async function openSelectedTab() {{
+  const item = selectedTabItem();
+  if (!item) {{
+    document.getElementById("clone-out").textContent = "Wybierz najpierw zakładkę z listy.";
+    return;
+  }}
+  const d = await postLocal("/local/open-tab", {{
+    browser: item.browser,
+    url: item.url,
+    vm_name: "{safe_vm}",
+    execute: true
+  }});
+  document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
+}}
+async function planSelectedDomainClone() {{
+  const item = selectedTabItem();
+  const domains = item && item.domain ? [item.domain] : [];
+  const d = await postLocal("/local/clone-plan", {{
+    browser: item ? item.browser : selectedBrowser(),
+    domains: domains,
+    vm_name: "{safe_vm}"
+  }});
+  document.getElementById("clone-out").textContent = JSON.stringify(d, null, 2);
+}}
+loadBrowserTabs();
 async function sendChat() {{
   const inp = document.getElementById("chat-msg");
   const d = await postLocal("/local/chat", {{message: inp.value}});
@@ -341,7 +444,9 @@ def dispatch_workspace_request(
     csrf_header: str = "",
 ) -> tuple[int, str, bytes]:
     m = method.upper()
-    p = path.split("?", 1)[0]
+    parsed = urllib.parse.urlsplit(path)
+    p = parsed.path
+    query = urllib.parse.parse_qs(parsed.query)
     payload = body or {}
 
     if m == "GET" and p == "/":
@@ -373,6 +478,16 @@ def dispatch_workspace_request(
     if m == "GET" and p == "/local/runs":
         return 200, "application/json", json.dumps({"schema": "cotutorial.local-runs/v1", "runs": list_local_runs()}, ensure_ascii=False).encode("utf-8")
 
+    if m == "GET" and p == "/local/browser-tabs":
+        browser_arg = str((query.get("browser") or ["all"])[0] or "all")
+        raw_limit = (query.get("limit") or ["10"])[0]
+        try:
+            limit_val = int(raw_limit)
+            snapshot = list_recent_browser_tabs(browser=browser_arg, limit=limit_val)
+        except ValueError as exc:
+            return 400, "application/json", json.dumps({"ok": False, "error": "invalid_request", "message": str(exc)}, ensure_ascii=False).encode("utf-8")
+        return 200, "application/json", json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
+
     if m != "POST":
         return 404, "application/json", json.dumps({"error": "not_found"}).encode("utf-8")
 
@@ -387,6 +502,23 @@ def dispatch_workspace_request(
             domains=[str(d) for d in domains] if isinstance(domains, list) else None,
         )
         return 200, "application/json", json.dumps(plan, ensure_ascii=False).encode("utf-8")
+
+    if p == "/local/open-tab":
+        try:
+            safe_url = validate_open_tab_url(str(payload.get("url") or ""))
+            cdp_port = int(payload.get("cdp_port") or 9224)
+            res = open_selected_tab_in_twinerd(
+                browser=str(payload.get("browser") or "auto"),
+                url=safe_url,
+                vm=str(payload.get("vm_name") or state.vm_name),
+                display=str(payload["display"]) if payload.get("display") else None,
+                cdp_port=cdp_port,
+                clone_domain=bool(payload.get("clone_domain", False)),
+                execute=bool(payload.get("execute", False)),
+            )
+        except ValueError as exc:
+            return 400, "application/json", json.dumps({"ok": False, "error": "invalid_request", "message": str(exc)}, ensure_ascii=False).encode("utf-8")
+        return 200, "application/json", json.dumps(res, ensure_ascii=False).encode("utf-8")
 
     if p == "/local/chat":
         for bad in _FORBIDDEN_CHAT_KEYS:

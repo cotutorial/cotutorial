@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -78,8 +79,16 @@ def _decompress_mozlz4(raw: bytes) -> bytes:
                 match_len += add
                 if add != 255:
                     break
-        for _ in range(match_len):
-            out.append(out[-offset])
+        if offset >= match_len:
+            start = len(out) - offset
+            out.extend(out[start : start + match_len])
+        else:
+            chunk = bytes(out[-offset:])
+            repeats, rem = divmod(match_len, offset)
+            if repeats:
+                out.extend(chunk * repeats)
+            if rem:
+                out.extend(chunk[:rem])
     return bytes(out[:expected_len]) if expected_len else bytes(out)
 
 
@@ -103,6 +112,282 @@ def _sanitize_tab_url(url: str) -> str:
     return urllib.parse.urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", safe_q, ""))
 
 
+def _safe_tab_title(title: str, *, max_len: int = 120) -> str:
+    cleaned = " ".join(redact_secrets(str(title or "")).split())
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
+
+
+def _firefox_session_files(root: Path) -> List[Path]:
+    files = list(root.glob("*/sessionstore-backups/recovery.jsonlz4")) + list(root.glob("*/sessionstore.jsonlz4"))
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return files
+
+
+def _chromium_session_files(root: Path) -> List[Path]:
+    snss_files: List[Path] = []
+    for sdir in (root / "Default" / "Sessions", root / "Sessions"):
+        if sdir.is_dir():
+            snss_files.extend(p for p in sdir.iterdir() if p.is_file() and p.name.startswith(("Session_", "Tabs_")))
+    snss_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return snss_files
+
+
+def _chromium_history_files(root: Path) -> List[Path]:
+    return [p for p in (root / "Default" / "History", root / "History") if p.is_file()]
+
+
+def _inspect_browser_root(browser: str, root: Path) -> Dict[str, Any]:
+    if browser == "firefox":
+        sess_files = _firefox_session_files(root)
+        has_recovery = any(p.name == "recovery.jsonlz4" for p in sess_files)
+        has_tabs = bool(sess_files)
+        has_cookies = bool(list(root.glob("*/cookies.sqlite")))
+        has_logins = bool(list(root.glob("*/logins.json")))
+        mtime_candidates = [p.stat().st_mtime for p in sess_files[:4]]
+        if not mtime_candidates:
+            mtime_candidates = [p.stat().st_mtime for p in list(root.glob("*/cookies.sqlite"))[:2]]
+        latest_mtime = max(mtime_candidates) if mtime_candidates else root.stat().st_mtime
+        return {
+            "browser": browser,
+            "profile_root": str(root),
+            "has_open_tabs": has_tabs,
+            "has_cookies": has_cookies,
+            "has_logins": has_logins,
+            "chrome_v11_keyring_warning": False,
+            "_rank": (1 if has_recovery else 0, 1 if has_tabs else 0, latest_mtime, 1 if has_logins else 0, 1 if has_cookies else 0),
+        }
+
+    sess_files = _chromium_session_files(root)
+    hist_files = _chromium_history_files(root)
+    has_sess_dir = (root / "Default" / "Sessions").is_dir() or (root / "Sessions").is_dir()
+    has_tabs = bool(sess_files) or has_sess_dir
+    has_cookies = (root / "Default" / "Cookies").is_file() or (root / "Cookies").is_file()
+    has_logins = (root / "Default" / "Login Data").is_file() or (root / "Login Data").is_file()
+    mtime_candidates = [p.stat().st_mtime for p in (sess_files[:4] + hist_files[:1])]
+    latest_mtime = max(mtime_candidates) if mtime_candidates else root.stat().st_mtime
+    return {
+        "browser": browser,
+        "profile_root": str(root),
+        "has_open_tabs": has_tabs,
+        "has_cookies": has_cookies,
+        "has_logins": has_logins,
+        "chrome_v11_keyring_warning": True,
+        "_rank": (1 if sess_files else 0, 1 if has_tabs else 0, 1 if hist_files else 0, latest_mtime, 1 if has_logins else 0, 1 if has_cookies else 0),
+    }
+
+
+def _webkit_us_to_unix_ms(ts: Any) -> int:
+    try:
+        val = int(ts or 0)
+    except (TypeError, ValueError):
+        return 0
+    if val <= 11644473600000000:
+        return 0
+    return int(val // 1000 - 11644473600000)
+
+
+def _read_chromium_history_rows(root: Path, *, limit: int = 500) -> List[tuple[str, str, int]]:
+    rows: List[tuple[str, str, int]] = []
+    for hist_path in _chromium_history_files(root)[:1]:
+        for uri in (f"file:{hist_path}?mode=ro&immutable=1", f"file:{hist_path}?mode=ro"):
+            con = None
+            try:
+                con = sqlite3.connect(uri, uri=True, timeout=0.3)
+                con.execute("PRAGMA busy_timeout = 300")
+                rows = con.execute(
+                    "SELECT url, title, last_visit_time FROM urls "
+                    "WHERE url LIKE 'http%' ORDER BY last_visit_time DESC LIMIT ?",
+                    (max(10, int(limit)),),
+                ).fetchall()
+                break
+            except sqlite3.Error:
+                rows = []
+            finally:
+                if con is not None:
+                    con.close()
+        if rows:
+            break
+    return [(str(u or ""), str(t or ""), _webkit_us_to_unix_ms(ts)) for u, t, ts in rows]
+
+
+def _extract_firefox_tab_items(root: Path, *, limit: int = 50) -> List[Dict[str, Any]]:
+    by_url: Dict[str, Dict[str, Any]] = {}
+    for cand in _firefox_session_files(root)[:2]:
+        try:
+            decoded = _decompress_mozlz4(cand.read_bytes())
+            doc = json.loads(decoded.decode("utf-8", errors="ignore"))
+        except Exception:
+            continue
+        for win in doc.get("windows") or []:
+            for tab in win.get("tabs") or []:
+                entries = tab.get("entries") or []
+                if not entries:
+                    continue
+                idx = max(0, min(int(tab.get("index", 1)) - 1, len(entries) - 1))
+                entry = entries[idx]
+                cleaned = _sanitize_tab_url(str(entry.get("url") or ""))
+                if not cleaned:
+                    continue
+                last_ms = int(tab.get("lastAccessed") or 0)
+                title = _safe_tab_title(str(entry.get("title") or ""))
+                prev = by_url.get(cleaned)
+                if prev is None or last_ms > prev["last_accessed_ms"]:
+                    by_url[cleaned] = {
+                        "browser": "firefox",
+                        "profile_root": str(root),
+                        "url": cleaned,
+                        "domain": urllib.parse.urlparse(cleaned).hostname or "",
+                        "title": title,
+                        "last_accessed_ms": last_ms,
+                        "source": "open_tab",
+                    }
+        if by_url:
+            break
+    items = sorted(by_url.values(), key=lambda item: item["last_accessed_ms"], reverse=True)
+    return items[:limit]
+
+
+def _extract_chromium_tab_items(
+    browser: str,
+    root: Path,
+    *,
+    limit: int = 50,
+    include_history_fallback: bool = True,
+) -> List[Dict[str, Any]]:
+    history_rows = _read_chromium_history_rows(root, limit=500)
+    history_map: Dict[str, tuple[str, int]] = {}
+    for raw_u, raw_t, ts_ms in history_rows:
+        cleaned = _sanitize_tab_url(raw_u)
+        if not cleaned:
+            continue
+        prev = history_map.get(cleaned)
+        if prev is None or ts_ms > prev[1]:
+            history_map[cleaned] = (_safe_tab_title(raw_t), ts_ms)
+
+    seen_urls: set[str] = set()
+    open_items: List[Dict[str, Any]] = []
+    url_re = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,300}")
+    scan_cap = max(limit * 4, 40)
+    for sf in _chromium_session_files(root)[:4]:
+        try:
+            blob = sf.read_bytes()
+        except OSError:
+            continue
+        for match in url_re.findall(blob):
+            cleaned = _sanitize_tab_url(match.decode("ascii", errors="ignore"))
+            if not cleaned or cleaned in seen_urls:
+                continue
+            seen_urls.add(cleaned)
+            title, ts_ms = history_map.get(cleaned, ("", 0))
+            open_items.append(
+                {
+                    "browser": browser,
+                    "profile_root": str(root),
+                    "url": cleaned,
+                    "domain": urllib.parse.urlparse(cleaned).hostname or "",
+                    "title": title,
+                    "last_accessed_ms": ts_ms,
+                    "source": "open_tab",
+                }
+            )
+            if len(open_items) >= scan_cap:
+                break
+        if len(open_items) >= scan_cap:
+            break
+
+    open_items.sort(key=lambda item: item["last_accessed_ms"], reverse=True)
+    result = open_items[:limit]
+    if include_history_fallback and len(result) < limit:
+        for raw_u, raw_t, ts_ms in history_rows:
+            cleaned = _sanitize_tab_url(raw_u)
+            if not cleaned or cleaned in seen_urls:
+                continue
+            seen_urls.add(cleaned)
+            result.append(
+                {
+                    "browser": browser,
+                    "profile_root": str(root),
+                    "url": cleaned,
+                    "domain": urllib.parse.urlparse(cleaned).hostname or "",
+                    "title": _safe_tab_title(raw_t),
+                    "last_accessed_ms": ts_ms,
+                    "source": "history",
+                }
+            )
+            if len(result) >= limit:
+                break
+    return result
+
+
+def list_recent_browser_tabs(
+    browser: str = "all",
+    *,
+    home: Optional[Path] = None,
+    limit: int = 10,
+    include_history_fallback: bool = True,
+) -> Dict[str, Any]:
+    """List up to `limit` most-recently-accessed tabs across one or all host browsers (URLs sanitized)."""
+    eff_limit = max(1, min(int(limit), 50))
+    norm = (browser or "all").strip().lower()
+    allowed = ("all", "auto", *tuple(_BROWSER_CONFIG_PATHS.keys()))
+    if norm not in allowed:
+        raise ValueError(f"Unsupported browser {browser!r}; expected one of: {', '.join(allowed)}")
+
+    base_home = (home or Path.home()).resolve()
+    detected = detect_host_browsers(home=base_home)
+    selected_auto = detected[0]["browser"] if norm == "auto" and detected else ("chrome" if norm == "auto" else "")
+
+    tabs_by_browser: Dict[str, List[Dict[str, Any]]] = {}
+    for row in detected:
+        b_name = row["browser"]
+        roots = [Path(p) for p in (row.get("candidate_roots") or [row["profile_root"]])]
+        collected: List[Dict[str, Any]] = []
+        for root in roots:
+            if not root.is_dir():
+                continue
+            items = (
+                _extract_firefox_tab_items(root, limit=eff_limit)
+                if b_name == "firefox"
+                else _extract_chromium_tab_items(b_name, root, limit=eff_limit, include_history_fallback=include_history_fallback)
+            )
+            if items:
+                collected = items
+                break
+        tabs_by_browser[b_name] = [
+            {"index": i, **item} for i, item in enumerate(collected[:eff_limit], 1)
+        ]
+
+    if norm == "all":
+        pool = [item for items in tabs_by_browser.values() for item in items]
+    elif norm == "auto":
+        pool = list(tabs_by_browser.get(selected_auto, []))
+    else:
+        pool = list(tabs_by_browser.get(norm, []))
+
+    pool.sort(key=lambda item: (1 if item.get("source") == "open_tab" else 0, int(item.get("last_accessed_ms") or 0)), reverse=True)
+    combined = [{"index": i, **{k: v for k, v in item.items() if k != "index"}} for i, item in enumerate(pool[:eff_limit], 1)]
+
+    return {
+        "schema": "cotutorial.browser-tabs/v1",
+        "browser_filter": norm,
+        "selected_browser": selected_auto or norm,
+        "limit": eff_limit,
+        "browsers": [
+            {
+                "browser": row["browser"],
+                "profile_root": row["profile_root"],
+                "has_open_tabs": row["has_open_tabs"],
+                "tab_count": len(tabs_by_browser.get(row["browser"], [])),
+            }
+            for row in detected
+        ],
+        "tabs_by_browser": tabs_by_browser,
+        "tabs": combined,
+    }
+
+
 def extract_open_browser_tabs(
     browser: str = "auto",
     *,
@@ -110,68 +395,13 @@ def extract_open_browser_tabs(
     limit: int = 25,
 ) -> List[str]:
     """Extract sanitized open HTTP(S) tab URLs from Firefox recovery.jsonlz4 or Chromium Sessions/."""
-    base_home = (home or Path.home()).resolve()
-    detected = detect_host_browsers(home=base_home)
-    target = (browser or "auto").strip().lower()
-    if target == "auto":
-        target = detected[0]["browser"] if detected else "chrome"
-
-    root: Optional[Path] = None
-    for row in detected:
-        if row["browser"] == target:
-            root = Path(row["profile_root"])
-            break
-    if root is None or not root.is_dir():
-        return []
-
-    seen: set[str] = set()
-    urls: List[str] = []
-
-    def _push(raw_u: str) -> None:
-        cleaned = _sanitize_tab_url(raw_u)
-        if cleaned and cleaned not in seen and len(urls) < limit:
-            seen.add(cleaned)
-            urls.append(cleaned)
-
-    if target == "firefox":
-        candidates = sorted(
-            list(root.glob("*/sessionstore-backups/recovery.jsonlz4")) + list(root.glob("*/sessionstore.jsonlz4")),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for cand in candidates[:2]:
-            try:
-                decoded = _decompress_mozlz4(cand.read_bytes())
-                doc = json.loads(decoded.decode("utf-8", errors="ignore"))
-                for win in doc.get("windows") or []:
-                    for tab in win.get("tabs") or []:
-                        entries = tab.get("entries") or []
-                        if entries:
-                            idx = max(0, min(int(tab.get("index", 1)) - 1, len(entries) - 1))
-                            _push(str(entries[idx].get("url") or ""))
-            except Exception:
-                continue
-        return urls
-
-    sess_dirs = [root / "Default" / "Sessions", root / "Sessions"]
-    snss_files: List[Path] = []
-    for sdir in sess_dirs:
-        if sdir.is_dir():
-            snss_files.extend(
-                p for p in sdir.iterdir() if p.is_file() and p.name.startswith(("Session_", "Tabs_"))
-            )
-    snss_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    url_re = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,300}")
-    for sf in snss_files[:4]:
-        try:
-            blob = sf.read_bytes()
-            for match in url_re.findall(blob):
-                _push(match.decode("ascii", errors="ignore"))
-                if len(urls) >= limit:
-                    return urls
-        except Exception:
-            continue
-    return urls
+    snapshot = list_recent_browser_tabs(
+        browser=browser,
+        home=home,
+        limit=limit,
+        include_history_fallback=False,
+    )
+    return [str(item["url"]) for item in snapshot.get("tabs") or []]
 
 
 def _safe_vm_name(name: str) -> str:
@@ -194,35 +424,22 @@ def _validate_origin(origin: str) -> str:
 
 
 def detect_host_browsers(home: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Detect native/Snap/Flatpak browser profiles plus tab-restore and password databases."""
+    """Detect native/Snap/Flatpak browser profiles plus tab-restore and password databases, ranking active roots first."""
     base_home = (home or Path.home()).resolve()
     detected: List[Dict[str, Any]] = []
     for browser, rel_candidates in _BROWSER_CONFIG_PATHS.items():
+        candidates: List[Dict[str, Any]] = []
         for rel in rel_candidates:
             root = base_home / rel
             if not root.is_dir():
                 continue
-            is_ff = browser == "firefox"
-            has_tabs = bool(list(root.glob("*/sessionstore-backups/recovery.jsonlz4"))) if is_ff else bool(
-                (root / "Default" / "Sessions").is_dir() or (root / "Sessions").is_dir()
-            )
-            has_cookies = bool(list(root.glob("*/cookies.sqlite"))) if is_ff else bool(
-                (root / "Default" / "Cookies").is_file() or (root / "Cookies").is_file()
-            )
-            has_logins = bool(list(root.glob("*/logins.json"))) if is_ff else bool(
-                (root / "Default" / "Login Data").is_file() or (root / "Login Data").is_file()
-            )
-            detected.append(
-                {
-                    "browser": browser,
-                    "profile_root": str(root),
-                    "has_open_tabs": has_tabs,
-                    "has_cookies": has_cookies,
-                    "has_logins": has_logins,
-                    "chrome_v11_keyring_warning": not is_ff,
-                }
-            )
-            break
+            candidates.append(_inspect_browser_root(browser, root))
+        if not candidates:
+            continue
+        candidates.sort(key=lambda row: row["_rank"], reverse=True)
+        winner = {k: v for k, v in candidates[0].items() if k != "_rank"}
+        winner["candidate_roots"] = [str(row["profile_root"]) for row in candidates]
+        detected.append(winner)
     return detected
 
 
