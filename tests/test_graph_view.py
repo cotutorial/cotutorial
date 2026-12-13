@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
+import signal
 import struct
 import zlib
 from pathlib import Path
@@ -19,6 +21,7 @@ from cotutorial.graph_view import (
     _visible_len,
     analyze_tutorial_dag,
     compute_split_widths,
+    detect_terminal_size,
     is_gui_context,
     render_dag_panel,
     render_gui_preview_panel,
@@ -438,3 +441,123 @@ def test_run_tutorial_twinerd_emits_gui_context_without_persisting_png_bytes(tmp
     assert renderer.gui_state.get("display") == ":100"
     assert any(" ├─ GUI SCREEN (:100)" in frame and "GRAPH + GUI" in frame for frame in renderer.frames)
     assert "png_bytes" not in json.dumps(run.step_results)
+
+
+def test_viewport_scales_to_tall_and_compact_windows_without_14_row_cap() -> None:
+    # Build a 30-step GUI chain (matching real Twinerd scenarios) to stress tall & compact viewports.
+    steps = [
+        {
+            "id": f"step-{i:02d}",
+            "title": f"Step number {i:02d}",
+            "actor": "machine",
+            "kind": "write",
+            "description": f"Action {i}",
+            **({"depends_on": [f"step-{i - 1:02d}"]} if i > 1 else {}),
+            "bang_commands": ['twinerd-action {"action":"click","selector":"#ok"}'] if i > 1 else ['twinerd-action {"action":"navigate","url":"https://digitname.com/"}'],
+        }
+        for i in range(1, 31)
+    ]
+    tut = {"schema": "cotutorial.tutorial/v1", "id": "long-gui", "title": "Long GUI", "steps": steps}
+    results = {f"step-{i:02d}": {"status": "passed", "executor": "twinerd", "display": ":100"} for i in range(1, 15)}
+    png = _make_test_png_rgb(64, 40)
+    gui_st = {"enabled": True, "display": ":100", "url": "https://digitname.com/", "png_bytes": png, "cursor_xy": (32, 20), "screen_wh": (64, 40)}
+
+    # 1. Tall fullscreen window (200x52): exact 52 rows, balanced ~50/50 right split, indent capped.
+    tall = render_split_graph_view(
+        tut,
+        results,
+        ["== Long GUI ==", "step-15 active"],
+        active_step_id="step-15",
+        total_width=200,
+        viewport_height=52,
+        use_ansi=False,
+        gui_state=gui_st,
+    )
+    tall_rows = tall.splitlines()
+    assert len(tall_rows) == 52
+    assert all(_visible_len(r) == 200 for r in tall_rows)
+    div_idx = next(idx for idx, row in enumerate(tall_rows) if " ├─ GUI SCREEN (:100)" in row)
+    # 2 header rows + 24 DAG rows -> divider at index 26, leaving 24 rows (well above old 14-row cap) for GUI!
+    assert div_idx >= 24
+    bottom_gui_rows = len(tall_rows) - 1 - (div_idx + 1)
+    assert bottom_gui_rows >= 22
+    assert any("▶ [A] step-15" in r for r in tall_rows)
+    # Capped diagonal indent: no step row starts with >14 spaces inside the right panel.
+    right_start = tall_rows[0].index("│") + 2
+    for row in tall_rows[2:div_idx]:
+        right_cell = row[right_start:]
+        leading = len(right_cell) - len(right_cell.lstrip(" "))
+        assert leading <= 14
+
+    # 2. Compact terminal window (90x24): exact 24 rows, both halves still visible.
+    compact = render_split_graph_view(
+        tut,
+        results,
+        ["== Long GUI =="],
+        active_step_id="step-15",
+        total_width=90,
+        viewport_height=24,
+        use_ansi=False,
+        gui_state=gui_st,
+    )
+    compact_rows = compact.splitlines()
+    assert len(compact_rows) == 24
+    assert all(_visible_len(r) == 90 for r in compact_rows)
+    assert any(" ├─ GUI SCREEN (:100)" in r for r in compact_rows)
+
+
+def test_detect_terminal_size_prefers_tty_over_stale_env_and_png_letterboxes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("LINES", "24")
+
+    class _FakeTty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+        def fileno(self) -> int:
+            return 99
+
+    monkeypatch.setattr(os, "get_terminal_size", lambda _fd: os.terminal_size((210, 55)))
+    assert detect_terminal_size(_FakeTty()) == (210, 55)
+
+    # Non-TTY falls back cleanly to COLUMNS/LINES env vars.
+    assert detect_terminal_size(io.StringIO()) == (80, 24)
+
+    # Wide canvas keeps natural aspect ratio of a 16:10 screenshot with side padding and maps crosshair cleanly.
+    png = _make_test_png_rgb(64, 40)
+    canvas = render_png_to_canvas(png, cols=80, rows=12, use_ansi=False, cursor_xy=(32, 20), screen_wh=(64, 40))
+    assert canvas is not None and len(canvas) == 12
+    assert all(len(r) == 80 for r in canvas)
+    assert canvas[0].startswith(" ") and canvas[0].endswith(" ")
+    assert "⌖" in "\n".join(canvas)
+
+
+def test_live_renderer_handles_sigwinch_resize_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
+    size_holder = [(140, 40)]
+
+    class _FakeTty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+        def fileno(self) -> int:
+            return 88
+
+    monkeypatch.setattr(os, "get_terminal_size", lambda _fd: os.terminal_size(size_holder[0]))
+    stream = _FakeTty()
+    renderer = SplitGraphLiveRenderer(stream=stream, use_ansi=False, gui_enabled=True)
+
+    tut = _gui_tutorial_dict()
+    renderer.handle_event({"event": "run_start", "run_id": "run_resize", "tutorial": tut, "step_results": {}})
+    assert _visible_len(renderer.frames[-1].splitlines()[0]) == 140
+    assert len(renderer.frames[-1].splitlines()) == 39  # term_lines - 1
+
+    # Simulate window resize while running -> SIGWINCH repaints immediately at 180x50.
+    size_holder[0] = (180, 50)
+    if hasattr(signal, "SIGWINCH"):
+        handler = signal.getsignal(signal.SIGWINCH)
+        assert callable(handler)
+        handler(signal.SIGWINCH, None)
+        assert _visible_len(renderer.frames[-1].splitlines()[0]) == 180
+        assert len(renderer.frames[-1].splitlines()) == 49
+
+    renderer.handle_event({"event": "run_finish", "run_id": "run_resize", "tutorial": tut, "step_results": {}})

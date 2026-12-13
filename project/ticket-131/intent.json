@@ -1,0 +1,83 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-131",
+  "summary": "Fit --graph split panels to full terminal window size and live SIGWINCH resize",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-131/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/graph_view.py",
+    "tests/test_graph_view.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "152c972186d54ca1670cf8c7539d53fa0fdf53a9",
+    "targetBranch": "main",
+    "outcome": "Scale cotutorial --graph split panels cleanly to the live terminal window dimensions, balance the right column ~50/50 without the 14-row cap, preserve PNG aspect ratio, and repaint on SIGWINCH resize.",
+    "nonGoals": [
+      "Changing non-graph CLI output",
+      "Adding external terminal UI dependencies"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Prefer live os.get_terminal_size ioctl over stale env vars on TTY, compute exact balanced top/bottom row budgets in render_split_graph_view/render_dag_panel, cap deep linear indent, letterbox PNG screenshots proportionally, and handle SIGWINCH in SplitGraphLiveRenderer.",
+      "components": [
+        {
+          "name": "graph-window-fit",
+          "paths": [
+            "src/cotutorial/graph_view.py",
+            "tests/test_graph_view.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": [
+          "loading",
+          "empty",
+          "error",
+          "success"
+        ],
+        "evidence": [
+          "tests/test_graph_view.py"
+        ]
+      },
+      "rollback": "Revert ticket-131 commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_graph_view.py -q",
+          "PYTHONPATH=src pytest -q",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "12 tests in test_graph_view.py, full pytest suite, and governance-check pass cleanly."
+      }
+    ]
+  }
+}

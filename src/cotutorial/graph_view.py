@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import struct
 import sys
+import threading
 import zlib
 from typing import Any, Dict, Iterable, List, Optional, Sequence, TextIO, Tuple
 
@@ -158,17 +160,38 @@ def wrap_log_lines(lines: Iterable[str], width: int) -> List[str]:
     return wrapped or [""]
 
 
+def detect_terminal_size(stream: Optional[TextIO] = None) -> Tuple[int, int]:
+    """Return live `(columns, lines)` prioritizing kernel TTY ioctl over stale env vars."""
+    candidates: List[TextIO] = []
+    if stream is not None:
+        candidates.append(stream)
+    candidates.extend([sys.stdout, sys.stderr])
+    for cand in candidates:
+        try:
+            if getattr(cand, "isatty", lambda: False)():
+                fd = cand.fileno()
+                sz = os.get_terminal_size(fd)
+                if sz.columns > 0 and sz.lines > 0:
+                    return int(sz.columns), int(sz.lines)
+        except (OSError, ValueError, AttributeError):
+            continue
+
+    fallback = shutil.get_terminal_size(fallback=(120, 36))
+    env_cols = os.environ.get("COLUMNS", "").strip()
+    env_lines = os.environ.get("LINES", "").strip()
+    cols = int(env_cols) if (env_cols.isdigit() and int(env_cols) > 0) else int(fallback.columns)
+    lines = int(env_lines) if (env_lines.isdigit() and int(env_lines) > 0) else int(fallback.lines)
+    return cols, lines
+
+
 def compute_split_widths(
     total_width: Optional[int] = None,
     graph_ratio: float = 0.40,
+    stream: Optional[TextIO] = None,
 ) -> Tuple[int, int, int]:
     """Return `(left_width, right_width, resolved_total_width)` with ~40% assigned to the graph."""
     if total_width is None:
-        env_cols = os.environ.get("COLUMNS", "").strip()
-        if env_cols.isdigit() and int(env_cols) > 0:
-            cols = int(env_cols)
-        else:
-            cols = shutil.get_terminal_size(fallback=(120, 36)).columns
+        cols, _lines = detect_terminal_size(stream)
     else:
         cols = int(total_width)
     resolved_total = max(64, cols)
@@ -333,18 +356,33 @@ def render_png_to_canvas(
     cursor_xy: Optional[Tuple[int, int]] = None,
     screen_wh: Optional[Tuple[int, int]] = None,
 ) -> Optional[List[str]]:
-    """Downsample a PNG screenshot into terminal pseudo-graphics (24-bit half-blocks or luma ramp)."""
+    """Downsample a PNG screenshot proportionally into terminal pseudo-graphics (24-bit half-blocks or luma ramp)."""
     decoded = _decode_png_rgb(png_bytes)
     if decoded is None or cols <= 0 or rows <= 0:
         return None
     src_w, src_h, rgb = decoded
 
+    # Terminal cells are ~1:2 (width:height), so effective pixel capacity is `(cols, rows * 2)`.
+    target_aspect = src_w / max(1, src_h)
+    canvas_aspect = cols / max(1, rows * 2)
+    if canvas_aspect > target_aspect * 1.30:
+        fit_cols = max(8, min(cols, int(round((rows * 2) * target_aspect * 1.15))))
+        fit_rows = rows
+    elif target_aspect > canvas_aspect * 1.30:
+        fit_cols = cols
+        fit_rows = max(2, min(rows, int(round((cols / max(0.25, target_aspect / 1.15)) / 2))))
+    else:
+        fit_cols, fit_rows = cols, rows
+
+    pad_left = max(0, (cols - fit_cols) // 2)
+    pad_top = max(0, (rows - fit_rows) // 2)
+
     cursor_cell: Optional[Tuple[int, int]] = None
     if cursor_xy is not None:
         ref_w = max(1, int((screen_wh[0] if screen_wh and screen_wh[0] > 0 else src_w) or src_w))
         ref_h = max(1, int((screen_wh[1] if screen_wh and screen_wh[1] > 0 else src_h) or src_h))
-        cx = max(0, min(cols - 1, int(round((cursor_xy[0] / ref_w) * max(1, cols - 1)))))
-        cy = max(0, min(rows - 1, int(round((cursor_xy[1] / ref_h) * max(1, rows - 1)))))
+        cx = pad_left + max(0, min(fit_cols - 1, int(round((cursor_xy[0] / ref_w) * max(1, fit_cols - 1)))))
+        cy = pad_top + max(0, min(fit_rows - 1, int(round((cursor_xy[1] / ref_h) * max(1, fit_rows - 1)))))
         cursor_cell = (cx, cy)
 
     def _sample(sx: int, sy: int) -> Tuple[int, int, int]:
@@ -355,36 +393,55 @@ def render_png_to_canvas(
 
     lines: List[str] = []
     if use_ansi:
-        v_rows = rows * 2
+        v_rows = fit_rows * 2
+        matte_left = f"\x1b[48;2;16;20;28m{' ' * pad_left}{_RESET}" if pad_left > 0 else ""
+        pad_right = max(0, cols - pad_left - fit_cols)
+        matte_right = f"\x1b[48;2;16;20;28m{' ' * pad_right}{_RESET}" if pad_right > 0 else ""
+        blank_row = f"\x1b[48;2;16;20;28m{' ' * cols}{_RESET}"
         for r in range(rows):
-            top_y = int(((r * 2 + 0.5) / v_rows) * src_h)
-            bot_y = int(((r * 2 + 1.5) / v_rows) * src_h)
-            parts: List[str] = []
-            for c in range(cols):
+            if r < pad_top or r >= pad_top + fit_rows:
+                lines.append(blank_row)
+                continue
+            ir = r - pad_top
+            top_y = int(((ir * 2 + 0.5) / v_rows) * src_h)
+            bot_y = int(((ir * 2 + 1.5) / v_rows) * src_h)
+            parts: List[str] = [matte_left] if matte_left else []
+            for ic in range(fit_cols):
+                c = pad_left + ic
                 if cursor_cell == (c, r):
                     parts.append("\x1b[1;97;41m⌖" + _RESET)
                     continue
-                sx = int(((c + 0.5) / cols) * src_w)
+                sx = int(((ic + 0.5) / fit_cols) * src_w)
                 tr, tg, tb = _sample(sx, top_y)
                 br, bg, bb = _sample(sx, bot_y)
                 parts.append(f"\x1b[38;2;{tr};{tg};{tb};48;2;{br};{bg};{bb}m▀")
             parts.append(_RESET)
+            if matte_right:
+                parts.append(matte_right)
             lines.append("".join(parts))
         return lines
 
     ramp_max = len(_LUMA_RAMP) - 1
+    pad_right = max(0, cols - pad_left - fit_cols)
     for r in range(rows):
-        sy = int(((r + 0.5) / rows) * src_h)
-        chars: List[str] = []
-        for c in range(cols):
+        if r < pad_top or r >= pad_top + fit_rows:
+            lines.append(" " * cols)
+            continue
+        ir = r - pad_top
+        sy = int(((ir + 0.5) / fit_rows) * src_h)
+        chars: List[str] = [" " * pad_left] if pad_left > 0 else []
+        for ic in range(fit_cols):
+            c = pad_left + ic
             if cursor_cell == (c, r):
                 chars.append("⌖")
                 continue
-            sx = int(((c + 0.5) / cols) * src_w)
+            sx = int(((ic + 0.5) / fit_cols) * src_w)
             rv, gv, bv = _sample(sx, sy)
             luma = (0.299 * rv + 0.587 * gv + 0.114 * bv) / 255.0
             idx = max(0, min(ramp_max, int(round(luma * ramp_max))))
             chars.append(_LUMA_RAMP[idx])
+        if pad_right > 0:
+            chars.append(" " * pad_right)
         lines.append("".join(chars))
     return lines
 
@@ -644,8 +701,8 @@ def render_gui_preview_panel(
     status = state["status"]
     glyph = _STATUS_GLYPH.get(status, "○")
     action = state["action"].upper()
-    url_short = _clip_line(state["url"], max(8, inner_w - 10))
-    top_label = f"┌─ [●○○] {url_short}"
+    url_short = _clip_line(state["url"], max(8, inner_w - 11))
+    top_label = f"┌─ [●○○] {url_short} "
     top_border = top_label + ("─" * max(0, w - 1 - len(top_label))) + "┐"
     if len(top_border) > w:
         top_border = _clip_line(top_border[:-1], w - 1) + "┐"
@@ -914,6 +971,7 @@ def render_dag_panel(
     active_step_id: Optional[str] = None,
     use_ansi: bool = False,
     max_tree_rows: Optional[int] = None,
+    max_total_rows: Optional[int] = None,
 ) -> List[str]:
     """Render the right-hand (~40%) DAG panel showing route, forks/joins, and current active step."""
     info = analyze_tutorial_dag(tutorial, step_results, active_step_id=active_step_id)
@@ -1009,7 +1067,7 @@ def render_dag_panel(
         expanded.add(sid)
         tree_rows.append((sid, _format_node_line(prefix, connector, sid, is_join_ref=False)))
         kids = children[sid]
-        max_indent = max(6, width // 3)
+        max_indent = min(12, max(6, width // 4))
         next_step = "   " if connector in ("└─ ", "└──") else "│  "
         if connector == "":
             child_prefix = prefix
@@ -1031,8 +1089,19 @@ def render_dag_panel(
         if sid not in expanded:
             _walk(sid, "", "", incoming_from=None)
 
-    lines.extend(_window_tree_rows(tree_rows, focus_sid=current_id, max_rows=max_tree_rows, width=width, use_ansi=use_ansi))
-    lines.append((f"{_DIM}Legend: ✓ok ▶now ⏸human ✗fail ○wait ⑂fork{_RESET}" if use_ansi else "Legend: ✓ok ▶now ⏸human ✗fail ○wait ⑂fork"))
+    effective_tree_rows = max_tree_rows
+    if max_total_rows is not None:
+        budget_from_total = max(2, max_total_rows - len(lines) - 1)
+        effective_tree_rows = budget_from_total if effective_tree_rows is None else min(effective_tree_rows, budget_from_total)
+
+    lines.extend(_window_tree_rows(tree_rows, focus_sid=current_id, max_rows=effective_tree_rows, width=width, use_ansi=use_ansi))
+    legend = f"{_DIM}Legend: ✓ok ▶now ⏸human ✗fail ○wait ⑂fork{_RESET}" if use_ansi else "Legend: ✓ok ▶now ⏸human ✗fail ○wait ⑂fork"
+    if max_total_rows is not None:
+        while len(lines) + 1 > max_total_rows and len(lines) > 2:
+            lines.pop()
+        while len(lines) + 1 < max_total_rows:
+            lines.append("")
+    lines.append(legend)
     return [_pad_right(row, width) for row in lines]
 
 
@@ -1043,6 +1112,7 @@ def render_split_graph_view(
     *,
     active_step_id: Optional[str] = None,
     total_width: Optional[int] = None,
+    total_height: Optional[int] = None,
     graph_ratio: float = 0.40,
     use_ansi: bool = False,
     viewport_height: Optional[int] = None,
@@ -1050,7 +1120,10 @@ def render_split_graph_view(
     show_gui: Optional[bool] = None,
 ) -> str:
     """Compose the split view: left (~60%) logs, right (~40%) DAG (and GUI screen below when GUI is active)."""
-    left_w, right_w, resolved_w = compute_split_widths(total_width=total_width, graph_ratio=graph_ratio)
+    det_cols, det_lines = detect_terminal_size()
+    eff_width = total_width if total_width is not None else det_cols
+    eff_lines = total_height if total_height is not None else det_lines
+    left_w, right_w, resolved_w = compute_split_widths(total_width=eff_width, graph_ratio=graph_ratio)
     right_pct = int(round((right_w / max(1, resolved_w - 3)) * 100))
     left_pct = 100 - right_pct
 
@@ -1059,23 +1132,30 @@ def render_split_graph_view(
 
     if effective_show_gui:
         if viewport_height is not None and viewport_height > 12:
-            body_budget = max(14, viewport_height - 3)
-            gui_height = max(8, min(14, body_budget // 2))
-            dag_budget = max(8, body_budget - gui_height - 1)
-            dag_tree_budget = max(2, dag_budget - 8)
+            body_budget = max(12, viewport_height - 3)
+            gui_height = max(8, (body_budget - 1) // 2)
+            dag_budget = max(7, body_budget - gui_height - 1)
+            dag_lines = render_dag_panel(
+                tutorial,
+                step_results,
+                width=right_w,
+                active_step_id=active_step_id,
+                use_ansi=use_ansi,
+                max_total_rows=dag_budget,
+            )
         else:
             body_budget = None
-            gui_height = 10
-            dag_tree_budget = max(7, min(14, max(len(wrapped_left) - gui_height - 7, 8)))
+            gui_height = max(10, min(26, (eff_lines - 4) // 2))
+            dag_tree_budget = max(7, min(18, max(gui_height, len(wrapped_left) - gui_height - 7)))
+            dag_lines = render_dag_panel(
+                tutorial,
+                step_results,
+                width=right_w,
+                active_step_id=active_step_id,
+                use_ansi=use_ansi,
+                max_tree_rows=dag_tree_budget,
+            )
 
-        dag_lines = render_dag_panel(
-            tutorial,
-            step_results,
-            width=right_w,
-            active_step_id=active_step_id,
-            use_ansi=use_ansi,
-            max_tree_rows=dag_tree_budget,
-        )
         gui_info = extract_gui_screen_state(tutorial, step_results, active_step_id=active_step_id, gui_state=gui_state)
         gui_lines = render_gui_preview_panel(
             tutorial,
@@ -1094,7 +1174,7 @@ def render_split_graph_view(
         right_panel: List[str] = [*dag_lines, gui_rule, *gui_lines]
         right_header_label = f"GRAPH + GUI ({right_pct}%)"
     else:
-        body_budget = max(4, viewport_height - 3) if (viewport_height is not None and viewport_height > 6) else None
+        body_budget = max(6, viewport_height - 3) if (viewport_height is not None and viewport_height > 6) else None
         split_row_idx = -1
         right_panel = render_dag_panel(
             tutorial,
@@ -1102,13 +1182,14 @@ def render_split_graph_view(
             width=right_w,
             active_step_id=active_step_id,
             use_ansi=use_ansi,
+            max_total_rows=body_budget,
         )
         right_header_label = f"GRAPH / ROUTE ({right_pct}%)"
 
     if body_budget is not None:
         if len(wrapped_left) > body_budget:
             wrapped_left = ["… (earlier log lines above)"] + wrapped_left[-(body_budget - 1) :]
-        if not effective_show_gui and len(right_panel) > body_budget:
+        if len(right_panel) > body_budget:
             right_panel = right_panel[: body_budget - 1] + ["…"]
 
     rows: List[str] = []
@@ -1229,6 +1310,9 @@ class SplitGraphLiveRenderer:
         self.last_tutorial: Optional[Dict[str, Any]] = None
         self.last_step_results: Dict[str, Dict[str, Any]] = {}
         self.gui_state: Dict[str, Any] = {"enabled": bool(gui_enabled)}
+        self._prev_sigwinch: Any = None
+        self._sigwinch_installed: bool = False
+        self._painting: bool = False
 
     def _merge_gui_event(self, event: Dict[str, Any]) -> None:
         for key in ("gui_context", "gui_preview"):
@@ -1238,23 +1322,55 @@ class SplitGraphLiveRenderer:
                     if v is not None and v != "":
                         self.gui_state[k] = v
 
+    def _install_sigwinch(self) -> None:
+        if self._sigwinch_installed or not self.is_tty or not hasattr(signal, "SIGWINCH"):
+            return
+        if threading.current_thread() is not threading.main_thread():
+            return
+        try:
+            self._prev_sigwinch = signal.getsignal(signal.SIGWINCH)
+
+            def _on_resize(_signum: int, _frame: Any) -> None:
+                if self.last_tutorial is not None and not self._painting:
+                    self._paint(self.last_tutorial, self.last_step_results)
+
+            signal.signal(signal.SIGWINCH, _on_resize)
+            self._sigwinch_installed = True
+        except (ValueError, OSError):
+            self._sigwinch_installed = False
+
+    def _restore_sigwinch(self) -> None:
+        if not self._sigwinch_installed or not hasattr(signal, "SIGWINCH"):
+            return
+        try:
+            signal.signal(signal.SIGWINCH, self._prev_sigwinch if self._prev_sigwinch is not None else signal.SIG_DFL)
+        except (ValueError, OSError):
+            pass
+        self._sigwinch_installed = False
+        self._prev_sigwinch = None
+
     def _paint(self, tutorial: Dict[str, Any], step_results: Dict[str, Dict[str, Any]]) -> None:
-        term_lines = shutil.get_terminal_size(fallback=(120, 36)).lines
-        frame = render_split_graph_view(
-            tutorial,
-            step_results,
-            self.log_lines,
-            active_step_id=self.active_step_id,
-            total_width=self.total_width,
-            graph_ratio=self.graph_ratio,
-            use_ansi=self.use_ansi,
-            viewport_height=max(14, term_lines - 2) if self.is_tty else None,
-            gui_state=self.gui_state,
-        )
-        self.frames.append(frame)
-        if self.is_tty:
-            self.stream.write("\x1b[2J\x1b[H" + frame + "\n")
-            self.stream.flush()
+        self._painting = True
+        try:
+            term_cols, term_lines = detect_terminal_size(self.stream)
+            frame = render_split_graph_view(
+                tutorial,
+                step_results,
+                self.log_lines,
+                active_step_id=self.active_step_id,
+                total_width=(self.total_width if self.total_width is not None else term_cols),
+                total_height=term_lines,
+                graph_ratio=self.graph_ratio,
+                use_ansi=self.use_ansi,
+                viewport_height=max(12, term_lines - 1) if self.is_tty else None,
+                gui_state=self.gui_state,
+            )
+            self.frames.append(frame)
+            if self.is_tty:
+                self.stream.write("\x1b[2J\x1b[H" + frame + "\n")
+                self.stream.flush()
+        finally:
+            self._painting = False
 
     def handle_event(self, event: Dict[str, Any]) -> None:
         """Process a lifecycle event emitted by `run_tutorial` or `execute_tutorial_uribus`."""
@@ -1267,6 +1383,7 @@ class SplitGraphLiveRenderer:
         self._merge_gui_event(event)
 
         if kind == "run_start":
+            self._install_sigwinch()
             self.log_lines.append(f"== {tut_dict.get('title', tut_dict.get('id', 'tutorial'))} ==")
             self.log_lines.append(f"Run ID: {event.get('run_id', '')} | steps={len(tut_dict.get('steps') or [])}")
             self.active_step_id = None
@@ -1307,6 +1424,7 @@ class SplitGraphLiveRenderer:
 
         if kind == "run_finish":
             self.active_step_id = None
+            self._restore_sigwinch()
             if self.is_tty:
                 self.stream.write("\x1b[2J\x1b[H")
                 self.stream.flush()
