@@ -1,0 +1,102 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-124",
+  "summary": "Add scoped-tab noVNC Twinerd CDP and KVM scenario executor",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-124/**",
+    "src/cotutorial/twinerd_executor.py",
+    "src/cotutorial/models.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/workspace_server.py",
+    "tests/test_twinerd_tab_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "eb9c6a18d98480a2d13228821b8bde5229936733",
+    "targetBranch": "main",
+    "outcome": "Allow Co-Tutorial to run multi-step Chrome CDP and noVNC/KVM desktop scenarios (--executor twinerd and POST /local/run-tab-scenario) strictly scoped to one user-selected browser tab domain with host session transfer and zero secret exposure.",
+    "nonGoals": [
+      "Cross-domain autonomous navigation outside the bound browser tab domain family",
+      "Returning raw cookies, passwords, fill values, or kvm_type text in receipts or API responses"
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 45,
+    "budgets": {
+      "maxImplementationFiles": 9,
+      "maxAffectedComponents": 3,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add a dedicated twinerd_executor module encoding CDP/KVM step actions as twinerd-action JSON, enforcing domain-family scope before every CDP/KVM action, wiring into runner/cli/models, and exposing POST /local/run-tab-scenario on Workspace UI.",
+      "components": [
+        {
+          "name": "twinerd-tab-executor",
+          "paths": [
+            "src/cotutorial/twinerd_executor.py",
+            "src/cotutorial/models.py",
+            "src/cotutorial/runner.py"
+          ]
+        },
+        {
+          "name": "twinerd-tab-cli-and-workspace",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "src/cotutorial/workspace_server.py",
+            "tests/test_twinerd_tab_executor.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add --executor twinerd and scoped tab binding flags to cotutorial run / registry run / registry save",
+        "Add POST /local/run-tab-scenario and scoped scenario controls to Twinerd Workspace"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "multi-state",
+        "states": [
+          "loading",
+          "empty",
+          "error",
+          "success"
+        ],
+        "evidence": [
+          "tests/test_twinerd_tab_executor.py::test_workspace_server_run_tab_scenario"
+        ]
+      },
+      "rollback": "Revert ticket-124 branch; existing standard, shell, and remote executors stay untouched."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=src pytest tests/test_twinerd_tab_executor.py tests/test_browser_tab_picker.py tests/test_tab_share.py -q"
+        ],
+        "evidence": "Unit and integration tests verify domain-family gating, paired KVM control locks, secret redaction, CLI, and workspace endpoint."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "All governance gates pass on ticket-124."
+      }
+    ]
+  }
+}

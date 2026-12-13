@@ -60,7 +60,7 @@ def _registry_command_actions(item: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _registry_kind(item: Dict[str, Any]) -> str:
-    """A step that declares a command but no kind must run, not be read as a probe.
+    """A step that declares a command or actions must run, not be read as a probe.
 
     Defaulting such a step to `read` sent it to the probe engine, where a missing probe
     reports "No automated probe configured" and the step looked passed without running.
@@ -68,7 +68,8 @@ def _registry_kind(item: Dict[str, Any]) -> str:
     """
     if str(item.get("actor") or "machine") == "human":
         return "manual"
-    return "write" if _registry_command_actions(item) else "read"
+    has_actions = isinstance(item.get("actions"), list) and len(item["actions"]) > 0
+    return "write" if (has_actions or _registry_command_actions(item)) else "read"
 
 
 @dataclass

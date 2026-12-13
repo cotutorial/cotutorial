@@ -876,6 +876,18 @@ def run_tutorial(
     probe_overrides: tuple[str, ...] = (),
     use_llm: bool = True,
     command_timeout: int = DEFAULT_SHELL_COMMAND_TIMEOUT,
+    tab_url: Optional[str] = None,
+    tab_index: Optional[int] = None,
+    browser: str = "auto",
+    novnc_url: Optional[str] = None,
+    transfer_session: bool = True,
+    vm: str = "default",
+    connector: str = "twinerd",
+    cdp_port: int = 0,
+    twinerd_session: Optional[Any] = None,
+    cdp_runner: Optional[Any] = None,
+    kvm_executor: Optional[Any] = None,
+    tab_focus_verifier: Optional[Any] = None,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
@@ -944,7 +956,14 @@ def run_tutorial(
             if step.requires_grant and not grant_receipt:
                 links.append(build_tellmesh_permission_url(f"proc://cotutorial/step/{tut.id}/{step.id}/v1", effect="exec", reason=step.title))
                 msg = "Mutating step requires --yes and TellMesh grant receipt."
-            step_results[sid] = {"status": "awaiting_human", "message": msg, "bang_links": links, "bang_commands": step.bang_commands}
+            from cotutorial.twinerd_executor import redact_twinerd_action_command
+
+            step_results[sid] = {
+                "status": "awaiting_human",
+                "message": msg,
+                "bang_links": links,
+                "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
+            }
             continue
         if step.requires_grant:
             if not grant_receipt:
@@ -961,6 +980,55 @@ def run_tutorial(
                 global_allowed=global_allowed,
                 per_step=per_step_allowed,
                 command_timeout=command_timeout,
+            )
+            continue
+        if executor == "twinerd":
+            from cotutorial.twinerd_executor import (
+                bind_scoped_tab_session,
+                execute_twinerd_step,
+                infer_tutorial_tab_url,
+            )
+
+            if twinerd_session is None:
+                eff_tab_url = tab_url or (infer_tutorial_tab_url(tut.steps) if tab_index is None else None)
+                if not eff_tab_url and tab_index is None:
+                    from cotutorial.twinerd_executor import redact_twinerd_action_command
+
+                    step_results[sid] = {
+                        "status": "awaiting_human",
+                        "executor": "twinerd",
+                        "message": "Scoped Twinerd execution requires --tab-url URL or --tab N (or a scoped navigate URL in the tutorial).",
+                        "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
+                    }
+                    continue
+                try:
+                    twinerd_session = bind_scoped_tab_session(
+                        tab_url=eff_tab_url,
+                        tab_index=tab_index,
+                        browser=browser,
+                        vm=vm,
+                        novnc_url=novnc_url,
+                        cdp_port=cdp_port,
+                        transfer_session=transfer_session,
+                        connector=connector,
+                    )
+                except Exception as exc:
+                    step_results[sid] = {
+                        "status": "failed",
+                        "executor": "twinerd",
+                        "error": type(exc).__name__,
+                        "message": f"Failed to bind scoped Twinerd browser tab: {redact_secrets(str(exc))}",
+                    }
+                    continue
+            step_results[sid] = execute_twinerd_step(
+                step,
+                session=twinerd_session,
+                global_allowed=global_allowed,
+                per_step=per_step_allowed,
+                command_timeout=command_timeout,
+                cdp_runner=cdp_runner,
+                kvm_executor=kvm_executor,
+                tab_focus_verifier=tab_focus_verifier,
             )
             continue
         step_results[sid] = {"status": "passed", "message": "Authorized mutating step plan ready."}
@@ -1004,7 +1072,21 @@ def run_tutorial(
                 allow_shell_probes=allow_shell_probes,
                 executor=executor,
                 allowed_commands=allowed_commands,
+                probe_overrides=probe_overrides,
                 use_llm=use_llm,
+                command_timeout=command_timeout,
+                tab_url=tab_url,
+                tab_index=tab_index,
+                browser=browser,
+                novnc_url=novnc_url,
+                transfer_session=transfer_session,
+                vm=vm,
+                connector=connector,
+                cdp_port=cdp_port,
+                twinerd_session=twinerd_session,
+                cdp_runner=cdp_runner,
+                kvm_executor=kvm_executor,
+                tab_focus_verifier=tab_focus_verifier,
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)
@@ -1059,7 +1141,9 @@ def _observed_output_lines(tut: Tutorial, run: TutorialRun) -> List[str]:
 
 
 def format_run_report(tut: Tutorial, run: TutorialRun) -> str:
-    text = render_terminal_view(tut.to_dict(), run.step_results)
+    from cotutorial.twinerd_executor import sanitize_tutorial_dict_for_display
+
+    text = render_terminal_view(sanitize_tutorial_dict_for_display(tut.to_dict()), run.step_results)
     lines = [text, *_observed_output_lines(tut, run),
              f"Run ID: {run.run_id} | Plan SHA-256: {run.plan_hash}"]
     if run.overall_status == "awaiting_human":
