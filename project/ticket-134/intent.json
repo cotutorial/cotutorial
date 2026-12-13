@@ -1,0 +1,80 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-134",
+  "summary": "Delegate graph_view and screen_ocr to standalone twinerd-tui package",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-134/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/graph_view.py",
+    "src/cotutorial/screen_ocr.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "7664a7818283ed3cfebd56474205f460285dfc06",
+    "targetBranch": "main",
+    "outcome": "Replace cotutorial/screen_ocr.py and cotutorial/graph_view.py with thin REUSE-011 compatibility facades (<= 150 lines each) delegating to standalone twinerd-tui with 100% test parity.",
+    "nonGoals": [
+      "Modify cotutorial/pyproject.toml or existing tests"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep cotutorial public symbols stable while delegating rendering, OCR, CDP capture, and live split renderer to twinerd_tui resolved dynamically via _ensure_twinerd_tui().",
+      "components": [
+        {
+          "name": "screen-ocr-facade",
+          "paths": [
+            "src/cotutorial/screen_ocr.py"
+          ]
+        },
+        {
+          "name": "graph-view-facade",
+          "paths": [
+            "src/cotutorial/graph_view.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Restore previous monolith modules in cotutorial."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest tests/test_screen_ocr.py tests/test_graph_view.py -q",
+          "pytest -q",
+          "./project/governance-check.sh --actor agent --base origin/main --head HEAD"
+        ],
+        "evidence": "Unmodified test_screen_ocr and test_graph_view pass alongside the full 287-test cotutorial suite and GOV-PASS."
+      }
+    ]
+  }
+}
