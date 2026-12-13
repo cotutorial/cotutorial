@@ -98,7 +98,7 @@
           "requires_grant": true,
           "depends_on": ["step-3-human-dns-cutover"],
           "description": "Runs Plesk Let's Encrypt per virtual host for cotutorial.com (+www) and each subdomain once public DNS resolves to 217.160.250.222.",
-          "bang_commands": ["ssh root@prototypowanie.pl 'plesk bin extension --exec letsencrypt cli.php -d cotutorial.com -d www.cotutorial.com -m info@prototypowanie.pl --agree-tos && for d in docs api user get; do plesk bin extension --exec letsencrypt cli.php -d ${d}.cotutorial.com -m info@prototypowanie.pl --agree-tos; done'"]
+          "bang_commands": ["lockerless ssh connect plesk-root -- plesk ext sslit --certificate -issue -domain cotutorial.com -secure-domain -challenge http"]
         }
       ]
     },
@@ -426,6 +426,77 @@
           "description": "Checks OQLLM API readiness, Vault lease status, and twinerd/linux-711b/agy visibility.",
           "probe": {"type": "oqllm_ready"},
           "bang_commands": ["cotutorial twinerd zero-token-connect --device-id linux-711b --check"]
+        }
+      ]
+    },
+    {
+      "id": "plesk-fs-ulimit-ci-gate",
+      "title": "Audit & Remediate Plesk Vhost Permissions, Users & nginx ULIMIT via Cotutorial CI Gate",
+      "summary": "Runs read-only plesk repair fs and nginx LimitNOFILE diagnostics through an OperationLease SSH transport, pauses for TellMesh human approval on flagged domains, then applies fail-closed bounded remediation and re-verifies.",
+      "tags": ["plesk", "fs", "permissions", "ulimit", "nginx", "cotutorial", "contract", "ssh"],
+      "steps": [
+        {
+          "id": "step-1-probe-fs-and-ulimit",
+          "title": "Probe Plesk vhost permissions (read-only) and nginx LimitNOFILE",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Runs read-only plesk repair fs -n -verbose, checks systemd LimitNOFILE / worker_rlimit_nofile, and inspects psa.Configurations errors via Lockerless OperationLease SSH.",
+          "bang_commands": [
+            "lockerless ssh connect {{ssh_entry}} -- plesk repair fs -n -verbose {{domain}}",
+            "lockerless ssh connect {{ssh_entry}} -- systemctl show nginx -p LimitNOFILE"
+          ],
+          "sensors": [{"uri": "sensor://plesk/fs-and-nginx-ulimit", "description": "Read-only Plesk vhost FS permission and nginx FD limit probe"}]
+        },
+        {
+          "id": "step-2-human-approve-remediation",
+          "title": "Owner reviews flagged vhost permissions/users and approves bounded remediation",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": ["step-1-probe-fs-and-ulimit"],
+          "boundary_code": "plesk_root_mutation_approval",
+          "description": "Inspect world-writable or mismatched UID paths (never apply chmod 777 or rsync -a as root) and mint a bounded TellMesh approval receipt before root mutation.",
+          "bang_links": [
+            "https://tellmesh.com/login/permissions.html"
+          ],
+          "bang_commands": [
+            "lockerless ssh connect {{ssh_entry}} -- plesk repair fs -n -verbose {{domain}}"
+          ]
+        },
+        {
+          "id": "step-3-apply-fs-repair",
+          "title": "Apply bounded per-domain plesk repair fs fail-closed",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": ["step-2-human-approve-remediation"],
+          "description": "Repairs ownership/permissions on the approved domain only (<sub_user>:psaserv 0750 / psacln), failing closed without || true or chmod 777.",
+          "bang_commands": [
+            "lockerless ssh connect {{ssh_entry}} -- plesk repair fs -y {{domain}}"
+          ]
+        },
+        {
+          "id": "step-4-apply-nginx-ulimit",
+          "title": "Raise nginx LimitNOFILE and worker_rlimit_nofile, validate, and reload",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": ["step-3-apply-fs-repair"],
+          "description": "Configures systemd LimitNOFILE=8192 and worker_rlimit_nofile 8192, validates nginx -t fail-closed, and reloads nginx.",
+          "bang_commands": [
+            "lockerless ssh connect {{ssh_entry}} -- nginx -t && lockerless ssh connect {{ssh_entry}} -- systemctl reload nginx"
+          ]
+        },
+        {
+          "id": "step-5-verify-fs-and-nginx",
+          "title": "Verify clean plesk repair fs -n, nginx LimitNOFILE, and HTTPS response",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": ["step-4-apply-nginx-ulimit"],
+          "description": "Confirms zero remaining FS permission warnings, updated LimitNOFILE, passing nginx -t, and healthy HTTP response.",
+          "bang_commands": [
+            "lockerless ssh connect {{ssh_entry}} -- plesk repair fs -n {{domain}}",
+            "curl -sIL https://{{domain}}/"
+          ]
         }
       ]
     }

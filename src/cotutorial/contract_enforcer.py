@@ -121,6 +121,77 @@ def _matches_any(uri: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatchcase(uri, pat) or fnmatch.fnmatchcase(low_uri, pat.lower()) for pat in patterns)
 
 
+_UNSAFE_SSH_FLAGS_RE = re.compile(
+    r"(StrictHostKeyChecking\s*=\s*no\b|UserKnownHostsFile\s*=\s*/dev/null\b|\bsshpass\b)",
+    re.IGNORECASE,
+)
+_DIRECT_SSH_RE = re.compile(r"(?<![-/])\b(?:ssh|scp|sftp)\b(?![-/])")
+_UNSAFE_CHMOD_RE = re.compile(
+    r"\bchmod\b[^\n;&|]*(?:\b0?[0-7]{2}[2367]\b|\b[ao]\+[rwxX]*w|\ba=rwx\b)",
+    re.IGNORECASE,
+)
+_UNSAFE_CHOWN_VHOST_RE = re.compile(
+    r"\bchown\b[^\n;&|]*(?:\b(?:root|www-data)(?::[A-Za-z0-9._-]+)?\b[^\n;&|]*/var/www/vhosts/|/var/www/vhosts/[^\n;&|]*\b(?:root|www-data)\b)",
+    re.IGNORECASE,
+)
+_RSYNC_OWNER_FLAGS_RE = re.compile(
+    r"(?:^|\s)(?:-[A-Za-z]*[aogp][A-Za-z]*|--archive|--owner|--group|--perms)(?=\s|$)"
+)
+_UNSAFE_PLESK_REPAIR_RE = re.compile(
+    r"\b(?:plesk\s+repair|httpdmng|nginx-config)\b(?:[^\n;&]|&\d+|&>)*\|\|\s*true\b",
+    re.IGNORECASE,
+)
+
+
+def inspect_transport_and_fs_command(
+    command: str,
+    *,
+    require_operation_lease: bool = False,
+) -> Optional[Tuple[str, str]]:
+    """Fail-closed CI-like gate inspecting shell/action commands for unsafe SSH transport or host FS patterns."""
+    cmd = str(command or "").strip()
+    if not cmd:
+        return None
+    if _UNSAFE_SSH_FLAGS_RE.search(cmd):
+        return (
+            "CONTRACT_UNSAFE_SSH_TRANSPORT",
+            "command uses disabled host-key checking or sshpass",
+        )
+    if require_operation_lease:
+        for m in _DIRECT_SSH_RE.finditer(cmd):
+            prefix = cmd[: m.start()]
+            if not re.search(r"\blockerless\s+$", prefix):
+                return (
+                    "CONTRACT_UNSAFE_SSH_TRANSPORT",
+                    "direct ssh/scp/sftp forbidden when require_operation_lease=true; route through lockerless ssh / Cotutorial OperationLease",
+                )
+    if _UNSAFE_CHMOD_RE.search(cmd):
+        return (
+            "CONTRACT_UNSAFE_FS_PERMISSIONS",
+            "command sets world-writable file/directory permissions",
+        )
+    if _UNSAFE_CHOWN_VHOST_RE.search(cmd):
+        return (
+            "CONTRACT_UNSAFE_FS_PERMISSIONS",
+            "command changes ownership inside /var/www/vhosts/ to root or www-data",
+        )
+    for seg in re.split(r"(?:&&|\|\||[;\n|])", cmd):
+        if re.search(r"\brsync\b", seg) and ("/var/www/vhosts/" in seg or "httpdocs" in seg):
+            if _RSYNC_OWNER_FLAGS_RE.search(seg) and not (
+                "--no-owner" in seg and "--no-group" in seg and "--no-perms" in seg
+            ):
+                return (
+                    "CONTRACT_UNSAFE_FS_PERMISSIONS",
+                    "rsync into Plesk/webroot must pass --no-owner --no-group --no-perms (never -a/-o/-g/-p as root)",
+                )
+    if _UNSAFE_PLESK_REPAIR_RE.search(cmd):
+        return (
+            "CONTRACT_UNSAFE_PLESK_REPAIR",
+            "silencing plesk repair / httpdmng / nginx-config with '|| true' is forbidden",
+        )
+    return None
+
+
 def is_immutable_owner_only_uri(uri: str) -> bool:
     """Return True when URI matches the immutable hardcoded owner-only denylist."""
     return _matches_any(str(uri or ""), IMMUTABLE_FORBIDDEN_URI_PATTERNS)
@@ -561,8 +632,9 @@ class ContractEnforcer:
         require_hmac: bool = True,
         consume: bool = True,
         now: Optional[int] = None,
+        command: str = "",
     ) -> ContractStepDecision:
-        """Evaluate one operation against all 8 fail-closed CONTRACT gates."""
+        """Evaluate one operation against all fail-closed CONTRACT gates."""
         cid = self.mandate["contract_id"]
         eff_norm = str(effect or "read").strip().lower()
         eff_actor = str(actor or "").strip()
@@ -584,6 +656,13 @@ class ContractEnforcer:
         # Gate 1: Immutable owner-only boundary FIRST (cannot be approved even with receipt)
         if is_immutable_owner_only_uri(uri):
             return fail("CONTRACT_IMMUTABLE_FORBIDDEN", f"immutable owner-only URI forbidden: {uri!r}")
+
+        # Gate 1b: Deterministic SSH transport & host filesystem policy check
+        if command:
+            require_lease = bool(self.mandate.get("credentials", {}).get("require_operation_lease", False))
+            cmd_violation = inspect_transport_and_fs_command(command, require_operation_lease=require_lease)
+            if cmd_violation is not None:
+                return fail(cmd_violation[0], cmd_violation[1])
 
         # Gate 2: Contract status
         if self.status != "active":
@@ -689,12 +768,18 @@ class ContractEnforcer:
             grants_merge_authority=False,
         )
 
-    def _step_operations(self, tut: Tutorial) -> List[Tuple[str, str, str, str, str, str, Tuple[str, ...]]]:
-        ops: List[Tuple[str, str, str, str, str, str, Tuple[str, ...]]] = []
+    def _step_operations_with_commands(
+        self, tut: Tutorial
+    ) -> List[Tuple[str, str, str, str, str, str, Tuple[str, ...], str]]:
+        ops: List[Tuple[str, str, str, str, str, str, Tuple[str, ...], str]] = []
         for step in tut.steps:
             explicit_uri = ""
-            if isinstance(step.probe, Mapping) and step.probe.get("uri"):
-                explicit_uri = str(step.probe["uri"]).strip()
+            probe_cmd = ""
+            if isinstance(step.probe, Mapping):
+                if step.probe.get("uri"):
+                    explicit_uri = str(step.probe["uri"]).strip()
+                if str(step.probe.get("type") or "").strip().lower() == "shell" and step.probe.get("command"):
+                    probe_cmd = str(step.probe.get("command") or "").strip()
             if step.actions:
                 for act in step.actions:
                     if not isinstance(act, Mapping):
@@ -704,17 +789,22 @@ class ContractEnforcer:
                     placement = str(act.get("placement") or "local").strip().lower()
                     risk_class = str(act.get("risk_class") or ("reversible" if step.kind == "write" else "read_only")).strip().lower()
                     cred_refs = tuple(str(c).strip() for c in (act.get("credential_refs") or []) if str(c).strip())
-                    ops.append((step.id, step.actor, uri, effect, placement, risk_class, cred_refs))
+                    payload = act.get("payload") if isinstance(act.get("payload"), Mapping) else {}
+                    act_cmd = str(payload.get("command") or act.get("command") or probe_cmd or "").strip()
+                    ops.append((step.id, step.actor, uri, effect, placement, risk_class, cred_refs, act_cmd))
                 if not any(isinstance(a, Mapping) for a in step.actions):
                     uri = explicit_uri or f"proc://cotutorial/{tut.id}/step/{step.id}"
                     effect = "write" if step.kind == "write" else "read"
-                    ops.append((step.id, step.actor, uri, effect, "local", "read_only", ()))
+                    ops.append((step.id, step.actor, uri, effect, "local", "read_only", (), probe_cmd))
             else:
                 uri = explicit_uri or f"proc://cotutorial/{tut.id}/step/{step.id}"
                 effect = "write" if step.kind == "write" else "read"
                 risk_class = "reversible" if step.kind == "write" else "read_only"
-                ops.append((step.id, step.actor, uri, effect, "local", risk_class, ()))
+                ops.append((step.id, step.actor, uri, effect, "local", risk_class, (), probe_cmd))
         return ops
+
+    def _step_operations(self, tut: Tutorial) -> List[Tuple[str, str, str, str, str, str, Tuple[str, ...]]]:
+        return [op[:7] for op in self._step_operations_with_commands(tut)]
 
     def evaluate_tutorial(
         self,
@@ -731,7 +821,7 @@ class ContractEnforcer:
         decisions: List[Dict[str, Any]] = []
         blocking: Optional[Dict[str, Any]] = None
 
-        for step_id, step_actor, uri, effect, placement, risk_class, cred_refs in self._step_operations(tut):
+        for step_id, step_actor, uri, effect, placement, risk_class, cred_refs, cmd in self._step_operations_with_commands(tut):
             if step_actor == "human":
                 if is_immutable_owner_only_uri(uri):
                     decision = _deny_decision(
@@ -774,6 +864,7 @@ class ContractEnforcer:
                 require_hmac=require_hmac,
                 consume=True,
                 now=now,
+                command=cmd,
             )
             decisions.append(decision.to_dict())
             if not decision.allowed:
@@ -865,6 +956,7 @@ __all__ = [
     "VALID_PLACEMENTS",
     "canonical_mandate_bytes",
     "compute_mandate_digest",
+    "inspect_transport_and_fs_command",
     "is_immutable_owner_only_uri",
     "load_contract_mandate",
     "normalize_contract_mandate",

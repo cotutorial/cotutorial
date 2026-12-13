@@ -20,6 +20,7 @@ from cotutorial.contract_enforcer import (
     ContractEnforcer,
     ContractEnforcerError,
     compute_mandate_digest,
+    inspect_transport_and_fs_command,
     normalize_contract_mandate,
     request_operation_lease,
     resolve_contract_from_uribus,
@@ -546,3 +547,84 @@ def test_cli_run_contract_gate_exit_codes(
     assert rc_imm == 1
     out_imm = json.loads(capsys.readouterr().out)
     assert out_imm["contract_evaluation"]["blocking_step"]["code"] == "CONTRACT_IMMUTABLE_FORBIDDEN"
+
+
+def test_inspect_transport_and_fs_command_blocks_unsafe_and_allows_hardened() -> None:
+    # Unsafe SSH flags always blocked
+    for unsafe in (
+        "ssh -o StrictHostKeyChecking=no user@host id",
+        "scp -o UserKnownHostsFile=/dev/null a b",
+        "sshpass -p pass ssh user@host id",
+    ):
+        v = inspect_transport_and_fs_command(unsafe)
+        assert v is not None and v[0] == "CONTRACT_UNSAFE_SSH_TRANSPORT", unsafe
+
+    # Direct ssh/scp blocked when OperationLease is required; lockerless ssh allowed
+    v_direct = inspect_transport_and_fs_command("ssh root@plesk.example 'plesk repair web -y'", require_operation_lease=True)
+    assert v_direct is not None and v_direct[0] == "CONTRACT_UNSAFE_SSH_TRANSPORT"
+    assert inspect_transport_and_fs_command(
+        "lockerless ssh connect plesk-root -- plesk repair fs -n cybermysz.pl",
+        require_operation_lease=True,
+    ) is None
+
+    # Unsafe FS permissions / ownership / rsync / silenced repair
+    for bad_fs, expected_code in (
+        ("chmod 777 /var/www/vhosts/umami.ifuri.com", "CONTRACT_UNSAFE_FS_PERMISSIONS"),
+        ("chmod -R 0666 storage/", "CONTRACT_UNSAFE_FS_PERMISSIONS"),
+        ("chmod o+w index.php", "CONTRACT_UNSAFE_FS_PERMISSIONS"),
+        ("chown -R root:root /var/www/vhosts/cybermysz.pl/httpdocs", "CONTRACT_UNSAFE_FS_PERMISSIONS"),
+        ("rsync -az /tmp/stage/ root@host:/var/www/vhosts/cybermysz.pl/httpdocs/", "CONTRACT_UNSAFE_FS_PERMISSIONS"),
+        ("plesk repair web cybermysz.pl -y >/dev/null 2>&1 || true", "CONTRACT_UNSAFE_PLESK_REPAIR"),
+    ):
+        res = inspect_transport_and_fs_command(bad_fs)
+        assert res is not None and res[0] == expected_code, (bad_fs, res)
+
+    # Safe hardened FS / rsync commands pass
+    for safe_cmd in (
+        "rsync -rlzt --no-owner --no-group --no-perms --omit-dir-times /stage/ user@host:/var/www/vhosts/cybermysz.pl/httpdocs/",
+        "chmod 0640 /opt/umami/.env",
+        "plesk repair fs -n cybermysz.pl",
+    ):
+        assert inspect_transport_and_fs_command(safe_cmd) is None, safe_cmd
+
+
+def test_contract_enforcer_blocks_unsafe_shell_tutorial_atomically_and_templates_clean() -> None:
+    hmac_key = "transport-gate-" + "hmac-key"
+    mandate = _sample_mandate(max_calls=5)
+    receipt = _signed_receipt_for_mandate(mandate, hmac_key, uri_pattern="proc://*")
+    enforcer = ContractEnforcer(mandate)
+
+    bad_tut = Tutorial.from_dict(
+        {
+            "id": "unsafe-chmod",
+            "title": "Unsafe Host Chmod",
+            "summary": "Attempts chmod 777 inside tutorial shell action",
+            "steps": [
+                {
+                    "id": "step-1",
+                    "title": "World-writable chmod",
+                    "actor": "machine",
+                    "kind": "write",
+                    "actions": [{"uri": "proc://cotutorial/unsafe-chmod/step-1", "effect": "write", "payload": {"command": "chmod 777 /var/www/vhosts/cybermysz.pl/httpdocs"}}],
+                }
+            ],
+        }
+    )
+    ev = enforcer.evaluate_tutorial(
+        bad_tut,
+        actor="agent:cotutorial",
+        receipt_token=receipt,
+        hmac_secret=hmac_key,
+        now=int(mandate["time_window"]["effective"][:4]) * 0 + int(__import__("time").time()),
+    )
+    assert ev["allowed"] is False
+    assert ev["verdict"] == "deny"
+    assert ev["blocking_step"]["code"] == "CONTRACT_UNSAFE_FS_PERMISSIONS"
+    assert ev["calls_used"] == 0
+
+    tpl_path = Path(__file__).resolve().parents[1] / "src" / "cotutorial" / "data" / "builtin-templates.json"
+    tpl_doc = json.loads(tpl_path.read_text(encoding="utf-8"))
+    by_id = {t["id"]: t for t in tpl_doc["templates"]}
+    assert "plesk-fs-ulimit-ci-gate" in by_id
+    assert len(by_id["plesk-fs-ulimit-ci-gate"]["steps"]) == 5
+    assert "ssh root@" not in tpl_path.read_text(encoding="utf-8")

@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-115",
+  "summary": "Enforce CI-like SSH transport and host FS permission gates in ContractEnforcer and add Plesk CI gate template",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-115/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/contract_enforcer.py",
+    "src/cotutorial/data/builtin-templates.json",
+    "tests/test_contract_enforcer.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
