@@ -50,6 +50,10 @@ def _find_repo_root(start: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
+def _global_runs_directory() -> Path:
+    return Path.home() / ".config" / "cotutorial" / "runs"
+
+
 def runs_directory(base: Optional[Path] = None) -> Path:
     custom = os.environ.get("COTUTORIAL_RUNS_DIR")
     if custom:
@@ -57,7 +61,17 @@ def runs_directory(base: Optional[Path] = None) -> Path:
     repo_root = _find_repo_root(base)
     if repo_root is not None:
         return repo_root / ".subactor" / "recovery" / "cotutorial" / "runs"
-    return Path.home() / ".config" / "cotutorial" / "runs"
+    return _global_runs_directory()
+
+
+def _run_search_directories(base: Optional[Path] = None) -> List[Path]:
+    primary = runs_directory(base)
+    dirs: List[Path] = [primary]
+    if not os.environ.get("COTUTORIAL_RUNS_DIR"):
+        global_dir = _global_runs_directory()
+        if primary.resolve() != global_dir.resolve():
+            dirs.append(global_dir)
+    return dirs
 
 
 def save_run(run: TutorialRun, tutorial: Tutorial, base: Optional[Path] = None) -> Path:
@@ -65,14 +79,26 @@ def save_run(run: TutorialRun, tutorial: Tutorial, base: Optional[Path] = None) 
     rdir.mkdir(parents=True, exist_ok=True)
     path = rdir / f"{run.run_id}.json"
     payload = {"schema": "cotutorial.run-state/v1", "saved_at": int(time.time()), "tutorial": tutorial.to_dict(), "run": run.to_dict()}
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    path.write_text(text, encoding="utf-8")
+    if not os.environ.get("COTUTORIAL_RUNS_DIR"):
+        global_path = _global_runs_directory() / f"{run.run_id}.json"
+        if global_path.is_file() and global_path.resolve() != path.resolve():
+            global_path.write_text(text, encoding="utf-8")
     return path
 
 
 def load_run(run_id: str, base: Optional[Path] = None) -> tuple[Tutorial, TutorialRun]:
-    path = runs_directory(base) / f"{run_id}.json"
-    if not path.is_file():
-        raise FileNotFoundError(f"Run state not found: {run_id}")
+    dirs = _run_search_directories(base)
+    path: Optional[Path] = None
+    for candidate_dir in dirs:
+        candidate = candidate_dir / f"{run_id}.json"
+        if candidate.is_file():
+            path = candidate
+            break
+    if path is None:
+        searched = ", ".join(str(d) for d in dirs)
+        raise FileNotFoundError(f"Run state not found: {run_id} (searched: {searched})")
     data = json.loads(path.read_text(encoding="utf-8"))
     tut = Tutorial.from_dict(data["tutorial"])
     rdata = data["run"]
