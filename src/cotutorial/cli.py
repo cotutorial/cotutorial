@@ -166,14 +166,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--emit-uribus", default="", help="Write 5-mode UriBus JSONL output to PATH")
     p_plan.add_argument("--uribus-mode", choices=("template", "plan"), default="template")
     p_plan.add_argument("--to-taskand", action="store_true", help="Export tutorial DAG as taskand v2.2 Blueprint JSON")
-    p_plan.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% waves/logs | 40% DAG route & branches)")
+    p_plan.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% waves/logs | 40%% DAG route & branches)")
     p_plan.add_argument("--json", action="store_true")
 
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
     p_verify.add_argument("target")
     p_verify.add_argument("--var", dest="vars", action="append", default=[], metavar="KEY=VALUE",
                           help="Substitute {{KEY}} template variable (repeatable)")
-    p_verify.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% logs | 40% DAG route & branches)")
+    p_verify.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% DAG route & branches)")
     p_verify.add_argument("--json", action="store_true")
 
     p_run = sub.add_parser("run", help="Execute hybrid machine+human tutorial (optionally inside Twinerd VM)")
@@ -227,7 +227,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
     p_run.add_argument("--save-portal", action="store_true", help="Save executed run to api.cotutorial.com/v1/runs for reuse on user.cotutorial.com")
     p_run.add_argument("--api-base", default=DEFAULT_API_BASE, help="Override cotutorial API base URL")
-    p_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% logs | 40% live DAG route, forks & active step)")
+    p_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% live DAG route, forks & active step)")
+    p_run.add_argument("--gui-mode", dest="gui_mode", choices=("semantic", "ocr", "pixels", "wireframe"), default=None,
+                       help="GUI preview mode inside -g: semantic DOM+OCR (default), ocr, pixels mosaic, or wireframe")
     p_run.add_argument("--json", action="store_true")
 
     p_runs = sub.add_parser("runs", help="List, save, or execute browser scenarios on user.cotutorial.com (/v1/runs)")
@@ -522,7 +524,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--cdp-port", type=int, default=0)
     p_reg_run.add_argument("--save-portal", action="store_true")
     p_reg_run.add_argument("--api-base", default=DEFAULT_API_BASE)
-    p_reg_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60% logs | 40% live DAG route, forks & active step)")
+    p_reg_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% live DAG route, forks & active step)")
+    p_reg_run.add_argument("--gui-mode", dest="gui_mode", choices=("semantic", "ocr", "pixels", "wireframe"), default=None,
+                           help="GUI preview mode inside -g: semantic DOM+OCR (default), ocr, pixels mosaic, or wireframe")
     p_reg_run.add_argument("--json", action="store_true")
 
     p_reg_save = reg_sub.add_parser("save", help="Save a tutorial into PersonAuth user registry")
@@ -612,6 +616,8 @@ def _registry_invocation_hint(target: str, tut, args) -> str:
             extra += " --share-twinerd"
         if getattr(args, "graph", False):
             extra += " -g"
+        if getattr(args, "gui_mode", None):
+            extra += f" --gui-mode {shlex.quote(str(args.gui_mode))}"
         return f"!cotutorial registry run {target} --executor twinerd{extra} --yes"
 
     commands = [entry["command"] for step in tut.steps for entry in _declared_step_commands(step)]
@@ -862,6 +868,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             live_renderer = SplitGraphLiveRenderer(
                 stream=sys.stdout,
                 gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+                gui_mode=getattr(args, "gui_mode", None),
             ) if use_graph else None
             tut, run, uribus_summary = execute_tutorial_uribus(
                 tut_obj,
@@ -910,6 +917,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         live_renderer = SplitGraphLiveRenderer(
             stream=sys.stdout,
             gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+            gui_mode=getattr(args, "gui_mode", None),
         ) if use_graph else None
         if args.vars and not args.resume_run_id:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
@@ -1667,6 +1675,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             live_renderer = SplitGraphLiveRenderer(
                 stream=sys.stdout,
                 gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+                gui_mode=getattr(args, "gui_mode", None),
             ) if use_graph else None
             if args.executor == "uribus":
                 if args.human_step or args.receipt_out or args.allow_shell_probes:
