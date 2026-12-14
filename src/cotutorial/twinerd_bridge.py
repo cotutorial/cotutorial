@@ -7,6 +7,8 @@ import importlib.util
 import json
 import os
 import secrets
+import select
+import time
 import shutil
 import subprocess
 import urllib.parse
@@ -20,6 +22,7 @@ from cotutorial.auth import (
     build_tellmesh_twinerd_connect_url,
     verify_twinerd_grant,
 )
+from cotutorial.mcp_outcome import decode_payload, mcp_outcome
 from cotutorial.models import KvmDemoAction, Tutorial, TutorialRun, TwinerdTarget
 from cotutorial.oqllm_bridge import plan_kvm_demo_actions, resolve_oqllm_base, resolve_oqllm_token
 
@@ -51,6 +54,7 @@ class TwinerdMcpClient:
         self.timeout = timeout
         self._proc: Optional[subprocess.Popen[str]] = None
         self._next_id = 1
+        self._pending = bytearray()
 
     def __enter__(self) -> "TwinerdMcpClient":
         self.connect()
@@ -66,16 +70,21 @@ class TwinerdMcpClient:
             [self.binary],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
             bufsize=1,
         )
-        init = self._rpc(
-            "initialize",
-            {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "cotutorial", "version": "0.2.0"}},
-        )
-        self._notify("notifications/initialized", {})
-        return init
+        self._pending.clear()
+        try:
+            init = self._rpc(
+                "initialize",
+                {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "cotutorial", "version": "0.2.0"}},
+            )
+            self._notify("notifications/initialized", {})
+            return init
+        except BaseException:
+            self.close()
+            raise
 
     def _send(self, payload: Dict[str, Any]) -> None:
         assert self._proc is not None and self._proc.stdin is not None
@@ -90,18 +99,31 @@ class TwinerdMcpClient:
         self._next_id += 1
         self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
         assert self._proc is not None and self._proc.stdout is not None
+        deadline = time.monotonic() + self.timeout
+        fd = self._proc.stdout.fileno()
         while True:
-            line = self._proc.stdout.readline()
-            if not line:
-                stderr = self._proc.stderr.read() if self._proc.stderr else ""
-                raise RuntimeError(f"twinerd-mcp closed stdout unexpectedly: {redact_secrets(stderr[:300])}")
-            line = line.strip()
+            # readline() can block forever on a partial NDJSON frame.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Twinerd MCP response deadline exceeded")
+            if b"\n" not in self._pending:
+                if not select.select([fd], [], [], remaining)[0]:
+                    raise TimeoutError("Twinerd MCP response deadline exceeded")
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    raise RuntimeError("Twinerd MCP closed before sending a response")
+                self._pending.extend(chunk)
+                if len(self._pending) > 32 * 1024 * 1024:
+                    raise ValueError("Twinerd MCP response too large")
+                continue
+            raw, _, self._pending = self._pending.partition(b"\n")
+            line = raw.decode("utf-8").strip()
             if not line.startswith("{"):
                 continue
             msg = json.loads(line)
             if msg.get("id") == req_id:
                 if "error" in msg:
-                    raise RuntimeError(f"twinerd-mcp error: {msg['error']}")
+                    raise RuntimeError("Twinerd MCP request failed")
                 return msg.get("result") or {}
 
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -117,15 +139,13 @@ class TwinerdMcpClient:
                 images.append({"data": str(item["data"]), "mimeType": str(item.get("mimeType") or "image/png")})
             elif item.get("type") == "text" and item.get("text"):
                 texts.append(str(item["text"]))
-        parsed: Any = None
-        if isinstance(sc, dict) and "result" in sc:
-            parsed = sc["result"]
-        elif texts:
-            try:
-                parsed = json.loads(texts[0])
-            except Exception:
-                parsed = texts[0]
-        return {"tool": name, "data": parsed, "texts": texts, "images": images, "isError": bool(result.get("isError"))}
+        parsed = sc.get("result", sc) if isinstance(sc, dict) else sc
+        if parsed is None and texts:
+            parsed = texts[0]
+        return {
+            "tool": name, "data": decode_payload(parsed), "texts": texts, "images": images,
+            "isError": result.get("isError", False), "structuredContent": sc, "content": content,
+        }
 
     def close(self) -> None:
         if self._proc is not None:
@@ -137,9 +157,47 @@ class TwinerdMcpClient:
             except Exception:
                 try:
                     self._proc.kill()
+                    self._proc.wait(timeout=3)
                 except Exception:
                     pass
+            if self._proc.stdout:
+                self._proc.stdout.close()
             self._proc = None
+
+
+def _target_rows(reply: Dict[str, Any]) -> List[Dict[str, Any]]:
+    if mcp_outcome(reply, "targets_list") != "success":
+        raise ValueError("Unconfirmed Twinerd target list")
+    raw = reply.get("data")
+    return raw if isinstance(raw, list) else [raw] if isinstance(raw, dict) else []
+
+
+def _target_id(row: Dict[str, Any]) -> str:
+    ids = [row[k] for k in ("target_id", "id") if k in row]
+    if not ids or not all(isinstance(v, str) and v and v == v.strip() and v == ids[0] for v in ids):
+        return ""
+    return ids[0]
+
+
+def _target_display(row: Dict[str, Any]) -> str:
+    details = row.get("details")
+    nested = details.get("display") if isinstance(details, dict) else None
+    direct = row.get("display")
+    if direct and nested and direct != nested:
+        raise ValueError("Conflicting Twinerd display metadata")
+    return str(direct or nested or "")
+
+
+def _require_target(rows: List[Dict[str, Any]], vm: str, display: Optional[str] = None) -> Dict[str, Any]:
+    # A display number is not unique across devices. A display filter cannot
+    # disambiguate duplicate VM IDs because MCP actions only carry the ID.
+    matches = [row for row in rows if isinstance(row, dict) and vm in (row.get("id"), row.get("target_id"))]
+    if not vm or len(matches) != 1 or _target_id(matches[0]) != vm:
+        raise ValueError("Missing or ambiguous Twinerd target")
+    actual_display = _target_display(matches[0])
+    if display is not None and display != actual_display:
+        raise ValueError("Twinerd target and display do not match")
+    return matches[0]
 
 
 def discover_twinerd_targets(
@@ -172,13 +230,16 @@ def discover_twinerd_targets(
                 uri = str(item.get("operation_uri") or "")
                 svc = str(item.get("novnc_url") or item.get("service_url") or "")
                 if any(k in (kind + uri + svc).lower() for k in ("twinerd", "novnc", "6080", "/vm")):
-                    dev = str(item.get("device_id") or item.get("id") or "twinerd-vm")
+                    dev = str(item.get("device_id") or item.get("id") or "").strip()
+                    if not dev:
+                        continue
                     if svc:
                         seen_urls.add(svc)
                     targets.append(
                         TwinerdTarget(
                             target_id=dev,
                             source="tellmesh-mesh",
+                            display=_target_display(item),
                             novnc_url=svc,
                             operation_uri=uri or f"proc://device/{dev}/twinerd/*",
                         )
@@ -196,27 +257,27 @@ def discover_twinerd_targets(
             if isinstance(h_res.get("data"), dict):
                 mcp_health = h_res["data"]
             t_res = client.call_tool("targets_list")
-            raw_list = t_res.get("data")
-            items = [raw_list] if isinstance(raw_list, dict) else (raw_list if isinstance(raw_list, list) else [])
-            for row in items:
-                if not isinstance(row, dict):
+            for row in _target_rows(t_res):
+                identity = _target_id(row)
+                if not identity:
                     continue
                 url = str(row.get("novnc_url") or "")
                 if url:
                     seen_urls.add(url)
                 targets.append(
                     TwinerdTarget(
-                        target_id=str(row.get("target_id") or "default"),
+                        target_id=identity,
                         source="twinerd-mcp",
-                        display=str(row.get("display") or ":101"),
+                        display=_target_display(row),
                         novnc_url=url,
                         resolution=str(row.get("resolution") or "1024x768"),
-                        operation_uri=f"proc://device/{row.get('target_id') or 'default'}/twinerd/*",
+                        operation_uri=f"proc://device/{identity}/twinerd/*",
                         kasm_available=bool((mcp_health.get("environment") or {}).get("kasm_available")),
                     )
                 )
-        except Exception as exc:
-            mcp_health = {"status": "error", "error": str(exc)}
+        except Exception:
+            targets = [row for row in targets if row.source != "twinerd-mcp"]
+            mcp_health = {"status": "error", "error": "Twinerd inventory unavailable"}
         finally:
             if own_client:
                 client.close()
@@ -224,7 +285,7 @@ def discover_twinerd_targets(
     fallback_novnc = os.environ.get("COTUTORIAL_NOVNC_URL", "").strip()
     if fallback_novnc and fallback_novnc not in seen_urls:
         seen_urls.add(fallback_novnc)
-        targets.append(TwinerdTarget(target_id="env-novnc", source="loopback-novnc", novnc_url=fallback_novnc))
+        targets.append(TwinerdTarget(target_id="env-novnc", source="loopback-novnc", display="", novnc_url=fallback_novnc))
 
     for t in _probe_loopback_novnc_ports(seen_urls=seen_urls):
         targets.append(t)
@@ -257,7 +318,7 @@ def _probe_loopback_novnc_ports(
             with urllib.request.urlopen(req, timeout=0.4) as resp:
                 if int(getattr(resp, "status", 200)) == 200:
                     seen.add(url)
-                    found.append(TwinerdTarget(target_id=f"loopback-{port}", source="loopback-novnc", novnc_url=url))
+                    found.append(TwinerdTarget(target_id=f"loopback-{port}", source="loopback-novnc", display="", novnc_url=url))
         except Exception:
             continue
     return found
@@ -380,8 +441,22 @@ def execute_kvm_route(
         )
     params = dict(action.parameters)
     if action.mcp_tool in ("desktop_notify", "desktop_observe", "app_launch"):
-        params.setdefault("target_id", target_id)
+        if params.get("target_id", target_id) != target_id:
+            raise ValueError("Action target conflicts with selected Twinerd VM")
+        params["target_id"] = target_id
     return mcp_client.call_tool(action.mcp_tool, params)
+
+
+def _check_result(reply: Dict[str, Any], tool: str) -> None:
+    outcome = mcp_outcome(reply, tool)
+    if outcome != "success":
+        raise RuntimeError(f"Twinerd MCP {tool} returned {outcome}")
+
+
+def _confirmed_call(client: TwinerdMcpClient, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+    reply = client.call_tool(tool, arguments)
+    _check_result(reply, tool)
+    return reply
 
 
 def run_twinerd_guide(
@@ -402,30 +477,23 @@ def run_twinerd_guide(
     osd_sent = False
     browser_launched = False
     kasm_staged = False
-    target_meta: Dict[str, Any] = {}
 
     try:
         if own_client:
             client.connect()
+        target_meta = _require_target(_target_rows(client.call_tool("targets_list")), target_id)
         if educational:
-            edu = client.call_tool("educational_session_start", {"lesson_id": tutorial.id, "session_name": f"cotutorial-{tutorial.id}"})
+            edu = _confirmed_call(client, "educational_session_start", {"lesson_id": tutorial.id, "session_name": f"cotutorial-{tutorial.id}"})
             if isinstance(edu.get("data"), dict):
                 session_id = str(edu["data"].get("session_id") or "")
                 novnc_url = str(edu["data"].get("novnc_url") or "")
         elif use_kasm:
-            kasm = client.call_tool("kasm_workspace_create", {"name": f"cotutorial-{tutorial.id}"})
+            kasm = _confirmed_call(client, "kasm_workspace_create", {"name": f"cotutorial-{tutorial.id}"})
             if isinstance(kasm.get("data"), dict):
                 session_id = str(kasm["data"].get("session_id") or "")
                 novnc_url = str(kasm["data"].get("novnc_url") or "")
 
-        t_res = client.call_tool("targets_list")
-        if isinstance(t_res.get("data"), dict):
-            target_meta = t_res["data"]
-            novnc_url = novnc_url or str(target_meta.get("novnc_url") or "")
-        elif isinstance(t_res.get("data"), list) and t_res["data"]:
-            first = next((x for x in t_res["data"] if x.get("target_id") == target_id), t_res["data"][0])
-            target_meta = first
-            novnc_url = novnc_url or str(first.get("novnc_url") or "")
+        novnc_url = novnc_url or str(target_meta.get("novnc_url") or "")
 
         guide_html = render_browser_guide_html(tutorial, current_step_index=0, novnc_url=novnc_url)
         guide_path = _default_guide_dir() / f"{run_id}.html"
@@ -433,22 +501,24 @@ def run_twinerd_guide(
 
         if session_id and use_kasm:
             import base64
-            client.call_tool(
+            _confirmed_call(
+                client,
                 "kasm_stage_file",
                 {"session_id": session_id, "filename": "cotutorial-guide.html", "content_b64": base64.b64encode(guide_html.encode("utf-8")).decode("ascii")},
             )
             kasm_staged = True
 
         first_step = tutorial.steps[0]
-        client.call_tool(
+        _confirmed_call(
+            client,
             "desktop_notify",
             {"target_id": target_id, "title": f"Co-Tutorial: {tutorial.id}", "message": f"Krok 1/{len(tutorial.steps)}: {first_step.title}", "timeout_ms": 6000},
         )
         osd_sent = True
 
         if open_browser:
-            launch_res = client.call_tool("app_launch", {"target_id": target_id, "command": f"xdg-open file://{guide_path}"})
-            browser_launched = not launch_res.get("isError", False)
+            _confirmed_call(client, "app_launch", {"target_id": target_id, "command": f"xdg-open file://{guide_path}"})
+            browser_launched = True
     finally:
         if own_client:
             client.close()
@@ -495,13 +565,10 @@ def run_twinerd_demo(
     try:
         if own_client:
             client.connect()
-        t_res = client.call_tool("targets_list")
-        if isinstance(t_res.get("data"), dict):
-            novnc_url = str(t_res["data"].get("novnc_url") or "")
-        elif isinstance(t_res.get("data"), list) and t_res["data"]:
-            novnc_url = str(t_res["data"][0].get("novnc_url") or "")
+        target = _require_target(_target_rows(client.call_tool("targets_list")), target_id)
+        novnc_url = str(target.get("novnc_url") or "")
 
-        obs = client.call_tool("desktop_observe", {"target_id": target_id})
+        obs = _confirmed_call(client, "desktop_observe", {"target_id": target_id})
         if obs.get("images"):
             frame_b64 = obs["images"][0]["data"]
 
@@ -515,19 +582,22 @@ def run_twinerd_demo(
                 if not grant_receipt:
                     raise PermissionError("Missing TellMesh tmrcpt1. grant receipt for live Twinerd KVM control")
                 verify_twinerd_grant(grant_receipt, device_id=target_id)
-            client.call_tool("control_acquire", {"target_id": target_id, "client_id": "cotutorial-ai-demo", "timeout": 120})
+            _confirmed_call(client, "control_acquire", {"target_id": target_id, "client_id": "cotutorial-ai-demo", "timeout": 120})
             control_held = True
             for act in planned:
                 if act.human_only:
                     paused_step = act.step_id
-                    client.call_tool(
+                    _confirmed_call(
+                        client,
                         "desktop_notify",
                         {"target_id": target_id, "title": "Twoja kolej (Human Boundary)", "message": act.description[:160]},
                     )
                     break
                 res = execute_kvm_route(act, connector=connector, target_id=target_id, mcp_client=client, kvm_executor=kvm_executor)
+                if connector == "twinerd":
+                    _check_result(res, act.mcp_tool)
                 executed.append({"step_id": act.step_id, "kvm_uri": act.kvm_uri, "mcp_tool": act.mcp_tool, "ok": not res.get("isError", False)})
-            client.call_tool("desktop_observe", {"target_id": target_id})
+            _confirmed_call(client, "desktop_observe", {"target_id": target_id})
             status = "awaiting_human" if paused_step else "completed"
         else:
             status = "preview_ready"
@@ -578,30 +648,11 @@ def _resolve_vm_snapshot_dir(vm: str, snapshot_dir: Optional[str] = None) -> Pat
 
 
 def _resolve_vm_target_meta(vm: str, display: Optional[str]) -> tuple[str, str, str]:
-    resolved_display = display or ":101"
-    resolved_novnc_url = ""
-    resolved_cdp_url = ""
-    try:
-        targets = discover_twinerd_targets().get("targets") or []
-    except Exception:
-        targets = []
-    chosen: Optional[Dict[str, Any]] = None
-    for t in targets:
-        if not isinstance(t, dict):
-            continue
-        if str(t.get("target_id") or "") == vm or (display and str(t.get("display") or "") == display):
-            chosen = t
-            break
-    if chosen is None and targets:
-        chosen = targets[0] if isinstance(targets[0], dict) else None
-    if chosen is not None:
-        if not display and chosen.get("display"):
-            resolved_display = str(chosen["display"])
-        if chosen.get("novnc_url"):
-            resolved_novnc_url = str(chosen["novnc_url"])
-        if chosen.get("cdp_url"):
-            resolved_cdp_url = str(chosen["cdp_url"]).rstrip("/")
-    return resolved_display, resolved_novnc_url, resolved_cdp_url
+    chosen = _require_target(discover_twinerd_targets().get("targets") or [], vm, display)
+    return (
+        _target_display(chosen), str(chosen.get("novnc_url") or ""),
+        str(chosen.get("cdp_url") or "").rstrip("/"),
+    )
 
 
 def _resolve_vm_cdp_candidates(
@@ -684,7 +735,11 @@ def launch_vm_browser_with_cdp(
     import time
 
     snap = _resolve_vm_snapshot_dir(vm, snapshot_dir)
-    resolved_display, resolved_novnc_url, target_cdp_url = _resolve_vm_target_meta(vm, display)
+    resolved_display, resolved_novnc_url, target_cdp_url = display or "", "", ""
+    if execute:
+        resolved_display, resolved_novnc_url, target_cdp_url = _resolve_vm_target_meta(vm, display)
+        if not resolved_display:
+            raise ValueError("Twinerd browser requires a verified display")
     eff_host = (cdp_host or os.environ.get("COTUTORIAL_CDP_HOST") or "127.0.0.1").strip() or "127.0.0.1"
     eff_proxy = (cdp_proxy_url or os.environ.get("TWINERD_CDP_PROXY_URL") or "").strip().rstrip("/")
     chrome_bin = _resolve_vm_chrome_binary()
@@ -724,19 +779,11 @@ def launch_vm_browser_with_cdp(
             pass
 
     launched_via = "subprocess"
-    app_launch_error: Optional[str] = None
     if find_twinerd_mcp_bin():
-        try:
-            with TwinerdMcpClient() as client:
-                launch_res = client.call_tool("app_launch", {"command": cmd_str, "target_id": vm})
-                if isinstance(launch_res, dict) and launch_res.get("isError"):
-                    app_launch_error = str(launch_res.get("text") or launch_res.get("data") or "app_launch returned isError=true")
-                else:
-                    launched_via = "twinerd-mcp"
-        except Exception as exc:
-            app_launch_error = str(exc)
-
-    if launched_via == "subprocess":
+        with TwinerdMcpClient() as client:
+            _confirmed_call(client, "app_launch", {"command": cmd_str, "target_id": vm})
+            launched_via = "twinerd-mcp"
+    else:
         env = dict(os.environ)
         env["DISPLAY"] = resolved_display
         subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -793,7 +840,7 @@ def launch_vm_browser_with_cdp(
         "probed_urls": probed_urls,
         "open_targets": open_targets,
         "devtools_active_port": devtools_active_port,
-        "app_launch_error": app_launch_error,
+        "app_launch_error": None,
         "cdp_proxy_tunnel_cmd": f"ssh -N -L {int(cdp_port)}:127.0.0.1:{int(cdp_port)} <vm-host>",
         "fallback_uri": "browser://kvm/page/command/navigate",
         "next_action": (

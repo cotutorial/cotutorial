@@ -26,6 +26,8 @@ class _MockMcpClient:
 
     def call_tool(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         self.calls.append((name, dict(arguments)))
+        if name == "targets_list":
+            return {"data": [{"id": "default"}]}
         if name == "voice_command_dispatch":
             return {"ok": True, "dispatched": True, "utterance": arguments.get("utterance")}
         if name == "digital_twin_voice_test_run":
@@ -176,7 +178,7 @@ def test_mixed_tui_gui_vui_run_and_receipt_verification(monkeypatch, tmp_path: P
     assert run.step_results["step-tui"]["actions"][0]["backend"] == "pty"
     assert run.step_results["step-gui"]["actions"][0]["backend"] == "twinerd_mcp"
     assert run.step_results["step-vui"]["actions"][0]["backend"] == "willmux_dsl"
-    assert mock_mcp.calls == [("desktop_observe", {"target_id": "default"})]
+    assert mock_mcp.calls == [("targets_list", {}), ("desktop_observe", {"target_id": "default"})]
 
     verified = verify_run_receipt(str(receipt_path))
     assert verified["ok"] is True
@@ -220,8 +222,8 @@ def test_gui_willmux_and_vui_twinerd_environments(monkeypatch, tmp_path: Path) -
         surface_mcp_client=mock_mcp,
     )
     assert run.overall_status == "completed"
-    assert [name for name, _ in mock_mcp.calls] == ["kasm_workspace_create", "voice_command_dispatch"]
-    assert mock_mcp.calls[1][1]["target_id"] == "default"
+    assert [name for name, _ in mock_mcp.calls] == ["kasm_workspace_create", "targets_list", "voice_command_dispatch"]
+    assert mock_mcp.calls[2][1]["target_id"] == "default"
 
 
 def test_cli_surfaces_command_outputs_json(capsys) -> None:

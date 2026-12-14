@@ -1,0 +1,34 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-140",
+  "summary": "Stop Twinerd execution on MCP failure or unmatched VM identity",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-140/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/mcp_outcome.py",
+    "src/cotutorial/models.py",
+    "src/cotutorial/recorder.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/surface_executor.py",
+    "src/cotutorial/twinerd_bridge.py",
+    "tests/test_cotutorial.py",
+    "tests/test_oql_bridge.py",
+    "tests/test_surface_executor.py",
+    "tests/test_twinerd_guards.py",
+    "tests/test_uribus_runtime.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
