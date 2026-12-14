@@ -896,11 +896,11 @@ def build_gbnf_grammar(*, federated: bool = True) -> str:
     return (
         'root ::= cli-cmd | action-uri | dsl-call | resource-urn\n'
         'cli-cmd ::= "cotutorial " subcmd\n'
-        'subcmd ::= "generate " arg | "from-oql " arg | "plan " arg | "verify " arg | "run " arg | "runs" opt-arg | "record" opt-arg | "watch" opt-arg | "analyze " arg | "ask " arg | "decide " arg | "templates" | "catalog " catalog-fmt | "mcp" | "doctor" | "login" | "logout" | "whoami" | "twinerd " twcmd\n'
+        'subcmd ::= "generate " arg | "from-oql " arg | "plan " arg | "verify " arg | "run " arg | "runs" opt-arg | "record" opt-arg | "watch" opt-arg | "analyze " arg | "ask " arg | "decide " arg | "templates" | "surfaces" opt-arg | "catalog " catalog-fmt | "mcp" | "doctor" | "login" | "logout" | "whoami" | "twinerd " twcmd\n'
         'catalog-fmt ::= "--format " ("json" | "poa" | "nl-api" | "gbnf" | "a2a" | "mcp" | "json-schema" | "federated")\n'
         'twcmd ::= "status" | "guide " arg | "demo " arg | "clone-browser" opt-arg | "secret-relay" opt-arg | "seal-clipboard" opt-arg | "share-service" opt-arg | "vm-inject" opt-arg | "workspace" opt-arg | "launch-browser" opt-arg\n'
         f'dsl-call ::= ({dsl_ops}) (" " [a-z_]+ "=" [^\\s\\n]+)*\n'
-        f'action-uri ::= {proc_rule} | "vm://twinerd/" [^\\s\\n]+ | "browser://cdp/" [^\\s\\n]+ | "human://handoff/" [^\\s\\n]+\n'
+        f'action-uri ::= {proc_rule} | "vm://twinerd/" [^\\s\\n]+ | "browser://cdp/" [^\\s\\n]+ | "tui://" [^\\s\\n]+ | "gui://" [^\\s\\n]+ | "vui://" [^\\s\\n]+ | "human://handoff/" [^\\s\\n]+\n'
         'resource-urn ::= ("urn:lockerless:secret:" | "urn:heyasa:cotutorial:") [A-Za-z0-9._:-]+\n'
         'opt-arg ::= "" | " " arg\n'
         'arg ::= [^\\n]+\n'
@@ -909,7 +909,7 @@ def build_gbnf_grammar(*, federated: bool = True) -> str:
 
 def build_tutorial_json_schema() -> Dict[str, Any]:
     """Strict JSON Schema (`cotutorial.tutorial/v1`) for OQLLM constrained decoding (`NUL-003`)."""
-    uri_pattern = r"^(vm|browser|kvm|shell|proc|subactor|org|secret|human|sensor|trigger)://[^\s]+$"
+    uri_pattern = r"^(vm|browser|kvm|shell|tui|gui|vui|proc|subactor|org|secret|human|sensor|trigger)://[^\s]+$"
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "cotutorial.tutorial/v1",

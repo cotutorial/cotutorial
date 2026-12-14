@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-138",
+  "summary": "Add tui/gui/vui URI dispatch in UriBus runtime and contract schema parity",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-138/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/contracts.py",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_surface_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
