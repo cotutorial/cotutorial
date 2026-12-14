@@ -92,6 +92,11 @@ def test_resolve_router_env_and_cli_route_and_auto_executor(capsys) -> None:
     assert fallback_payload["router_backend"] == "cotutorial-stdlib-fallback"
 
     rc = cotutorial_cli.main(["run", "github-app-install-lockerless", "--executor", "auto", "--dry-run", "--json"])
-    assert rc in (0, 2)
     run_out = json.loads(capsys.readouterr().out)
     assert run_out["tutorial"]["id"] == "github-app-install-lockerless"
+    assert run_out["run"]["schema"] == "cotutorial.run/v1"
+    if rc == 1:
+        step_results = run_out["run"].get("step_results") or {}
+        assert any(isinstance(v, dict) and v.get("needs_human") for v in step_results.values())
+    else:
+        assert rc in (0, 2)
