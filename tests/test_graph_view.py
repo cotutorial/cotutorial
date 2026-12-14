@@ -731,3 +731,60 @@ def test_color_themes_html_desktop_modes_split_handle_and_cli_flags() -> None:
     parsed_plan = parser.parse_args(["plan", "demo", "-g", "--theme", "bw", "--x-split", "0.60", "--y-split", "0.50"])
     assert parsed_plan.theme == "bw" and parsed_plan.x_split == pytest.approx(0.60)
 
+
+def test_export_ascii_html_snapshot_and_heyasa_state_cli_flags(tmp_path) -> None:
+    import json
+    from cotutorial.cli import _build_parser, _main
+    from cotutorial.graph_view import export_ascii_html_snapshot, export_heyasa_workspace_state
+
+    tut = _gui_tutorial_dict()
+    html_out = export_ascii_html_snapshot(
+        tut,
+        out_path=tmp_path / "sub" / "snap.html",
+        theme="high-contrast",
+    )
+    assert html_out.is_file()
+    html_body = html_out.read_text(encoding="utf-8")
+    assert "dn-ascii" in html_body
+    assert "step-" in html_body or tut["title"] in html_body
+
+    state_out = export_heyasa_workspace_state(
+        out_path=tmp_path / "sub" / "heyasa_state.json",
+        preset="twinerd-heyasa",
+        color_mode="bw",
+        x_split=0.58,
+        y_split=0.42,
+    )
+    assert state_out.is_file()
+    state_obj = json.loads(state_out.read_text(encoding="utf-8"))
+    assert state_obj["schema"] == "willcore.workspace-state/v1"
+    assert state_obj["preset"] == "twinerd-heyasa"
+    assert state_obj["color_mode"] == "bw"
+
+    parser = _build_parser()
+    for sub in ("plan", "run"):
+        parsed = parser.parse_args(
+            [sub, "github-app-install-lockerless", "--ascii-html-out", str(html_out), "--heyasa-state-out", str(state_out)]
+        )
+        assert parsed.ascii_html_out == str(html_out)
+        assert parsed.heyasa_state_out == str(state_out)
+
+    cli_html = tmp_path / "cli_plan.html"
+    cli_state = tmp_path / "cli_heyasa.json"
+    rc = _main([
+        "plan",
+        "github-app-install-lockerless",
+        "-g",
+        "--theme",
+        "full-color",
+        "--x-split",
+        "0.58",
+        "--ascii-html-out",
+        str(cli_html),
+        "--heyasa-state-out",
+        str(cli_state),
+    ])
+    assert rc == 0
+    assert cli_html.is_file() and "dn-ascii" in cli_html.read_text(encoding="utf-8")
+    assert cli_state.is_file() and json.loads(cli_state.read_text(encoding="utf-8"))["schema"] == "willcore.workspace-state/v1"
+

@@ -56,6 +56,8 @@ from cotutorial.portal_sync import (
 )
 from cotutorial.graph_view import (
     SplitGraphLiveRenderer,
+    export_ascii_html_snapshot,
+    export_heyasa_workspace_state,
     format_plan_graph,
     format_run_report_graph,
 )
@@ -171,6 +173,10 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="Terminal color theme for -g / TUI output")
     p_plan.add_argument("--x-split", dest="x_split", type=float, default=None, help="Left/right split ratio (0.15-0.85, enables ◉ handle)")
     p_plan.add_argument("--y-split", dest="y_split", type=float, default=0.50, help="Top/bottom right-pane split ratio (0.15-0.85)")
+    p_plan.add_argument("--ascii-html-out", dest="ascii_html_out", default=None, metavar="PATH",
+                        help="Export interactive HTML/CSS ASCII web browser snapshot to PATH")
+    p_plan.add_argument("--heyasa-state-out", dest="heyasa_state_out", default=None, metavar="PATH",
+                        help="Export willcore.workspace-state/v1 JSON for Heyasa shellmux --state-file")
     p_plan.add_argument("--json", action="store_true")
 
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
@@ -248,6 +254,10 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Terminal color theme for -g / GUI screen output")
     p_run.add_argument("--x-split", dest="x_split", type=float, default=None, help="Left/right split ratio (0.15-0.85, enables ◉ handle)")
     p_run.add_argument("--y-split", dest="y_split", type=float, default=0.50, help="Top/bottom right-pane split ratio (0.15-0.85)")
+    p_run.add_argument("--ascii-html-out", dest="ascii_html_out", default=None, metavar="PATH",
+                       help="Export interactive HTML/CSS ASCII web browser snapshot to PATH")
+    p_run.add_argument("--heyasa-state-out", dest="heyasa_state_out", default=None, metavar="PATH",
+                       help="Export willcore.workspace-state/v1 JSON for Heyasa shellmux --state-file")
     p_run.add_argument("--json", action="store_true")
 
     p_runs = sub.add_parser("runs", help="List, save, or execute browser scenarios on user.cotutorial.com (/v1/runs)")
@@ -555,6 +565,10 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Terminal color theme for -g / GUI screen output")
     p_reg_run.add_argument("--x-split", dest="x_split", type=float, default=None, help="Left/right split ratio (0.15-0.85, enables ◉ handle)")
     p_reg_run.add_argument("--y-split", dest="y_split", type=float, default=0.50, help="Top/bottom right-pane split ratio (0.15-0.85)")
+    p_reg_run.add_argument("--ascii-html-out", dest="ascii_html_out", default=None, metavar="PATH",
+                           help="Export interactive HTML/CSS ASCII web browser snapshot to PATH")
+    p_reg_run.add_argument("--heyasa-state-out", dest="heyasa_state_out", default=None, metavar="PATH",
+                           help="Export willcore.workspace-state/v1 JSON for Heyasa shellmux --state-file")
     p_reg_run.add_argument("--json", action="store_true")
 
     p_reg_save = reg_sub.add_parser("save", help="Save a tutorial into PersonAuth user registry")
@@ -741,6 +755,39 @@ def _normalize_dash_values(values: Optional[List[str]]) -> Optional[List[str]]:
     return normalized
 
 
+def _emit_tui_exports(
+    args: argparse.Namespace,
+    tut: Any,
+    run: Any = None,
+    *,
+    gui_state: Optional[Dict[str, Any]] = None,
+) -> tuple[List[str], Dict[str, str]]:
+    lines: List[str] = []
+    paths: Dict[str, str] = {}
+    html_out = getattr(args, "ascii_html_out", None)
+    if html_out:
+        written = export_ascii_html_snapshot(
+            tut,
+            run,
+            out_path=html_out,
+            gui_state=gui_state,
+            theme=str(getattr(args, "theme", "full-color") or "full-color"),
+        )
+        paths["ascii_html"] = str(written)
+        lines.append(f"ASCII HTML preview exported: {written}")
+    heyasa_out = getattr(args, "heyasa_state_out", None)
+    if heyasa_out:
+        written = export_heyasa_workspace_state(
+            out_path=heyasa_out,
+            color_mode=str(getattr(args, "theme", "full-color") or "full-color"),
+            x_split=getattr(args, "x_split", None),
+            y_split=float(getattr(args, "y_split", 0.50) or 0.50),
+        )
+        paths["heyasa_state"] = str(written)
+        lines.append(f"Heyasa workspace state exported: {written}")
+    return lines, paths
+
+
 def _main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(_normalize_dash_values(argv))
@@ -805,19 +852,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
         emit_meta = None
         if args.emit_uribus:
             emit_meta = emit_tutorial_uribus_jsonl(tut, Path(args.emit_uribus), mode=args.uribus_mode)
+        export_lines, export_paths = _emit_tui_exports(args, tut)
         if args.json:
             payload = {"tutorial": tut.to_dict(), "waves": waves}
             if emit_meta is not None:
                 payload["uribus_emit"] = emit_meta
+            if export_paths:
+                payload["tui_exports"] = export_paths
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         elif getattr(args, "graph", False):
-            extra = (
-                [f"UriBus JSONL emitted ({emit_meta['mode']}): {emit_meta['path']} ({emit_meta['event_count']} events)"]
-                if emit_meta is not None
-                else None
-            )
+            extra: List[str] = []
+            if emit_meta is not None:
+                extra.append(f"UriBus JSONL emitted ({emit_meta['mode']}): {emit_meta['path']} ({emit_meta['event_count']} events)")
+            extra.extend(export_lines)
             print(format_plan_graph(
-                tut, waves, extra_log_lines=extra,
+                tut, waves, extra_log_lines=(extra or None),
                 color_mode=getattr(args, "theme", "auto"),
                 x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
             ))
@@ -827,6 +876,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(f"  wave {w['wave']}: [{w['actor']:<7}] {w['id']} -> {w['next_state']}")
             if emit_meta is not None:
                 print(f"UriBus JSONL emitted ({emit_meta['mode']}): {emit_meta['path']} ({emit_meta['event_count']} events)")
+            for line in export_lines:
+                print(line)
         return 0
 
     if args.command == "verify":
@@ -933,10 +984,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
                 on_step_event=(live_renderer.handle_event if live_renderer else None),
             )
+            uribus_gui_st = live_renderer.gui_state if live_renderer else None
+            export_lines, export_paths = _emit_tui_exports(args, tut, run, gui_state=uribus_gui_st)
             if args.json:
                 out_obj = {"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}
                 if contract_eval is not None:
                     out_obj["contract_evaluation"] = contract_eval
+                if export_paths:
+                    out_obj["tui_exports"] = export_paths
                 if args.save_portal:
                     out_obj["portal_sync"] = save_executed_run_to_portal(
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
@@ -944,6 +999,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(json.dumps(out_obj, indent=2, ensure_ascii=False))
             elif use_graph:
                 extra_lines = [f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})"]
+                extra_lines.extend(export_lines)
                 if args.save_portal:
                     ps = save_executed_run_to_portal(
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
@@ -951,7 +1007,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     extra_lines.append(f"!{ps['run']['reuse_url']}")
                 print(format_run_report_graph(
                     tut, run, extra_log_lines=extra_lines,
-                    gui_state=(live_renderer.gui_state if live_renderer else None),
+                    gui_state=uribus_gui_st,
                     color_mode=getattr(args, "theme", "auto"),
                     gui_mode=getattr(args, "gui_mode", None),
                     x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
@@ -959,6 +1015,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             else:
                 print(format_run_report(tut, run))
                 print(f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})")
+                for line in export_lines:
+                    print(line)
                 if args.save_portal:
                     ps = save_executed_run_to_portal(
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
@@ -1035,16 +1093,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if args.save_portal
             else None
         )
+        gui_st_for_export = dict(live_renderer.gui_state) if live_renderer else {}
+        export_lines, export_paths = _emit_tui_exports(args, tut, run, gui_state=(gui_st_for_export or None))
         if args.json:
             payload = {"tutorial": tut.to_dict(), "run": run.to_dict(), "twinerd": tw_res}
             if contract_eval is not None:
                 payload["contract_evaluation"] = contract_eval
             if portal_sync_res is not None:
                 payload["portal_sync"] = portal_sync_res
+            if export_paths:
+                payload["tui_exports"] = export_paths
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         elif use_graph:
             extra_lines = [f'note: --cmd entry matched no step and ran nothing: "{entry}"' for entry in _unused_allowlist_entries(tut, args.cmd)]
-            gui_st = dict(live_renderer.gui_state) if live_renderer else {}
+            extra_lines.extend(export_lines)
+            gui_st = gui_st_for_export
             extra_lines.extend(
                 _collect_twinerd_live_links(
                     run,
@@ -1070,6 +1133,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(format_run_report(tut, run))
             for entry in _unused_allowlist_entries(tut, args.cmd):
                 print(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
+            for line in export_lines:
+                print(line)
             for link_line in _collect_twinerd_live_links(
                 run,
                 executor=args.executor,
@@ -1767,17 +1832,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 )
                 if args.save_portal:
                     save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
+                reg_uribus_gui_st = live_renderer.gui_state if live_renderer else None
+                export_lines, export_paths = _emit_tui_exports(args, tut, run, gui_state=reg_uribus_gui_st)
                 if args.json:
-                    print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}, indent=2, ensure_ascii=False))
+                    reg_obj: Dict[str, Any] = {"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}
+                    if export_paths:
+                        reg_obj["tui_exports"] = export_paths
+                    print(json.dumps(reg_obj, indent=2, ensure_ascii=False))
                 elif use_graph:
                     print(format_run_report_graph(
-                        tut, run, gui_state=(live_renderer.gui_state if live_renderer else None),
+                        tut, run, extra_log_lines=(export_lines or None),
+                        gui_state=reg_uribus_gui_st,
                         color_mode=getattr(args, "theme", "auto"),
                         gui_mode=getattr(args, "gui_mode", None),
                         x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
                     ))
                 else:
                     print(format_run_report(tut, run))
+                    for line in export_lines:
+                        print(line)
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
             tut, run = run_tutorial(
                 args.target,
@@ -1812,16 +1885,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
             )
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
+            gui_st = dict(live_renderer.gui_state) if live_renderer else {}
+            export_lines, export_paths = _emit_tui_exports(args, tut, run, gui_state=(gui_st or None))
             if args.json:
-                print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False))
+                reg_payload: Dict[str, Any] = {"tutorial": tut.to_dict(), "run": run.to_dict()}
+                if export_paths:
+                    reg_payload["tui_exports"] = export_paths
+                print(json.dumps(reg_payload, indent=2, ensure_ascii=False))
             elif use_graph:
-                gui_st = dict(live_renderer.gui_state) if live_renderer else {}
                 extra_lines = _collect_twinerd_live_links(
                     run,
                     gui_state=gui_st,
                     executor=args.executor,
                     share_requested=bool(getattr(args, "share_twinerd", False)),
                 )
+                extra_lines.extend(export_lines)
                 if run.overall_status != "completed":
                     extra_lines.append(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
@@ -1834,6 +1912,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 ))
             else:
                 print(format_run_report(tut, run))
+                for line in export_lines:
+                    print(line)
                 for link_line in _collect_twinerd_live_links(
                     run,
                     executor=args.executor,
