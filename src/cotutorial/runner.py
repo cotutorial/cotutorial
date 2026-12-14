@@ -859,6 +859,61 @@ def _parse_probe_overrides(entries: tuple[str, ...]) -> Dict[str, Dict[str, Any]
     return overrides
 
 
+_SURFACE_ENV_FROM_ROUTER: Dict[str, str] = {
+    "logged-in-cdp-tab": "local",
+    "local-wayland-uinput": "local",
+    "local-x11-user": "local",
+    "headless-ci": "local",
+    "docker-novnc": "docker",
+    "remote-ssh-sudo": "ssh",
+}
+
+
+def _normalize_surface_env(env: str, *, executor: str) -> str:
+    """Translate task-router environment presets to surface_executor environments in auto mode."""
+    if executor != "auto":
+        return env
+    norm = str(env or "local").strip().lower()
+    from cotutorial.surface_executor import ENVIRONMENTS as SURFACE_ENVIRONMENTS
+
+    if norm in SURFACE_ENVIRONMENTS:
+        return norm
+    return _SURFACE_ENV_FROM_ROUTER.get(norm, "local")
+
+
+def _build_auto_route_map(
+    tut: Tutorial,
+    *,
+    env: str,
+    tab_url: Optional[str],
+    novnc_url: Optional[str],
+    routed_plan: Optional[Dict[str, Any]] = None,
+) -> tuple[Optional[str], Dict[str, Dict[str, Any]], bool]:
+    """Resolve router env and reuse an already-computed route_tutorial plan when matching."""
+    from cotutorial.task_router import resolve_router_env, route_tutorial
+
+    resolved_router_env = resolve_router_env(env, tab_url=tab_url, novnc_url=novnc_url)
+    plan = (
+        routed_plan
+        if (
+            isinstance(routed_plan, dict)
+            and routed_plan.get("tutorial_id") == tut.id
+            and isinstance(routed_plan.get("decisions"), list)
+        )
+        else route_tutorial(tut, env=resolved_router_env)
+    )
+    step_route_map = {
+        str(dec.get("step_id") or ""): dec
+        for dec in (plan.get("decisions") or [])
+        if isinstance(dec, dict) and dec.get("step_id")
+    }
+    has_twinerd = any(
+        str(d.get("executor") or "") == "twinerd" and not d.get("human_gate_required")
+        for d in step_route_map.values()
+    )
+    return resolved_router_env, step_route_map, has_twinerd
+
+
 def run_tutorial(
     target: str,
     *,
@@ -901,6 +956,7 @@ def run_tutorial(
     env_target: Optional[str] = None,
     surface_mcp_client: Optional[Any] = None,
     surface_runner: Optional[Any] = None,
+    routed_plan: Optional[Dict[str, Any]] = None,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
@@ -947,26 +1003,12 @@ def run_tutorial(
 
     resolved_router_env: Optional[str] = None
     step_route_map: Dict[str, Dict[str, Any]] = {}
+    auto_twinerd_steps = False
     if executor == "auto":
-        from cotutorial.task_router import resolve_router_env, route_tutorial
-
-        resolved_router_env = resolve_router_env(env, tab_url=tab_url, novnc_url=novnc_url)
-        routed_plan = route_tutorial(tut, env=resolved_router_env)
-        step_route_map = {
-            str(dec.get("step_id") or ""): dec
-            for dec in (routed_plan.get("decisions") or [])
-            if isinstance(dec, dict) and dec.get("step_id")
-        }
-    has_twinerd_steps = (
-        executor == "twinerd"
-        or (
-            executor == "auto"
-            and any(
-                str(d.get("executor") or "") == "twinerd" and not d.get("human_gate_required")
-                for d in step_route_map.values()
-            )
+        resolved_router_env, step_route_map, auto_twinerd_steps = _build_auto_route_map(
+            tut, env=env, tab_url=tab_url, novnc_url=novnc_url, routed_plan=routed_plan,
         )
-    )
+    has_twinerd_steps = executor == "twinerd" or auto_twinerd_steps
 
     def _build_gui_context() -> Optional[Dict[str, Any]]:
         if not has_twinerd_steps and twinerd_session is None:
@@ -1180,26 +1222,13 @@ def run_tutorial(
                 step_exec.setdefault("share_error", twinerd_share_error)
             return _annotate_route(step_exec, route_decision)
         if effective_executor == "surface":
-            from cotutorial.surface_executor import ENVIRONMENTS as SURFACE_ENVIRONMENTS, execute_surface_step
-
-            surface_env = env
-            if executor == "auto":
-                norm_surface_env = str(env or "local").strip().lower()
-                if norm_surface_env not in SURFACE_ENVIRONMENTS:
-                    surface_env = {
-                        "logged-in-cdp-tab": "local",
-                        "local-wayland-uinput": "local",
-                        "local-x11-user": "local",
-                        "headless-ci": "local",
-                        "docker-novnc": "docker",
-                        "remote-ssh-sudo": "ssh",
-                    }.get(norm_surface_env, "local")
+            from cotutorial.surface_executor import execute_surface_step
 
             return _annotate_route(
                 execute_surface_step(
                     step,
                     surface=surface,
-                    env=surface_env,
+                    env=_normalize_surface_env(env, executor=executor),
                     env_target=env_target,
                     global_allowed=global_allowed,
                     per_step=per_step_allowed,
@@ -1319,6 +1348,7 @@ def run_tutorial(
                 env_target=env_target,
                 surface_mcp_client=surface_mcp_client,
                 surface_runner=surface_runner,
+                routed_plan=routed_plan,
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)

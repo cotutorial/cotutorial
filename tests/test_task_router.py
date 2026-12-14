@@ -298,3 +298,44 @@ def test_run_tutorial_auto_surface_failure_blocks_auto_human_continuation(tmp_pa
     assert run.step_results["s1-surface-fail"]["status"] == "failed"
     assert (run.step_results.get("s2-human") or {}).get("status") != "completed"
     assert run.overall_status != "completed"
+
+
+def test_cli_auto_executor_routes_tutorial_only_once(tmp_path, monkeypatch, capsys) -> None:
+    import json
+    from cotutorial import task_router
+
+    tut_path = tmp_path / "single-route.json"
+    tut_payload = {
+        "schema": "cotutorial.tutorial/v1",
+        "id": "single-route-auto",
+        "title": "Single route verification",
+        "summary": "Verify CLI --executor auto reuses routed_plan instead of double-routing",
+        "steps": [
+            {
+                "id": "s1-shell",
+                "title": "Echo once",
+                "actor": "machine",
+                "kind": "write",
+                "description": "echo once",
+                "actions": [{"cmd": "echo once"}],
+            }
+        ],
+    }
+    tut_path.write_text(json.dumps(tut_payload), encoding="utf-8")
+
+    orig_route = task_router.route_tutorial
+    calls = 0
+
+    def _counting_route(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig_route(*args, **kwargs)
+
+    monkeypatch.setattr(task_router, "route_tutorial", _counting_route)
+
+    rc = cotutorial_cli.main(["run", str(tut_path), "--executor", "auto", "--yes", "--cmd", "echo once", "--json"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["tutorial"]["id"] == "single-route-auto"
+    assert out["run"]["overall_status"] == "completed"
+    assert calls == 1
