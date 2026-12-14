@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -10,13 +11,30 @@ from typing import Any, Dict, List, Optional
 from cotutorial.models import Tutorial
 
 
+def _is_cotutorial_repo(cand: Path) -> bool:
+    return (cand / "dockuri.json").is_file() and str(_load_json_dict(cand / "dockuri.json").get("app") or "").strip() == "cotutorial"
+
+
 def resolve_cotutorial_root(workspace_root: Optional[Path] = None) -> Path:
-    """Resolve the cotutorial repository root from an explicit path, cwd, or package location."""
-    candidates = [workspace_root, Path.cwd(), Path(__file__).resolve().parents[2]]
-    for cand in candidates:
-        if isinstance(cand, Path) and (cand / "dockuri.json").is_file():
+    """Resolve the cotutorial repository root from an explicit path, env, cwd, source tree, or ~/github."""
+    if isinstance(workspace_root, Path) and (workspace_root / "dockuri.json").is_file():
+        return workspace_root.resolve()
+    env_root = os.environ.get("COTUTORIAL_REPO_ROOT", "").strip()
+    if env_root:
+        cand = Path(env_root).expanduser()
+        if (cand / "dockuri.json").is_file():
             return cand.resolve()
-    return Path(__file__).resolve().parents[2]
+    cwd = Path.cwd()
+    for cand in (cwd, *cwd.parents):
+        if _is_cotutorial_repo(cand):
+            return cand.resolve()
+    pkg_root = Path(__file__).resolve().parents[2]
+    if (pkg_root / "dockuri.json").is_file():
+        return pkg_root.resolve()
+    home_repo = Path.home() / "github" / "cotutorial" / "cotutorial"
+    if _is_cotutorial_repo(home_repo):
+        return home_repo.resolve()
+    return workspace_root.resolve() if isinstance(workspace_root, Path) else pkg_root
 
 
 def _default_github_root(repo_root: Path) -> Path:

@@ -5,8 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from cotutorial import ecosystem_bridge
 from cotutorial.cli import main
-from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures, tutorial_to_taskand_dag
+from cotutorial.ecosystem_bridge import (
+    discover_ecosystem_status,
+    list_dockuri_procedures,
+    resolve_cotutorial_root,
+    tutorial_to_taskand_dag,
+)
 from cotutorial.oqllm_bridge import generate_tutorial
 
 
@@ -45,3 +51,36 @@ def test_plan_to_taskand_dag_export(capsys) -> None:
     cli_dag = json.loads(capsys.readouterr().out)
     assert cli_dag["tutorial_id"] == "tellmesh-lockerless-oqllm-twinerd"
     assert cli_dag["node_count"] == len(tut.steps)
+
+
+def test_resolve_cotutorial_root_from_wheel_install(tmp_path: Path, monkeypatch) -> None:
+    wheel_mod = tmp_path / "venv" / "lib" / "python3.13" / "site-packages" / "cotutorial" / "ecosystem_bridge.py"
+    wheel_mod.parent.mkdir(parents=True)
+    wheel_mod.write_text("# stub\n", encoding="utf-8")
+
+    other_repo = tmp_path / "other-repo"
+    other_repo.mkdir()
+    (other_repo / "dockuri.json").write_text(json.dumps({"app": "other-app", "processes": []}), encoding="utf-8")
+
+    env_repo = tmp_path / "env-cotutorial"
+    env_repo.mkdir()
+    (env_repo / "dockuri.json").write_text(json.dumps({"app": "cotutorial", "processes": [{"uri": "proc://cotutorial/test/v1"}]}), encoding="utf-8")
+
+    home_dir = tmp_path / "home"
+    home_repo = home_dir / "github" / "cotutorial" / "cotutorial"
+    home_repo.mkdir(parents=True)
+    (home_repo / "dockuri.json").write_text(json.dumps({"app": "cotutorial", "processes": [{"uri": "proc://cotutorial/home/v1"}, {"uri": "proc://cotutorial/home/v2"}]}), encoding="utf-8")
+
+    monkeypatch.setattr(ecosystem_bridge, "__file__", str(wheel_mod))
+    monkeypatch.chdir(other_repo)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home_dir))
+
+    monkeypatch.setenv("COTUTORIAL_REPO_ROOT", str(env_repo))
+    assert resolve_cotutorial_root() == env_repo.resolve()
+
+    monkeypatch.delenv("COTUTORIAL_REPO_ROOT", raising=False)
+    assert resolve_cotutorial_root() == home_repo.resolve()
+    st = discover_ecosystem_status()
+    assert st["cotutorial_root"] == str(home_repo.resolve())
+    assert st["dockuri"]["manifest_present"] is True
+    assert st["dockuri"]["procedure_count"] == 2
