@@ -15,19 +15,22 @@ from typing import Any, Dict, List
 import pytest
 
 from cotutorial.cli import main
-from cotutorial.graph_view import (
-    SplitGraphLiveRenderer,
-    _decode_png_rgb,
-    _visible_len,
-    analyze_tutorial_dag,
-    compute_split_widths,
-    detect_terminal_size,
-    is_gui_context,
-    render_dag_panel,
-    render_gui_preview_panel,
-    render_png_to_canvas,
-    render_split_graph_view,
-)
+try:
+    from cotutorial.graph_view import (
+        SplitGraphLiveRenderer,
+        _decode_png_rgb,
+        _visible_len,
+        analyze_tutorial_dag,
+        compute_split_widths,
+        detect_terminal_size,
+        is_gui_context,
+        render_dag_panel,
+        render_gui_preview_panel,
+        render_png_to_canvas,
+        render_split_graph_view,
+    )
+except ImportError as exc:
+    pytest.skip(f"optional twinerd-tui extra unavailable: {exc}", allow_module_level=True)
 from cotutorial.models import Tutorial
 from cotutorial.runner import run_tutorial
 from cotutorial.twinerd_executor import BoundTabSession, TabScopeConfig
