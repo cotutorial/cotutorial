@@ -276,3 +276,45 @@ def test_per_action_env_and_env_target_override(monkeypatch, tmp_path: Path) -> 
     )
     assert run.overall_status == "completed"
     assert seen_argvs == [["docker", "exec", "-i", "c1_web", "tmux", "capture-pane", "-p"]]
+
+
+def test_mcp_contract_exposes_and_dispatches_surface_tools(monkeypatch, tmp_path: Path) -> None:
+    import json
+    from cotutorial.oqllm_bridge import get_template
+
+    monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
+
+    listed = runner.handle_jsonrpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert listed is not None
+    tool_names = {t["name"] for t in listed["result"]["tools"]}
+    assert {"cotutorial_surfaces", "cotutorial_surface_run"} <= tool_names
+
+    disc = runner.handle_jsonrpc(
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "cotutorial_surfaces", "arguments": {"env": "all"}}}
+    )
+    assert disc is not None
+    disc_res = disc["result"]
+    assert disc_res["_meta"]["uri"] == "proc://cotutorial/surfaces/discover/v1"
+    disc_payload = json.loads(disc_res["content"][0]["text"])
+    assert disc_payload["schema"] == "cotutorial.surface-capabilities/v1"
+    assert disc_payload["grants_execution_authority"] is False
+
+    tut = _mixed_tutorial()
+    monkeypatch.setattr(runner, "_resolve_tutorial", lambda *a, **k: tut)
+
+    # Without yes=True, cotutorial_surface_run fails closed on mutating steps
+    paused_resp = runner.handle_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "cotutorial_surface_run", "arguments": {"target": "surface-mixed-demo", "yes": False}},
+        }
+    )
+    assert paused_resp is not None
+    paused_payload = json.loads(paused_resp["result"]["content"][0]["text"])
+    assert paused_payload["run"]["step_results"]["step-tui"]["status"] == "awaiting_human"
+
+    tpl = get_template("multi-surface-tui-gui-vui")
+    assert tpl is not None
+    assert [s["id"] for s in tpl["steps"]] == ["step-tui", "step-gui", "step-vui"]

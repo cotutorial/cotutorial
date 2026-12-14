@@ -1336,6 +1336,25 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Dict[str, Any] | None:
             elif name == "cotutorial_twinerd_status":
                 from cotutorial.twinerd_bridge import discover_twinerd_targets
                 payload = discover_twinerd_targets()
+            elif name == "cotutorial_surfaces":
+                from cotutorial.surface_executor import discover_surfaces
+                payload = discover_surfaces(
+                    env=str(args.get("env") or "all"),
+                    target=str(args.get("target") or "default"),
+                )
+            elif name == "cotutorial_surface_run":
+                env_target_raw = str(args.get("env_target") or "").strip()
+                receipt_raw = str(args.get("receipt_out") or "").strip()
+                tut, run = run_tutorial(
+                    str(args.get("target") or ""),
+                    executor="surface",
+                    surface=str(args.get("surface") or "auto"),
+                    env=str(args.get("env") or "local"),
+                    env_target=env_target_raw or None,
+                    yes=bool(args.get("yes", False)),
+                    receipt_out=receipt_raw or None,
+                )
+                payload = {"tutorial": tut.to_dict(), "run": run.to_dict()}
             elif name == "cotutorial_twinerd_guide":
                 from cotutorial.twinerd_bridge import run_twinerd_guide
                 tut, _ = plan_tutorial(str(args.get("target") or ""))
