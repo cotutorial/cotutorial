@@ -86,6 +86,18 @@
       "kind": "command",
       "effects": ["ui:input", "browser:open"],
       "desc": "Launch cloned Twinerd VM Chrome with --remote-debugging-port and target display/noVNC diagnostics"
+    },
+    {
+      "uri": "proc://cotutorial/surfaces/discover/v1",
+      "kind": "query",
+      "effects": ["fs:read"],
+      "desc": "Discover available TUI, GUI, and VUI surface backends across local, Twinerd, Kasm, willmux, Docker, and SSH (observation-only)"
+    },
+    {
+      "uri": "proc://cotutorial/surfaces/run/v1",
+      "kind": "command",
+      "effects": ["ui:input", "process:exec"],
+      "desc": "Execute a fail-closed Co-Tutorial scenario across TUI, GUI, and VUI surfaces with cryptographic run receipt"
     }
   ]
 }
