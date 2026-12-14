@@ -54,13 +54,13 @@ from cotutorial.portal_sync import (
     save_executed_run_to_portal,
     save_user_registry_tutorial,
 )
-from cotutorial.graph_view import (
-    SplitGraphLiveRenderer,
-    export_ascii_html_snapshot,
-    export_heyasa_workspace_state,
-    format_plan_graph,
-    format_run_report_graph,
-)
+
+
+def _graph_view() -> Any:
+    """Lazy-import optional `twinerd-tui`-backed graph/GUI views only when graph/export flags run."""
+    from cotutorial import graph_view
+
+    return graph_view
 from cotutorial.runner import (
     TutorialNotFoundError,
     format_run_report,
@@ -766,7 +766,7 @@ def _emit_tui_exports(
     paths: Dict[str, str] = {}
     html_out = getattr(args, "ascii_html_out", None)
     if html_out:
-        written = export_ascii_html_snapshot(
+        written = _graph_view().export_ascii_html_snapshot(
             tut,
             run,
             out_path=html_out,
@@ -777,7 +777,7 @@ def _emit_tui_exports(
         lines.append(f"ASCII HTML preview exported: {written}")
     heyasa_out = getattr(args, "heyasa_state_out", None)
     if heyasa_out:
-        written = export_heyasa_workspace_state(
+        written = _graph_view().export_heyasa_workspace_state(
             out_path=heyasa_out,
             color_mode=str(getattr(args, "theme", "full-color") or "full-color"),
             x_split=getattr(args, "x_split", None),
@@ -865,7 +865,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if emit_meta is not None:
                 extra.append(f"UriBus JSONL emitted ({emit_meta['mode']}): {emit_meta['path']} ({emit_meta['event_count']} events)")
             extra.extend(export_lines)
-            print(format_plan_graph(
+            print(_graph_view().format_plan_graph(
                 tut, waves, extra_log_lines=(extra or None),
                 color_mode=getattr(args, "theme", "auto"),
                 x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
@@ -890,7 +890,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.json:
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False))
         elif getattr(args, "graph", False):
-            print(format_run_report_graph(
+            print(_graph_view().format_run_report_graph(
                 tut, run,
                 color_mode=getattr(args, "theme", "auto"),
                 x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
@@ -959,7 +959,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 tut_obj = render_tutorial_vars(tut_obj, parse_var_entries(args.vars))
             log_path = Path(args.uribus_log) if args.uribus_log else (Path.home() / ".config" / "cotutorial" / "runs" / f"{args.resume_run_id or args.target}.uribus.jsonl")
             use_graph = bool(getattr(args, "graph", False) and not args.json)
-            live_renderer = SplitGraphLiveRenderer(
+            live_renderer = _graph_view().SplitGraphLiveRenderer(
                 stream=sys.stdout,
                 gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
                 gui_mode=getattr(args, "gui_mode", None),
@@ -1005,7 +1005,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
                     )
                     extra_lines.append(f"!{ps['run']['reuse_url']}")
-                print(format_run_report_graph(
+                print(_graph_view().format_run_report_graph(
                     tut, run, extra_log_lines=extra_lines,
                     gui_state=uribus_gui_st,
                     color_mode=getattr(args, "theme", "auto"),
@@ -1024,7 +1024,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"!{ps['run']['reuse_url']}")
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         use_graph = bool(getattr(args, "graph", False) and not args.json)
-        live_renderer = SplitGraphLiveRenderer(
+        live_renderer = _graph_view().SplitGraphLiveRenderer(
             stream=sys.stdout,
             gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
             gui_mode=getattr(args, "gui_mode", None),
@@ -1123,7 +1123,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 extra_lines.append(f"Twinerd VM noVNC: !{novnc}")
                 if novnc:
                     gui_st.update({"enabled": True, "novnc_url": novnc})
-            print(format_run_report_graph(
+            print(_graph_view().format_run_report_graph(
                 tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None),
                 color_mode=getattr(args, "theme", "auto"),
                 gui_mode=getattr(args, "gui_mode", None),
@@ -1803,7 +1803,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.reg_command == "run":
             use_graph = bool(getattr(args, "graph", False) and not args.json)
-            live_renderer = SplitGraphLiveRenderer(
+            live_renderer = _graph_view().SplitGraphLiveRenderer(
                 stream=sys.stdout,
                 gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
                 gui_mode=getattr(args, "gui_mode", None),
@@ -1840,7 +1840,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         reg_obj["tui_exports"] = export_paths
                     print(json.dumps(reg_obj, indent=2, ensure_ascii=False))
                 elif use_graph:
-                    print(format_run_report_graph(
+                    print(_graph_view().format_run_report_graph(
                         tut, run, extra_log_lines=(export_lines or None),
                         gui_state=reg_uribus_gui_st,
                         color_mode=getattr(args, "theme", "auto"),
@@ -1904,7 +1904,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     extra_lines.append(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
                     extra_lines.append(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
-                print(format_run_report_graph(
+                print(_graph_view().format_run_report_graph(
                     tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None),
                     color_mode=getattr(args, "theme", "auto"),
                     gui_mode=getattr(args, "gui_mode", None),

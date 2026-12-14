@@ -9,19 +9,22 @@ from unittest.mock import patch
 
 import pytest
 
-from cotutorial.graph_view import _visible_len
-from cotutorial.screen_ocr import (
-    UiElement,
-    _encode_png_rgb,
-    classify_ocr_phrases,
-    extract_ocr_ui_elements,
-    fuse_dom_and_ocr_elements,
-    merge_ocr_word_boxes,
-    normalize_ui_elements,
-    parse_tesseract_tsv,
-    render_semantic_screen,
-    select_tesseract_lang,
-)
+try:
+    from cotutorial.graph_view import _visible_len
+    from cotutorial.screen_ocr import (
+        UiElement,
+        _encode_png_rgb,
+        classify_ocr_phrases,
+        extract_ocr_ui_elements,
+        fuse_dom_and_ocr_elements,
+        merge_ocr_word_boxes,
+        normalize_ui_elements,
+        parse_tesseract_tsv,
+        render_semantic_screen,
+        select_tesseract_lang,
+    )
+except ImportError as exc:
+    pytest.skip(f"optional twinerd-tui extra unavailable: {exc}", allow_module_level=True)
 
 
 def _sample_tsv() -> str:
