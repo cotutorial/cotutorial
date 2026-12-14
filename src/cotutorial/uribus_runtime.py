@@ -254,7 +254,7 @@ def dispatch_uri_action(
     dry_run: bool = False,
     yes: bool = False,
 ) -> Dict[str, Any]:
-    """Dispatch a single step action declared by canonical URI (`vm://`, `browser://`, `shell://`, `secret://`, `human://`)."""
+    """Dispatch a single step action declared by canonical URI (`vm://`, `browser://`, `shell://`, `tui://`, `gui://`, `vui://`, `secret://`, `human://`)."""
     uri_raw = str(action.get("uri") or "").strip()
     payload = dict(action.get("payload") or {})
     parsed = urllib.parse.urlsplit(uri_raw)
@@ -267,6 +267,57 @@ def dispatch_uri_action(
             "status": "awaiting_human",
             "uri": uri_raw,
             "message": f"Human/secret boundary ({uri_raw}) requires Lockerless relay or manual confirmation.",
+        }
+
+    if uri_raw == "proc://cotutorial/surfaces/discover/v1":
+        from cotutorial.surface_executor import discover_surfaces
+
+        info = discover_surfaces(
+            env=str(payload.get("env") or "all"),
+            target=str(payload.get("target") or vm or "default"),
+        )
+        return {
+            "status": "passed",
+            "uri": uri_raw,
+            "result": info,
+            "message": "Discovered TUI/GUI/VUI surface backends (observation-only).",
+        }
+
+    if scheme in {"tui", "gui", "vui"}:
+        from cotutorial.surface_executor import encode_surface_action, execute_surface_step
+
+        env = host or str(payload.get("env") or "local").strip().lower()
+        action_name = path.lstrip("/").split("/", 1)[0] or str(payload.get("action") or "").strip()
+        if not action_name:
+            return {
+                "status": "failed",
+                "uri": uri_raw,
+                "message": f"Missing {scheme}:// action segment in URI.",
+            }
+        if dry_run or not yes:
+            return {
+                "status": "planned",
+                "uri": uri_raw,
+                "result": {"surface": scheme, "env": env, "action": action_name},
+                "message": f"Planned {scheme}://{env}/{action_name} (pass --yes to execute).",
+            }
+        action_obj = {**payload, "action": action_name, "env": env}
+        encoded = encode_surface_action(scheme, action_obj)
+        step = TutorialStep(
+            id="uri-surface-step",
+            title=uri_raw,
+            actor="machine",
+            kind="write",
+            description=uri_raw,
+            bang_commands=[encoded],
+        )
+        env_target = str(payload.get("env_target") or "").strip() or None
+        step_res = execute_surface_step(step, surface=scheme, env=env, env_target=env_target)
+        return {
+            "status": step_res["status"],
+            "uri": uri_raw,
+            "result": step_res,
+            "message": step_res.get("message", ""),
         }
 
     if scheme == "vm" and host == "twinerd":

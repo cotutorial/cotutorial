@@ -318,3 +318,48 @@ def test_mcp_contract_exposes_and_dispatches_surface_tools(monkeypatch, tmp_path
     tpl = get_template("multi-surface-tui-gui-vui")
     assert tpl is not None
     assert [s["id"] for s in tpl["steps"]] == ["step-tui", "step-gui", "step-vui"]
+
+
+def test_uribus_dispatch_and_contracts_support_tui_gui_vui_uris() -> None:
+    import re
+    from cotutorial.contracts import build_gbnf_grammar, build_tutorial_json_schema
+    from cotutorial.uribus_runtime import dispatch_uri_action
+
+    schema_obj = build_tutorial_json_schema()
+    uri_re = schema_obj["properties"]["steps"]["items"]["properties"]["actions"]["items"]["properties"]["uri"]["pattern"]
+    for sample_uri in ("tui://local/pty_run", "gui://twinerd/windows_list", "vui://local/assert_voice_dsl"):
+        assert re.match(uri_re, sample_uri) is not None
+
+    gbnf = build_gbnf_grammar()
+    assert '"tui://"' in gbnf and '"gui://"' in gbnf and '"vui://"' in gbnf
+
+    disc = dispatch_uri_action({"uri": "proc://cotutorial/surfaces/discover/v1"})
+    assert disc["status"] == "passed"
+    assert disc["result"]["schema"] == "cotutorial.surface-capabilities/v1"
+    assert disc["result"]["grants_execution_authority"] is False
+
+    planned_tui = dispatch_uri_action(
+        {"uri": "tui://local/pty_run", "payload": {"argv": [sys.executable, "-c", "print('OK')"]}},
+        yes=False,
+    )
+    assert planned_tui["status"] == "planned"
+    assert planned_tui["result"] == {"surface": "tui", "env": "local", "action": "pty_run"}
+
+    planned_gui = dispatch_uri_action({"uri": "gui://twinerd/windows_list"}, yes=False)
+    assert planned_gui["status"] == "planned"
+    planned_vui = dispatch_uri_action({"uri": "vui://local/assert_voice_dsl"}, yes=False)
+    assert planned_vui["status"] == "planned"
+
+    live_tui = dispatch_uri_action(
+        {
+            "uri": "tui://local/pty_run",
+            "payload": {
+                "argv": [sys.executable, "-c", "val = input('PROMPT> '); print('URI:' + val)"],
+                "inputs": ["uribus-pty"],
+                "expect_text": "URI:uribus-pty",
+            },
+        },
+        yes=True,
+    )
+    assert live_tui["status"] == "passed"
+    assert "URI:uribus-pty" in live_tui["result"]["actions"][0]["screen_text"]
