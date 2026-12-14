@@ -167,6 +167,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--uribus-mode", choices=("template", "plan"), default="template")
     p_plan.add_argument("--to-taskand", action="store_true", help="Export tutorial DAG as taskand v2.2 Blueprint JSON")
     p_plan.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% waves/logs | 40%% DAG route & branches)")
+    p_plan.add_argument("--theme", choices=("auto", "full-color", "256-color", "ansi16", "high-contrast", "bw"), default="auto",
+                        help="Terminal color theme for -g / TUI output")
+    p_plan.add_argument("--x-split", dest="x_split", type=float, default=None, help="Left/right split ratio (0.15-0.85, enables ◉ handle)")
+    p_plan.add_argument("--y-split", dest="y_split", type=float, default=0.50, help="Top/bottom right-pane split ratio (0.15-0.85)")
     p_plan.add_argument("--json", action="store_true")
 
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
@@ -174,6 +178,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--var", dest="vars", action="append", default=[], metavar="KEY=VALUE",
                           help="Substitute {{KEY}} template variable (repeatable)")
     p_verify.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% DAG route & branches)")
+    p_verify.add_argument("--theme", choices=("auto", "full-color", "256-color", "ansi16", "high-contrast", "bw"), default="auto",
+                          help="Terminal color theme for -g / TUI output")
+    p_verify.add_argument("--x-split", dest="x_split", type=float, default=None, help="Left/right split ratio (0.15-0.85, enables ◉ handle)")
+    p_verify.add_argument("--y-split", dest="y_split", type=float, default=0.50, help="Top/bottom right-pane split ratio (0.15-0.85)")
     p_verify.add_argument("--json", action="store_true")
 
     p_run = sub.add_parser("run", help="Execute hybrid machine+human tutorial (optionally inside Twinerd VM)")
@@ -234,8 +242,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--save-portal", action="store_true", help="Save executed run to api.cotutorial.com/v1/runs for reuse on user.cotutorial.com")
     p_run.add_argument("--api-base", default=DEFAULT_API_BASE, help="Override cotutorial API base URL")
     p_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% live DAG route, forks & active step)")
-    p_run.add_argument("--gui-mode", dest="gui_mode", choices=("semantic", "ocr", "pixels", "wireframe"), default=None,
-                       help="GUI preview mode inside -g: semantic DOM+OCR (default), ocr, pixels mosaic, or wireframe")
+    p_run.add_argument("--gui-mode", dest="gui_mode", choices=("auto", "semantic", "ocr", "pixels", "wireframe", "html", "desktop"), default=None,
+                       help="GUI preview mode inside -g: auto/semantic DOM+OCR, html browser, desktop VM, ocr, pixels mosaic, or wireframe")
+    p_run.add_argument("--theme", choices=("auto", "full-color", "256-color", "ansi16", "high-contrast", "bw"), default="auto",
+                       help="Terminal color theme for -g / GUI screen output")
+    p_run.add_argument("--x-split", dest="x_split", type=float, default=None, help="Left/right split ratio (0.15-0.85, enables ◉ handle)")
+    p_run.add_argument("--y-split", dest="y_split", type=float, default=0.50, help="Top/bottom right-pane split ratio (0.15-0.85)")
     p_run.add_argument("--json", action="store_true")
 
     p_runs = sub.add_parser("runs", help="List, save, or execute browser scenarios on user.cotutorial.com (/v1/runs)")
@@ -537,8 +549,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--save-portal", action="store_true")
     p_reg_run.add_argument("--api-base", default=DEFAULT_API_BASE)
     p_reg_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% live DAG route, forks & active step)")
-    p_reg_run.add_argument("--gui-mode", dest="gui_mode", choices=("semantic", "ocr", "pixels", "wireframe"), default=None,
-                           help="GUI preview mode inside -g: semantic DOM+OCR (default), ocr, pixels mosaic, or wireframe")
+    p_reg_run.add_argument("--gui-mode", dest="gui_mode", choices=("auto", "semantic", "ocr", "pixels", "wireframe", "html", "desktop"), default=None,
+                           help="GUI preview mode inside -g: auto/semantic DOM+OCR, html browser, desktop VM, ocr, pixels mosaic, or wireframe")
+    p_reg_run.add_argument("--theme", choices=("auto", "full-color", "256-color", "ansi16", "high-contrast", "bw"), default="auto",
+                           help="Terminal color theme for -g / GUI screen output")
+    p_reg_run.add_argument("--x-split", dest="x_split", type=float, default=None, help="Left/right split ratio (0.15-0.85, enables ◉ handle)")
+    p_reg_run.add_argument("--y-split", dest="y_split", type=float, default=0.50, help="Top/bottom right-pane split ratio (0.15-0.85)")
     p_reg_run.add_argument("--json", action="store_true")
 
     p_reg_save = reg_sub.add_parser("save", help="Save a tutorial into PersonAuth user registry")
@@ -635,6 +651,8 @@ def _registry_invocation_hint(target: str, tut, args) -> str:
             extra += " -g"
         if getattr(args, "gui_mode", None):
             extra += f" --gui-mode {shlex.quote(str(args.gui_mode))}"
+        if getattr(args, "theme", "auto") != "auto":
+            extra += f" --theme {shlex.quote(str(args.theme))}"
         return f"!cotutorial registry run {target} --executor twinerd{extra} --yes"
 
     commands = [entry["command"] for step in tut.steps for entry in _declared_step_commands(step)]
@@ -798,7 +816,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if emit_meta is not None
                 else None
             )
-            print(format_plan_graph(tut, waves, extra_log_lines=extra))
+            print(format_plan_graph(
+                tut, waves, extra_log_lines=extra,
+                color_mode=getattr(args, "theme", "auto"),
+                x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
+            ))
         else:
             print(f"Tutorial: {tut.id} (plan_hash=sha256:{tut.plan_hash})")
             for w in waves:
@@ -817,7 +839,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.json:
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False))
         elif getattr(args, "graph", False):
-            print(format_run_report_graph(tut, run))
+            print(format_run_report_graph(
+                tut, run,
+                color_mode=getattr(args, "theme", "auto"),
+                x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
+            ))
         else:
             print(format_run_report(tut, run))
         return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
@@ -886,6 +912,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 stream=sys.stdout,
                 gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
                 gui_mode=getattr(args, "gui_mode", None),
+                color_mode=getattr(args, "theme", "auto"),
+                x_split=getattr(args, "x_split", None),
+                y_split=getattr(args, "y_split", 0.50),
             ) if use_graph else None
             tut, run, uribus_summary = execute_tutorial_uribus(
                 tut_obj,
@@ -920,7 +949,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
                     )
                     extra_lines.append(f"!{ps['run']['reuse_url']}")
-                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(live_renderer.gui_state if live_renderer else None)))
+                print(format_run_report_graph(
+                    tut, run, extra_log_lines=extra_lines,
+                    gui_state=(live_renderer.gui_state if live_renderer else None),
+                    color_mode=getattr(args, "theme", "auto"),
+                    gui_mode=getattr(args, "gui_mode", None),
+                    x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
+                ))
             else:
                 print(format_run_report(tut, run))
                 print(f"UriBus Log: {uribus_summary['uribus_path']} (accepted={uribus_summary['decision_loop']['accepted']})")
@@ -935,6 +970,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             stream=sys.stdout,
             gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
             gui_mode=getattr(args, "gui_mode", None),
+            color_mode=getattr(args, "theme", "auto"),
+            x_split=getattr(args, "x_split", None),
+            y_split=getattr(args, "y_split", 0.50),
         ) if use_graph else None
         if args.vars and not args.resume_run_id:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
@@ -1022,7 +1060,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 extra_lines.append(f"Twinerd VM noVNC: !{novnc}")
                 if novnc:
                     gui_st.update({"enabled": True, "novnc_url": novnc})
-            print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None)))
+            print(format_run_report_graph(
+                tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None),
+                color_mode=getattr(args, "theme", "auto"),
+                gui_mode=getattr(args, "gui_mode", None),
+                x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
+            ))
         else:
             print(format_run_report(tut, run))
             for entry in _unused_allowlist_entries(tut, args.cmd):
@@ -1699,6 +1742,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 stream=sys.stdout,
                 gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
                 gui_mode=getattr(args, "gui_mode", None),
+                color_mode=getattr(args, "theme", "auto"),
+                x_split=getattr(args, "x_split", None),
+                y_split=getattr(args, "y_split", 0.50),
             ) if use_graph else None
             if args.executor == "uribus":
                 if args.human_step or args.receipt_out or args.allow_shell_probes:
@@ -1724,7 +1770,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if args.json:
                     print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict(), "uribus": uribus_summary}, indent=2, ensure_ascii=False))
                 elif use_graph:
-                    print(format_run_report_graph(tut, run, gui_state=(live_renderer.gui_state if live_renderer else None)))
+                    print(format_run_report_graph(
+                        tut, run, gui_state=(live_renderer.gui_state if live_renderer else None),
+                        color_mode=getattr(args, "theme", "auto"),
+                        gui_mode=getattr(args, "gui_mode", None),
+                        x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
+                    ))
                 else:
                     print(format_run_report(tut, run))
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
@@ -1775,7 +1826,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     extra_lines.append(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
                     extra_lines.append(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
-                print(format_run_report_graph(tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None)))
+                print(format_run_report_graph(
+                    tut, run, extra_log_lines=extra_lines, gui_state=(gui_st or None),
+                    color_mode=getattr(args, "theme", "auto"),
+                    gui_mode=getattr(args, "gui_mode", None),
+                    x_split=getattr(args, "x_split", None), y_split=getattr(args, "y_split", 0.50),
+                ))
             else:
                 print(format_run_report(tut, run))
                 for link_line in _collect_twinerd_live_links(
