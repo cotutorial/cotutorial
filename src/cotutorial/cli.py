@@ -1051,28 +1051,37 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"!{ps['run']['reuse_url']}")
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         eff_executor = str(args.executor or "standard")
+        auto_uses_twinerd = False
         if eff_executor == "auto":
             try:
                 tut_auto = load_run(args.resume_run_id)[0] if args.resume_run_id else plan_tutorial(args.target)[0]
                 if not args.resume_run_id and args.vars:
                     tut_auto = render_tutorial_vars(tut_auto, parse_var_entries(args.vars))
-                eff_executor = select_tutorial_executor(
-                    tut_auto,
-                    env=str(getattr(args, "env", "local") or "local"),
-                    tab_url=getattr(args, "tab_url", None),
-                    novnc_url=getattr(args, "novnc_url", None),
-                )["recommended_executor"]
+                auto_uses_twinerd = (
+                    select_tutorial_executor(
+                        tut_auto,
+                        env=str(getattr(args, "env", "local") or "local"),
+                        tab_url=getattr(args, "tab_url", None),
+                        novnc_url=getattr(args, "novnc_url", None),
+                    )["recommended_executor"]
+                    == "twinerd"
+                )
             except (TutorialNotFoundError, FileNotFoundError, ValueError):
-                eff_executor = "standard"
+                auto_uses_twinerd = False
         use_graph = bool(getattr(args, "graph", False) and not args.json)
         live_renderer = _graph_view().SplitGraphLiveRenderer(
             stream=sys.stdout,
-            gui_enabled=(eff_executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+            gui_enabled=(eff_executor == "twinerd" or auto_uses_twinerd or bool(getattr(args, "twinerd", False))),
             gui_mode=getattr(args, "gui_mode", None),
             color_mode=getattr(args, "theme", "auto"),
             x_split=getattr(args, "x_split", None),
             y_split=getattr(args, "y_split", 0.50),
         ) if use_graph else None
+        run_cdp_port = (
+            args.cdp_port
+            if (eff_executor == "twinerd" or auto_uses_twinerd) and args.cdp_port != 9222
+            else 0
+        )
         if args.vars and not args.resume_run_id:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
             with _rendered_tutorial_file(rendered) as rendered_path:
@@ -1088,7 +1097,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     browser=args.browser, novnc_url=args.novnc_url,
                     transfer_session=not bool(args.no_transfer_session),
                     vm=args.vm, connector=args.connector,
-                    cdp_port=(args.cdp_port if eff_executor == "twinerd" and args.cdp_port != 9222 else 0),
+                    cdp_port=run_cdp_port,
                     on_step_event=(live_renderer.handle_event if live_renderer else None),
                     share_twinerd=bool(getattr(args, "share_twinerd", False)),
                     share_scope=str(getattr(args, "share_scope", "") or ""),
@@ -1111,7 +1120,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 browser=args.browser, novnc_url=args.novnc_url,
                 transfer_session=not bool(args.no_transfer_session),
                 vm=args.vm, connector=args.connector,
-                cdp_port=(args.cdp_port if eff_executor == "twinerd" and args.cdp_port != 9222 else 0),
+                cdp_port=run_cdp_port,
                 on_step_event=(live_renderer.handle_event if live_renderer else None),
                 share_twinerd=bool(getattr(args, "share_twinerd", False)),
                 share_scope=str(getattr(args, "share_scope", "") or ""),
@@ -1844,21 +1853,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.reg_command == "run":
             eff_reg_executor = str(args.executor or "standard")
+            reg_auto_uses_twinerd = False
             if eff_reg_executor == "auto":
                 try:
                     tut_reg_auto = plan_tutorial(args.target)[0]
-                    eff_reg_executor = select_tutorial_executor(
-                        tut_reg_auto,
-                        env=str(getattr(args, "env", "local") or "local"),
-                        tab_url=getattr(args, "tab_url", None),
-                        novnc_url=getattr(args, "novnc_url", None),
-                    )["recommended_executor"]
+                    reg_auto_uses_twinerd = (
+                        select_tutorial_executor(
+                            tut_reg_auto,
+                            env=str(getattr(args, "env", "local") or "local"),
+                            tab_url=getattr(args, "tab_url", None),
+                            novnc_url=getattr(args, "novnc_url", None),
+                        )["recommended_executor"]
+                        == "twinerd"
+                    )
                 except (TutorialNotFoundError, FileNotFoundError, ValueError):
-                    eff_reg_executor = "standard"
+                    reg_auto_uses_twinerd = False
             use_graph = bool(getattr(args, "graph", False) and not args.json)
             live_renderer = _graph_view().SplitGraphLiveRenderer(
                 stream=sys.stdout,
-                gui_enabled=(eff_reg_executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+                gui_enabled=(eff_reg_executor == "twinerd" or reg_auto_uses_twinerd or bool(getattr(args, "twinerd", False))),
                 gui_mode=getattr(args, "gui_mode", None),
                 color_mode=getattr(args, "theme", "auto"),
                 x_split=getattr(args, "x_split", None),
@@ -1926,7 +1939,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 transfer_session=not bool(args.no_transfer_session),
                 vm=args.vm,
                 connector=args.connector,
-                cdp_port=args.cdp_port,
+                cdp_port=(args.cdp_port if (eff_reg_executor == "twinerd" or reg_auto_uses_twinerd) and args.cdp_port != 9222 else 0),
                 on_step_event=(live_renderer.handle_event if live_renderer else None),
                 share_twinerd=bool(getattr(args, "share_twinerd", False)),
                 share_scope=str(getattr(args, "share_scope", "") or ""),

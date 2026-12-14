@@ -100,3 +100,201 @@ def test_resolve_router_env_and_cli_route_and_auto_executor(capsys) -> None:
         assert any(isinstance(v, dict) and v.get("needs_human") for v in step_results.values())
     else:
         assert rc in (0, 2)
+
+
+def test_run_tutorial_auto_dispatches_mixed_shell_twinerd_surface_and_human_gate(tmp_path) -> None:
+    import json
+    from cotutorial import runner
+    from cotutorial.twinerd_executor import BoundTabSession, TabScopeConfig, encode_twinerd_action_command
+
+    tut_path = tmp_path / "mixed-auto.json"
+    tw_cmd = encode_twinerd_action_command({"action": "assert_text", "selector": "body", "contains": "OK"})
+    tut_payload = {
+        "schema": "cotutorial.tutorial/v1",
+        "id": "mixed-auto-dispatch",
+        "title": "Mixed auto dispatch",
+        "summary": "Mix shell, surface, twinerd, and human_gate steps under executor=auto",
+        "steps": [
+            {
+                "id": "s1-shell",
+                "title": "Run shell echo",
+                "actor": "machine",
+                "kind": "write",
+                "description": "echo shell-ok",
+                "actions": [{"cmd": "echo shell-ok"}],
+            },
+            {
+                "id": "s2-surface",
+                "title": "Render ASCII HTML preview",
+                "actor": "machine",
+                "kind": "write",
+                "depends_on": ["s1-shell"],
+                "description": "render ascii html preview",
+                "actions": [{"cmd": 'tui-action {"action":"pty_run","argv":["echo","surface-ok"],"expect_text":"surface-ok"}'}],
+            },
+            {
+                "id": "s3-twinerd",
+                "title": "Submit logged-in portal form",
+                "actor": "machine",
+                "kind": "write",
+                "depends_on": ["s2-surface"],
+                "description": "logged-in portal session form for https://digitname.com/ using password",
+                "actions": [{"cmd": tw_cmd}],
+            },
+            {
+                "id": "s4-captcha",
+                "title": "Complete Cloudflare Turnstile captcha",
+                "actor": "machine",
+                "kind": "write",
+                "depends_on": ["s3-twinerd"],
+                "description": "Complete Cloudflare Turnstile captcha on https://digitname.com/login",
+                "actions": [{"cmd": "echo should-not-run"}],
+            },
+            {
+                "id": "s5-after-captcha",
+                "title": "Post gate step",
+                "actor": "machine",
+                "kind": "write",
+                "depends_on": ["s4-captcha"],
+                "description": "echo after-gate",
+                "actions": [{"cmd": "echo after-gate"}],
+            },
+        ],
+    }
+    tut_path.write_text(json.dumps(tut_payload), encoding="utf-8")
+
+    surface_calls: list[list[str]] = []
+    cdp_calls: list[tuple[str, dict]] = []
+
+    def _fake_surface_runner(argv, timeout):
+        surface_calls.append(list(argv))
+        return 0, "surface-ok", ""
+
+    def _fake_cdp_runner(ws_url, act, **kwargs):
+        cdp_calls.append((ws_url, dict(act)))
+        return {"action": act["action"], "status": "passed", "result": {"matched": True}}
+
+    session = BoundTabSession(
+        scope=TabScopeConfig(bound_url="https://digitname.com/", bound_host="digitname.com", vm="default", connector="twinerd"),
+        display=":99",
+        novnc_url="http://127.0.0.1:6080/vnc.html",
+        cdp_port=9222,
+        target_id="tab-1",
+        ws_url="ws://127.0.0.1:9222/devtools/page/1",
+    )
+
+    _, run = runner.run_tutorial(
+        str(tut_path),
+        yes=True,
+        executor="auto",
+        env="logged-in-cdp-tab",
+        allowed_commands=("echo shell-ok", "echo after-gate"),
+        twinerd_session=session,
+        cdp_runner=_fake_cdp_runner,
+        surface_runner=_fake_surface_runner,
+    )
+
+    assert run.overall_status == "awaiting_human"
+    assert run.step_results["s1-shell"]["status"] == "passed"
+    assert run.step_results["s1-shell"]["executor"] == "shell"
+    assert run.step_results["s2-surface"]["status"] == "passed"
+    assert run.step_results["s2-surface"]["executor"] == "surface"
+    assert "surface-ok" in run.step_results["s2-surface"]["actions"][0]["screen_text"]
+    assert run.step_results["s3-twinerd"]["status"] == "passed"
+    assert run.step_results["s3-twinerd"]["executor"] == "twinerd"
+    assert len(cdp_calls) == 1
+    assert run.step_results["s4-captcha"]["status"] == "awaiting_human"
+    assert run.step_results["s4-captcha"]["executor"] == "human_gate"
+    assert run.step_results["s4-captcha"]["human_gate_required"] is True
+    assert run.step_results["s4-captcha"]["needs_human"] is True
+    assert "s5-after-captcha" not in run.step_results
+
+
+def test_run_tutorial_auto_shell_only_does_not_bind_twinerd_session(tmp_path, monkeypatch) -> None:
+    import json
+    from cotutorial import runner, twinerd_executor
+
+    def _forbid_bind(**kwargs):
+        raise AssertionError("bind_scoped_tab_session must not be called for shell-only auto tutorial")
+
+    monkeypatch.setattr(twinerd_executor, "bind_scoped_tab_session", _forbid_bind)
+
+    tut_path = tmp_path / "shell-only-auto.json"
+    tut_payload = {
+        "schema": "cotutorial.tutorial/v1",
+        "id": "shell-only-auto",
+        "title": "Shell only auto",
+        "summary": "Pure shell command tutorial",
+        "steps": [
+            {
+                "id": "s1-shell",
+                "title": "Run local echo",
+                "actor": "machine",
+                "kind": "write",
+                "description": "echo local-only",
+                "actions": [{"cmd": "echo local-only"}],
+            }
+        ],
+    }
+    tut_path.write_text(json.dumps(tut_payload), encoding="utf-8")
+
+    _, run = runner.run_tutorial(
+        str(tut_path),
+        yes=True,
+        executor="auto",
+        env="headless-ci",
+        allowed_commands=("echo local-only",),
+    )
+
+    assert run.overall_status == "completed"
+    assert run.step_results["s1-shell"]["status"] == "passed"
+    assert run.step_results["s1-shell"]["executor"] == "shell"
+
+
+def test_run_tutorial_auto_surface_failure_blocks_auto_human_continuation(tmp_path) -> None:
+    import json
+    from cotutorial import runner
+
+    tut_path = tmp_path / "auto-surface-fail.json"
+    tut_payload = {
+        "schema": "cotutorial.tutorial/v1",
+        "id": "auto-surface-fail",
+        "title": "Surface failure parity in auto",
+        "summary": "Verify surface failure halts mark_human_done cascade in auto mode",
+        "steps": [
+            {
+                "id": "s1-surface-fail",
+                "title": "Render ASCII HTML preview",
+                "actor": "machine",
+                "kind": "write",
+                "description": "render ascii html preview",
+                "actions": [{"cmd": 'tui-action {"action":"pty_run","argv":["false"],"expect_text":"ok"}'}],
+            },
+            {
+                "id": "s2-human",
+                "title": "Confirm step",
+                "actor": "human",
+                "kind": "manual",
+                "depends_on": ["s1-surface-fail"],
+                "description": "Confirm previous step succeeded",
+            },
+        ],
+    }
+    tut_path.write_text(json.dumps(tut_payload), encoding="utf-8")
+
+    def _failing_surface_runner(argv, timeout):
+        return 1, "", "boom"
+
+    _, run = runner.run_tutorial(
+        str(tut_path),
+        yes=True,
+        mark_human_done=True,
+        executor="auto",
+        env="headless-ci",
+        surface_runner=_failing_surface_runner,
+    )
+
+    assert run.step_results["s1-surface-fail"]["executor"] == "surface"
+    assert run.step_results["s1-surface-fail"]["status"] == "failed"
+    assert (run.step_results.get("s2-human") or {}).get("status") != "completed"
+    assert run.overall_status != "completed"
