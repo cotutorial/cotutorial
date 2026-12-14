@@ -200,6 +200,43 @@ def _require_target(rows: List[Dict[str, Any]], vm: str, display: Optional[str] 
     return matches[0]
 
 
+def _read_unified_targets_registry() -> List[Dict[str, Any]]:
+    """Read `$TWINERD_SESSION_REGISTRY_DIR` or `$XDG_RUNTIME_DIR/twinerd-sessions/targets.json`."""
+    import socket
+    import tempfile
+
+    override = (os.environ.get("TWINERD_SESSION_REGISTRY_DIR") or "").strip()
+    if override:
+        reg_dir = Path(override)
+    else:
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        reg_dir = (Path(runtime) if runtime else Path(tempfile.gettempdir())) / "twinerd-sessions"
+    reg_path = reg_dir / "targets.json"
+    try:
+        if not reg_path.is_file():
+            return []
+        doc = json.loads(reg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    raw_targets = doc.get("targets") if isinstance(doc, dict) else None
+    if not isinstance(raw_targets, dict):
+        return []
+
+    rows: List[Dict[str, Any]] = []
+    for tid, entry in raw_targets.items():
+        if not isinstance(entry, dict):
+            continue
+        ws_port = int(entry.get("ws_port") or 0)
+        if ws_port > 0:
+            try:
+                with socket.create_connection(("127.0.0.1", ws_port), timeout=0.2):
+                    pass
+            except OSError:
+                continue
+        rows.append({"target_id": str(entry.get("target_id") or tid), **entry})
+    return rows
+
+
 def discover_twinerd_targets(
     *,
     oqllm_base: Optional[str] = None,
@@ -210,7 +247,32 @@ def discover_twinerd_targets(
     """Discover Twinerd VM + noVNC targets across live TellMesh/OQLLM mesh and local `twinerd-mcp`."""
     targets: List[TwinerdTarget] = []
     seen_urls: set[str] = set()
+    seen_ids: set[str] = set()
     mcp_health: Dict[str, Any] = {}
+
+    for row in _read_unified_targets_registry():
+        tid = _target_id(row)
+        if not tid or tid in seen_ids:
+            continue
+        url = str(row.get("novnc_url") or "")
+        relay_url = str(row.get("novnc_relay_url") or "")
+        if url:
+            seen_urls.add(url)
+        seen_ids.add(tid)
+        w = row.get("width")
+        h = row.get("height")
+        res_str = f"{int(w)}x{int(h)}" if w and h else str(row.get("resolution") or "1024x768")
+        targets.append(
+            TwinerdTarget(
+                target_id=tid,
+                source="targets-registry",
+                display=_target_display(row),
+                novnc_url=url,
+                novnc_relay_url=relay_url,
+                resolution=res_str,
+                operation_uri=f"proc://device/{tid}/twinerd/*",
+            )
+        )
 
     base = (oqllm_base or resolve_oqllm_base()).rstrip("/")
     tok = oqllm_token if oqllm_token is not None else resolve_oqllm_token()
@@ -231,16 +293,18 @@ def discover_twinerd_targets(
                 svc = str(item.get("novnc_url") or item.get("service_url") or "")
                 if any(k in (kind + uri + svc).lower() for k in ("twinerd", "novnc", "6080", "/vm")):
                     dev = str(item.get("device_id") or item.get("id") or "").strip()
-                    if not dev:
+                    if not dev or dev in seen_ids:
                         continue
                     if svc:
                         seen_urls.add(svc)
+                    seen_ids.add(dev)
                     targets.append(
                         TwinerdTarget(
                             target_id=dev,
                             source="tellmesh-mesh",
                             display=_target_display(item),
                             novnc_url=svc,
+                            novnc_relay_url=str(item.get("novnc_relay_url") or ""),
                             operation_uri=uri or f"proc://device/{dev}/twinerd/*",
                         )
                     )
@@ -262,14 +326,26 @@ def discover_twinerd_targets(
                 if not identity:
                     continue
                 url = str(row.get("novnc_url") or "")
+                relay_url = str(row.get("novnc_relay_url") or "")
+                if identity in seen_ids:
+                    for existing in targets:
+                        if existing.target_id == identity:
+                            if not existing.novnc_relay_url and relay_url:
+                                existing.novnc_relay_url = relay_url
+                            if not existing.novnc_url and url:
+                                existing.novnc_url = url
+                            existing.kasm_available = bool((mcp_health.get("environment") or {}).get("kasm_available"))
+                    continue
                 if url:
                     seen_urls.add(url)
+                seen_ids.add(identity)
                 targets.append(
                     TwinerdTarget(
                         target_id=identity,
                         source="twinerd-mcp",
                         display=_target_display(row),
                         novnc_url=url,
+                        novnc_relay_url=relay_url,
                         resolution=str(row.get("resolution") or "1024x768"),
                         operation_uri=f"proc://device/{identity}/twinerd/*",
                         kasm_available=bool((mcp_health.get("environment") or {}).get("kasm_available")),
@@ -819,6 +895,25 @@ def launch_vm_browser_with_cdp(
     requested_open = False
     if cdp_version:
         open_targets, requested_open = _inspect_open_targets(cdp_url, requested_origin)
+        if not requested_open and url:
+            # Chrome already listening on cdp_url ignores --new-window subprocess launches;
+            # open the requested URL directly over CDP (/json/new) and verify the tab list.
+            cdp_base_open = cdp_url.rstrip("/")
+            new_tab_url = f"{cdp_base_open}/json/new?{urllib.parse.quote(url, safe='')}"
+            opened_via_cdp = False
+            for req_method in ("PUT", "GET"):
+                try:
+                    req_obj = urllib.request.Request(new_tab_url, method=req_method)
+                    with urllib.request.urlopen(req_obj, timeout=1.5) as resp:
+                        if int(getattr(resp, "status", 200)) == 200:
+                            opened_via_cdp = True
+                            break
+                except Exception:
+                    continue
+            if opened_via_cdp:
+                open_targets, requested_open = _inspect_open_targets(cdp_url, requested_origin)
+                if requested_open:
+                    launched_via = "cdp_new_tab"
 
     out["cdp_url"] = cdp_url
     out["launched_via"] = launched_via

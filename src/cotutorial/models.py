@@ -183,9 +183,10 @@ class TutorialRun:
 @dataclass
 class TwinerdTarget:
     target_id: str
-    source: str  # "twinerd-mcp" | "tellmesh-mesh" | "loopback-novnc"
+    source: str  # "twinerd-mcp" | "tellmesh-mesh" | "loopback-novnc" | "targets-registry"
     display: str = ":101"
     novnc_url: str = ""
+    novnc_relay_url: str = ""
     resolution: str = "1024x768"
     operation_uri: str = "proc://device/twinerd-vm/twinerd/*"
     kasm_available: bool = False
