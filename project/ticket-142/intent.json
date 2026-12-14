@@ -1,0 +1,74 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-142",
+  "summary": "Add twinerd-tui optional extra and migrate SPDX license metadata in pyproject",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-142/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e80b84558ed421f602439ea581b8faa6d88fdac1",
+    "targetBranch": "main",
+    "outcome": "Declare optional tui extra and SPDX Apache-2.0 license fields in pyproject.toml.",
+    "nonGoals": [
+      "Modify core runtime code in src/"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 1
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add tui optional-dependencies extra referencing twinerd-tui>=0.1.0 and switch PEP 639 license metadata to SPDX format.",
+      "components": [
+        {
+          "name": "packaging-metadata",
+          "paths": [
+            "pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Expose pip install 'cotutorial[tui]' optional dependency extra"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert pyproject.toml changes in ticket-142."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -c \"import tomllib; d=tomllib.load(open('pyproject.toml','rb')); assert d['project']['license']=='Apache-2.0' and 'tui' in d['project']['optional-dependencies']\"",
+          "./project/governance-check.sh --actor agent --base origin/main --head HEAD"
+        ],
+        "evidence": "TOML metadata validation and GOV-PASS pass cleanly."
+      }
+    ]
+  }
+}

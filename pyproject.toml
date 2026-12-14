@@ -8,7 +8,8 @@ version = "0.11.0"
 description = "Hybrid human + AI operational tutorial CLI, Twinerd noVNC + KVM connector runner, MCP server, and library for Heyasa, PersonAuth, TellMesh, and OQLLM"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Tom Sapletta / Softreck", email = "info@prototypowanie.pl" }]
 keywords = ["cotutorial", "oqllm", "tellmesh", "personauth", "heyasa", "sorust", "mcp", "twinerd", "novnc", "kvm"]
 classifiers = ["Private :: Do Not Upload"]
@@ -16,6 +17,7 @@ dependencies = ["uritime-uribus @ git+https://github.com/uritime/uribus.git@151d
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+tui = ["twinerd-tui>=0.1.0"]
 
 [project.urls]
 Homepage = "https://cotutorial.com"
