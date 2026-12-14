@@ -1,0 +1,78 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-141",
+  "summary": "Add --ascii-html-out and --heyasa-state-out snapshot export flags to CLI",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-141/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/graph_view.py",
+    "tests/test_graph_view.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e80b84558ed421f602439ea581b8faa6d88fdac1",
+    "targetBranch": "main",
+    "outcome": "Expose --ascii-html-out and --heyasa-state-out CLI flags delegating snapshot exports to twinerd_tui.",
+    "nonGoals": [
+      "Duplicate HTML ASCII rendering or Heyasa workspace serialization inside cotutorial"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add thin facade export helpers in cotutorial.graph_view and shared _emit_tui_exports helper in cotutorial.cli.",
+      "components": [
+        {
+          "name": "cli-snapshot-exports",
+          "paths": [
+            "src/cotutorial/graph_view.py",
+            "src/cotutorial/cli.py",
+            "tests/test_graph_view.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add --ascii-html-out and --heyasa-state-out to cotutorial plan, run, and registry run"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert ticket-141 branch; existing -g, --json, and plain output stay unchanged."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider tests/test_graph_view.py tests/test_screen_ocr.py -q",
+          "./project/governance-check.sh --actor agent --base origin/main --head HEAD"
+        ],
+        "evidence": "Graph view, OCR, export helpers, and CLI plan export test pass with GOV-PASS."
+      }
+    ]
+  }
+}

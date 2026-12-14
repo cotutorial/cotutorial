@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, TextIO
 
 from cotutorial import redact_secrets
@@ -167,3 +170,107 @@ class SplitGraphLiveRenderer(_BaseSplitGraphLiveRenderer):
             x_split=x_split, y_split=y_split, show_handle=show_handle,
             redactor=redact_secrets, reducer=reduce_run_state,
         )
+
+
+def _normalize_ascii_html_theme(theme: str) -> str:
+    raw = (theme or "full-color").strip().lower()
+    if raw in ("full-color", "high-contrast", "bw", "ansi16", "desktop-vm"):
+        return raw
+    if raw in ("auto", "256-color"):
+        return "full-color"
+    return "full-color"
+
+
+def _build_tutorial_ui_elements(
+    tut_dict: Dict[str, Any],
+    run: Optional[TutorialRun],
+) -> List[Dict[str, Any]]:
+    step_results = dict(getattr(run, "step_results", None) or {})
+    title = str(tut_dict.get("title") or tut_dict.get("id") or "Cotutorial Workflow")
+    elements: List[Dict[str, Any]] = [
+        {"role": "h1", "text": title, "x": 32, "y": 24, "w": 640, "h": 36, "bold": True},
+    ]
+    if run is not None:
+        elements.append({
+            "role": "status",
+            "text": f"Status: {run.overall_status}",
+            "x": 32,
+            "y": 70,
+            "w": 360,
+            "h": 28,
+        })
+    y = 112
+    for idx, step in enumerate(tut_dict.get("steps") or [], 1):
+        if not isinstance(step, dict):
+            continue
+        sid = str(step.get("id") or f"step-{idx}")
+        st = str((step_results.get(sid) or {}).get("status") or "pending")
+        label = str(step.get("title") or sid)
+        elements.append({
+            "role": "button",
+            "text": f"{idx}. [{st}] {label}",
+            "x": 32,
+            "y": y,
+            "w": 680,
+            "h": 28,
+            "selector": f"#step-{sid}",
+            "active": st in ("running", "awaiting_human"),
+        })
+        y += 38
+    return elements
+
+
+def export_ascii_html_snapshot(
+    tutorial: Dict[str, Any] | Tutorial,
+    run: Optional[TutorialRun] = None,
+    *,
+    out_path: str | Path,
+    gui_state: Optional[Dict[str, Any]] = None,
+    theme: str = "full-color",
+) -> Path:
+    """Export an interactive HTML+CSS+JS ASCII Web Browser snapshot for a tutorial/run."""
+    tut_dict = tutorial.to_dict() if isinstance(tutorial, Tutorial) else dict(tutorial)
+    gs = dict(gui_state or {})
+    elements = gs.get("dom_elements") or gs.get("elements")
+    if not isinstance(elements, list) or not elements:
+        elements = _build_tutorial_ui_elements(tut_dict, run)
+    png_bytes = gs.get("png_bytes")
+    if png_bytes is None and isinstance(gs.get("png_base64"), str) and gs["png_base64"]:
+        try:
+            png_bytes = base64.b64decode(gs["png_base64"])
+        except Exception:
+            png_bytes = None
+    html_doc = render_interactive_ascii_html(
+        elements,
+        title=str(tut_dict.get("title") or tut_dict.get("id") or "Cotutorial ASCII Snapshot"),
+        url=str(gs.get("url") or ""),
+        theme=_normalize_ascii_html_theme(theme),
+        page_bg_rgb=gs.get("page_bg_rgb"),
+        png_bytes=png_bytes,
+    )
+    target = Path(out_path).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(html_doc, encoding="utf-8")
+    return target
+
+
+def export_heyasa_workspace_state(
+    *,
+    out_path: str | Path,
+    preset: str = "twinerd-heyasa",
+    color_mode: str = "full-color",
+    x_split: Optional[float] = None,
+    y_split: float = 0.50,
+) -> Path:
+    """Export a ``willcore.workspace-state/v1`` JSON file compatible with ``shellmux --state-file``."""
+    cm = "full-color" if color_mode == "auto" else color_mode
+    payload = build_heyasa_workspace_state(
+        preset=preset,
+        x_split=(0.60 if x_split is None else float(x_split)),
+        y_split=float(y_split),
+        color_mode=cm,
+    )
+    target = Path(out_path).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return target
