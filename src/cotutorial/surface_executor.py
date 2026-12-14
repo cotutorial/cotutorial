@@ -16,8 +16,9 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from cotutorial import redact_secrets
+from cotutorial.mcp_outcome import mcp_outcome
 from cotutorial.models import TutorialStep
-from cotutorial.twinerd_bridge import TwinerdMcpClient, find_twinerd_mcp_bin
+from cotutorial.twinerd_bridge import TwinerdMcpClient, _require_target, _target_rows, find_twinerd_mcp_bin
 
 SURFACES = ("auto", "tui", "gui", "vui")
 ENVIRONMENTS = ("local", "twinerd", "kasm", "willmux", "docker", "ssh")
@@ -347,17 +348,49 @@ def _check_expect(
     return None
 
 
-def _call_twinerd_mcp(
-    tool_name: str,
-    arguments: Dict[str, Any],
-    *,
-    mcp_client: Optional[Any],
-    timeout: float,
+def _mcp_action(
+    surface: str, action: str, env: str, tool: str, args: Dict[str, Any],
+    mcp_client: Optional[Any], timeout: float, expect_text: Optional[str] = None,
 ) -> Dict[str, Any]:
-    if mcp_client is not None:
-        return mcp_client.call_tool(tool_name, arguments)
-    with TwinerdMcpClient(timeout=timeout) as client:
-        return client.call_tool(tool_name, arguments)
+    """Only the outcome crosses the boundary into saved runs and receipts."""
+    def invoke(client: Any) -> str:
+        # Keep the identity check and the effect on the same connection. Read-only
+        # inventory and status requests do not open a desktop or send input.
+        if "target_id" in args and tool != "target_status":
+            inventory = client.call_tool("targets_list", {})
+            verdict = mcp_outcome(inventory, "targets_list")
+            if verdict != "success":
+                return verdict
+            try:
+                _require_target(_target_rows(inventory), args["target_id"], args.get("display"))
+            except ValueError:
+                return "ambiguous"
+        reply = client.call_tool(tool, args)
+        verdict = mcp_outcome(reply, tool)
+        if verdict == "success" and expect_text and str(expect_text) not in json.dumps(reply, ensure_ascii=False):
+            return "expectation_failed"
+        return verdict
+
+    try:
+        if mcp_client is None:
+            with TwinerdMcpClient(timeout=timeout) as client:
+                outcome = invoke(client)
+        else:
+            outcome = invoke(mcp_client)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        outcome = "timeout"
+    except Exception:
+        # A transport exception can contain tool arguments, user data or server output.
+        outcome = "error"
+    record = {
+        "surface": surface, "env": env, "action": action,
+        "backend": "twinerd_voice_mcp" if surface == "vui" else "twinerd_mcp",
+        "status": "passed" if outcome == "success" else "failed",
+        "outcome": outcome,
+    }
+    if outcome != "success":
+        record["message"] = f"Twinerd MCP {tool} returned {outcome}"
+    return record
 
 
 def _execute_tui_pty_or_mux(
@@ -396,13 +429,12 @@ def _execute_tui_pty_or_mux(
 
     if action_name in ("terminal_type", "tui_twinerd") or env in TWINERD_COMPAT_ENVS:
         tool = "keyboard_press" if action_name == "keyboard_press" else "text_insert"
-        args: Dict[str, Any] = {"target_id": str(action_dict.get("target_id") or env_target or "default")}
+        args: Dict[str, Any] = {"target_id": str(action_dict.get("target_id", env_target) or "")}
         if tool == "keyboard_press":
             args["combo"] = str(action_dict.get("combo") or "Return")
         else:
             args["text"] = str(action_dict.get("text") or "")
-        mcp_res = _call_twinerd_mcp(tool, args, mcp_client=mcp_client, timeout=timeout)
-        return {"surface": "tui", "backend": "twinerd_mcp", "env": env, "action": action_name, "status": "passed", "result": mcp_res}
+        return _mcp_action("tui", action_name, env, tool, args, mcp_client, timeout, action_dict.get("expect_text"))
 
     if action_name.startswith("tmux_"):
         argv = _build_tmux_argv(action_name, action_dict)
@@ -511,19 +543,8 @@ def _execute_gui_action(
         raise ValueError(f"Unsupported GUI action: {action_name!r}")
     mcp_args = {k: v for k, v in action_dict.items() if k not in ("action", "backend", "expect_text", "timeout")}
     if action_name not in ("targets_list", "kasm_workspace_create"):
-        mcp_args.setdefault("target_id", str(env_target or "default"))
-    res = _call_twinerd_mcp(action_name, mcp_args, mcp_client=mcp_client, timeout=timeout)
-    text_view = json.dumps(res, ensure_ascii=False)
-    err = _check_expect(exit_code=0, expect_exit=None, output_text=text_view, expect_text=action_dict.get("expect_text"))
-    return {
-        "surface": "gui",
-        "backend": "twinerd_mcp",
-        "env": env,
-        "action": action_name,
-        "status": "failed" if err else "passed",
-        "result": res,
-        **({"message": err} if err else {}),
-    }
+        mcp_args.setdefault("target_id", str(env_target or ""))
+    return _mcp_action("gui", action_name, env, action_name, mcp_args, mcp_client, timeout, action_dict.get("expect_text"))
 
 
 def _willmux_gui_argv(action_name: str, action_dict: Dict[str, Any]) -> List[str]:
@@ -566,8 +587,7 @@ def _execute_vui_action(
     backend = str(action_dict.get("backend") or "").strip().lower()
     if action_name == "voice_test":
         args = {"username": str(action_dict.get("username") or "synthetic_student_twin")}
-        res = _call_twinerd_mcp("digital_twin_voice_test_run", args, mcp_client=mcp_client, timeout=timeout)
-        return {"surface": "vui", "backend": "twinerd_voice_mcp", "env": env, "action": action_name, "status": "passed", "result": res}
+        return _mcp_action("vui", action_name, env, "digital_twin_voice_test_run", args, mcp_client, timeout)
 
     if action_name == "tts_speak":
         text = str(action_dict.get("text") or "").strip()
@@ -597,26 +617,13 @@ def _execute_vui_action(
         if use_twinerd:
             mcp_args = {
                 "utterance": utterance,
-                "target_id": str(action_dict.get("target_id") or env_target or "default"),
+                "target_id": str(action_dict.get("target_id", env_target) or ""),
                 "max_staleness_ms": int(action_dict.get("max_staleness_ms") or 2000),
             }
-            res = _call_twinerd_mcp("voice_command_dispatch", mcp_args, mcp_client=mcp_client, timeout=timeout)
-            text_out = json.dumps(res, ensure_ascii=False)
-            err = _check_expect(
-                exit_code=0,
-                expect_exit=None,
-                output_text=text_out,
-                expect_text=action_dict.get("expect_text") or action_dict.get("expect_dsl"),
+            return _mcp_action(
+                "vui", action_name, env, "voice_command_dispatch", mcp_args, mcp_client, timeout,
+                action_dict.get("expect_text") or action_dict.get("expect_dsl"),
             )
-            return {
-                "surface": "vui",
-                "backend": "twinerd_voice_mcp",
-                "env": env,
-                "action": action_name,
-                "status": "failed" if err else "passed",
-                "result": res,
-                **({"message": err} if err else {}),
-            }
 
         cmd = ["willmux", "dsl"]
         if action_name != "assert_voice_dsl" and bool(action_dict.get("execute")):
@@ -729,6 +736,13 @@ def execute_surface_step(
         act_name = str(act_dict["action"]).strip()
         act_env = str(act_dict.get("env") or norm_env).strip().lower()
         act_env_target = str(act_dict.get("env_target") or env_target or "").strip() or None
+        if (env_target and act_env_target != env_target) or (
+            act_env_target and "target_id" in act_dict and act_dict["target_id"] != act_env_target
+        ):
+            return {
+                "status": "failed", "executor": "surface", "surface": enforce_surface,
+                "env": norm_env, "actions": results, "message": "Conflicting surface target",
+            }
         act_timeout = _bound_timeout(act_dict.get("timeout"), default=default_timeout)
         if act_surface == "tui":
             out_rec = _execute_tui_pty_or_mux(

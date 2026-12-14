@@ -1163,7 +1163,13 @@ def run_tutorial(
             **({"gui_preview": gui_preview} if gui_preview else {}),
         )
 
-    if mark_human_done or human_steps:
+    # Automatic continuation after an independent human acknowledgement
+    # must never replay a failed action (including a refused control request).
+    surface_failed = any(
+        item.get("executor") == "surface" and item.get("status") == "failed"
+        for item in step_results.values()
+    )
+    if (mark_human_done or human_steps) and not surface_failed:
         # Acknowledgements are normally applied before execution, but a gate can only be
         # acknowledged once the machine steps that feed it have settled. Re-acknowledge after
         # the wave pass and, when that unblocked anything, continue on the saved run state so a
