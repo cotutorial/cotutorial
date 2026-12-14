@@ -88,6 +88,7 @@ from cotutorial.tab_share import (
     run_lockerless_access,
     share_browser_tab_session,
 )
+from cotutorial.task_router import select_tutorial_executor
 from cotutorial.twinerd_bridge import discover_twinerd_targets, launch_vm_browser_with_cdp, run_twinerd_demo, run_twinerd_guide
 from cotutorial.uribus_runtime import emit_tutorial_uribus_jsonl, execute_tutorial_uribus
 from cotutorial.workspace_server import create_workspace_server
@@ -179,6 +180,14 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="Export willcore.workspace-state/v1 JSON for Heyasa shellmux --state-file")
     p_plan.add_argument("--json", action="store_true")
 
+    p_route = sub.add_parser("route", help="Route every step of a tutorial across web/desktop/shell adapters by environment & privilege")
+    p_route.add_argument("target", help="Tutorial template ID, local JSON/YAML/OQL file, or registry URL")
+    p_route.add_argument("--env", default="auto", help="Environment profile (auto, headless-ci, logged-in-cdp-tab, docker-novnc, local-wayland-uinput, local-x11-user, remote-ssh-sudo, local, twinerd, kasm, docker, ssh)")
+    p_route.add_argument("--tab-url", dest="tab_url", default=None, help="Optional target browser tab URL")
+    p_route.add_argument("--novnc-url", dest="novnc_url", default=None, help="Optional noVNC display URL")
+    p_route.add_argument("--no-twinerd-tui", dest="no_twinerd_tui", action="store_true", help="Force pure-stdlib router fallback")
+    p_route.add_argument("--json", action="store_true")
+
     p_verify = sub.add_parser("verify", help="Run read-only machine probes and show human boundaries")
     p_verify.add_argument("target")
     p_verify.add_argument("--var", dest="vars", action="append", default=[], metavar="KEY=VALUE",
@@ -213,7 +222,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--contract-mandate", dest="contract_mandate", default="", help="Path to local uritime.contract-mandate/v1 JSON file")
     p_run.add_argument("--uribus-url", dest="uribus_url", default="", help="UriBus HTTP base URL to resolve --contract")
     p_run.add_argument("--contract-actor", dest="contract_actor", default="agent:cotutorial", help="Executing grantee principal for --contract checks")
-    p_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd", "surface"), default="standard")
+    p_run.add_argument("--executor", choices=("standard", "auto", "shell", "uribus", "twinerd", "surface"), default="standard")
     p_run.add_argument("--surface", choices=("auto", "tui", "gui", "vui"), default="auto",
                        help="Restrict or target TUI, GUI, or VUI surface for --executor surface")
     p_run.add_argument("--env", choices=("local", "twinerd", "kasm", "willmux", "docker", "ssh"), default="local",
@@ -528,7 +537,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--probe", dest="probe", action="append", default=[], metavar="STEP_ID=JSON",
                            help="Supply a read-step probe at run time (repeatable)")
     p_reg_run.add_argument("--grant", dest="grant_receipt", default=None)
-    p_reg_run.add_argument("--executor", choices=("standard", "shell", "uribus", "twinerd", "surface"), default="standard")
+    p_reg_run.add_argument("--executor", choices=("standard", "auto", "shell", "uribus", "twinerd", "surface"), default="standard")
     p_reg_run.add_argument("--surface", choices=("auto", "tui", "gui", "vui"), default="auto",
                            help="Restrict or target TUI, GUI, or VUI surface for --executor surface")
     p_reg_run.add_argument("--env", choices=("local", "twinerd", "kasm", "willmux", "docker", "ssh"), default="local",
@@ -880,6 +889,24 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(line)
         return 0
 
+    if args.command == "route":
+        tut, _waves = plan_tutorial(args.target)
+        res = select_tutorial_executor(
+            tut,
+            env=getattr(args, "env", "auto"),
+            tab_url=getattr(args, "tab_url", None),
+            novnc_url=getattr(args, "novnc_url", None),
+            use_twinerd_tui=not bool(getattr(args, "no_twinerd_tui", False)),
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"Tutorial: {tut.id} | recommended_executor={res['recommended_executor']} | backend={res['router_backend']} | env={res['resolved_env']}")
+            for dec in res["decisions"]:
+                gate = " [HUMAN_GATE]" if dec.get("human_gate_required") else ""
+                print(f"  - {dec['step_id']}: exec={dec['executor']} adapter={dec['selected_adapter']} priv={dec['privilege_used']}{gate}")
+        return 0
+
     if args.command == "verify":
         if args.vars:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
@@ -1023,10 +1050,24 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     )
                     print(f"!{ps['run']['reuse_url']}")
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+        eff_executor = str(args.executor or "standard")
+        if eff_executor == "auto":
+            try:
+                tut_auto = load_run(args.resume_run_id)[0] if args.resume_run_id else plan_tutorial(args.target)[0]
+                if not args.resume_run_id and args.vars:
+                    tut_auto = render_tutorial_vars(tut_auto, parse_var_entries(args.vars))
+                eff_executor = select_tutorial_executor(
+                    tut_auto,
+                    env=str(getattr(args, "env", "local") or "local"),
+                    tab_url=getattr(args, "tab_url", None),
+                    novnc_url=getattr(args, "novnc_url", None),
+                )["recommended_executor"]
+            except (TutorialNotFoundError, FileNotFoundError, ValueError):
+                eff_executor = "standard"
         use_graph = bool(getattr(args, "graph", False) and not args.json)
         live_renderer = _graph_view().SplitGraphLiveRenderer(
             stream=sys.stdout,
-            gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+            gui_enabled=(eff_executor == "twinerd" or bool(getattr(args, "twinerd", False))),
             gui_mode=getattr(args, "gui_mode", None),
             color_mode=getattr(args, "theme", "auto"),
             x_split=getattr(args, "x_split", None),
@@ -1040,14 +1081,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
                     human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
                     allow_shell_probes=args.allow_shell_probes,
-                    executor=args.executor, allowed_commands=tuple(args.cmd),
+                    executor=eff_executor, allowed_commands=tuple(args.cmd),
                     probe_overrides=tuple(args.probe),
                     command_timeout=args.command_timeout,
                     tab_url=args.tab_url, tab_index=args.tab_index, tab_match=args.tab_match,
                     browser=args.browser, novnc_url=args.novnc_url,
                     transfer_session=not bool(args.no_transfer_session),
                     vm=args.vm, connector=args.connector,
-                    cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
+                    cdp_port=(args.cdp_port if eff_executor == "twinerd" and args.cdp_port != 9222 else 0),
                     on_step_event=(live_renderer.handle_event if live_renderer else None),
                     share_twinerd=bool(getattr(args, "share_twinerd", False)),
                     share_scope=str(getattr(args, "share_scope", "") or ""),
@@ -1063,14 +1104,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
                 human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
                 allow_shell_probes=args.allow_shell_probes,
-                executor=args.executor, allowed_commands=tuple(args.cmd),
+                executor=eff_executor, allowed_commands=tuple(args.cmd),
                 probe_overrides=tuple(args.probe),
                 command_timeout=args.command_timeout,
                 tab_url=args.tab_url, tab_index=args.tab_index, tab_match=args.tab_match,
                 browser=args.browser, novnc_url=args.novnc_url,
                 transfer_session=not bool(args.no_transfer_session),
                 vm=args.vm, connector=args.connector,
-                cdp_port=(args.cdp_port if args.executor == "twinerd" and args.cdp_port != 9222 else 0),
+                cdp_port=(args.cdp_port if eff_executor == "twinerd" and args.cdp_port != 9222 else 0),
                 on_step_event=(live_renderer.handle_event if live_renderer else None),
                 share_twinerd=bool(getattr(args, "share_twinerd", False)),
                 share_scope=str(getattr(args, "share_scope", "") or ""),
@@ -1112,7 +1153,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 _collect_twinerd_live_links(
                     run,
                     gui_state=gui_st,
-                    executor=args.executor,
+                    executor=eff_executor,
                     share_requested=bool(getattr(args, "share_twinerd", False)),
                 )
             )
@@ -1137,7 +1178,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(line)
             for link_line in _collect_twinerd_live_links(
                 run,
-                executor=args.executor,
+                executor=eff_executor,
                 share_requested=bool(getattr(args, "share_twinerd", False)),
             ):
                 print(link_line)
@@ -1802,10 +1843,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"  curl -fsSL \"{args.api_base.rstrip('/')}/v1/user/tutorials/{tid}?format=shell\"")
             return 0
         if args.reg_command == "run":
+            eff_reg_executor = str(args.executor or "standard")
+            if eff_reg_executor == "auto":
+                try:
+                    tut_reg_auto = plan_tutorial(args.target)[0]
+                    eff_reg_executor = select_tutorial_executor(
+                        tut_reg_auto,
+                        env=str(getattr(args, "env", "local") or "local"),
+                        tab_url=getattr(args, "tab_url", None),
+                        novnc_url=getattr(args, "novnc_url", None),
+                    )["recommended_executor"]
+                except (TutorialNotFoundError, FileNotFoundError, ValueError):
+                    eff_reg_executor = "standard"
             use_graph = bool(getattr(args, "graph", False) and not args.json)
             live_renderer = _graph_view().SplitGraphLiveRenderer(
                 stream=sys.stdout,
-                gui_enabled=(args.executor == "twinerd" or bool(getattr(args, "twinerd", False))),
+                gui_enabled=(eff_reg_executor == "twinerd" or bool(getattr(args, "twinerd", False))),
                 gui_mode=getattr(args, "gui_mode", None),
                 color_mode=getattr(args, "theme", "auto"),
                 x_split=getattr(args, "x_split", None),
@@ -1861,7 +1914,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 human_steps=tuple(args.human_step),
                 receipt_out=args.receipt_out,
                 allow_shell_probes=args.allow_shell_probes,
-                executor=args.executor,
+                executor=eff_reg_executor,
                 allowed_commands=tuple(args.cmd),
                 probe_overrides=tuple(args.probe),
                 command_timeout=args.command_timeout,
@@ -1896,7 +1949,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 extra_lines = _collect_twinerd_live_links(
                     run,
                     gui_state=gui_st,
-                    executor=args.executor,
+                    executor=eff_reg_executor,
                     share_requested=bool(getattr(args, "share_twinerd", False)),
                 )
                 extra_lines.extend(export_lines)
@@ -1916,7 +1969,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(line)
                 for link_line in _collect_twinerd_live_links(
                     run,
-                    executor=args.executor,
+                    executor=eff_reg_executor,
                     share_requested=bool(getattr(args, "share_twinerd", False)),
                 ):
                     print(link_line)

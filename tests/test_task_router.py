@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from cotutorial import cli as cotutorial_cli
 from cotutorial.models import Tutorial, TutorialStep
-from cotutorial.task_router import route_tutorial, route_tutorial_step
+from cotutorial.task_router import resolve_router_env, route_tutorial, route_tutorial_step, select_tutorial_executor
 
 
 def _sample_tutorial() -> Tutorial:
@@ -67,3 +68,30 @@ def test_route_tutorial_dag_and_secret_isolation_with_and_without_twinerd_tui() 
         assert by_id["s2-portal-form"]["selected_adapter"] == "cotutorial_scoped_tab"
         assert by_id["s2-portal-form"]["executor"] == "twinerd"
         assert by_id["s3-captcha"]["executor"] == "human_gate"
+
+
+def test_resolve_router_env_and_cli_route_and_auto_executor(capsys) -> None:
+    import json
+
+    assert resolve_router_env("local", tab_url="https://digitname.com/") == "logged-in-cdp-tab"
+    assert resolve_router_env("docker") == "docker-novnc"
+    assert resolve_router_env("ssh") == "remote-ssh-sudo"
+    assert resolve_router_env("headless-ci") == "headless-ci"
+
+    sel = select_tutorial_executor(_sample_tutorial(), env="logged-in-cdp-tab")
+    assert sel["recommended_executor"] == "twinerd"
+    assert sel["human_gate_steps"] == ["s3-captcha"]
+
+    assert cotutorial_cli.main(["route", "github-app-install-lockerless", "--env", "headless-ci", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["tutorial_id"] == "github-app-install-lockerless"
+    assert payload["recommended_executor"] in {"shell", "standard"}
+
+    assert cotutorial_cli.main(["route", "github-app-install-lockerless", "--env", "headless-ci", "--no-twinerd-tui", "--json"]) == 0
+    fallback_payload = json.loads(capsys.readouterr().out)
+    assert fallback_payload["router_backend"] == "cotutorial-stdlib-fallback"
+
+    rc = cotutorial_cli.main(["run", "github-app-install-lockerless", "--executor", "auto", "--dry-run", "--json"])
+    assert rc in (0, 2)
+    run_out = json.loads(capsys.readouterr().out)
+    assert run_out["tutorial"]["id"] == "github-app-install-lockerless"

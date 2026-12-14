@@ -40,6 +40,38 @@ _GATE_MARKERS = (
 )
 
 
+_ROUTER_PRESETS = frozenset({
+    "local-wayland-uinput",
+    "local-x11-user",
+    "headless-ci",
+    "docker-novnc",
+    "logged-in-cdp-tab",
+    "remote-ssh-sudo",
+})
+
+
+def resolve_router_env(
+    env: Optional[str] = None,
+    *,
+    tab_url: Optional[str] = None,
+    novnc_url: Optional[str] = None,
+) -> Optional[str]:
+    """Map Cotutorial `--env` values and tab/noVNC URLs to router environment presets."""
+    norm = str(env or "").strip().lower()
+    if norm in _ROUTER_PRESETS:
+        return norm
+    if tab_url:
+        return "logged-in-cdp-tab"
+    if novnc_url or norm in {"twinerd", "kasm", "docker"}:
+        return "docker-novnc"
+    if norm == "ssh":
+        return "remote-ssh-sudo"
+    if norm in {"willmux", "headless"}:
+        return "headless-ci"
+    # "local", "auto", or empty -> let router auto-detect host display & privileges (or fallback headless)
+    return None
+
+
 def _step_to_payload(step: TutorialStep | Mapping[str, Any]) -> Dict[str, Any]:
     if isinstance(step, TutorialStep):
         cmds = " ".join(str(a.get("cmd") or "") for a in step.actions if isinstance(a, Mapping))
@@ -148,15 +180,16 @@ def route_tutorial_step(
     if payload.get("actor") == "human":
         payload["intent"] = "human_gate"
 
+    resolved = resolve_router_env(env)
     if tr is not None:
-        resolved_env = env or tr.detect_environment_profile(probe_cdp=False)
+        resolved_env = resolved or tr.detect_environment_profile(probe_cdp=False)
         decision = tr.route_step(payload, env=resolved_env)
         out = decision.to_dict()
         out["executor"] = _ADAPTER_TO_EXECUTOR.get(decision.selected_adapter, "shell")
         out["router_backend"] = "twinerd-tui"
         return out
 
-    return _fallback_route_step(payload, env)
+    return _fallback_route_step(payload, resolved or env)
 
 
 def route_tutorial(
@@ -170,9 +203,10 @@ def route_tutorial(
     executor_counts: Dict[str, int] = {}
     human_gates = 0
     backend = "cotutorial-stdlib-fallback"
+    resolved_env = resolve_router_env(env)
 
     for step in tutorial.steps:
-        dec = route_tutorial_step(step, env=env, use_twinerd_tui=use_twinerd_tui)
+        dec = route_tutorial_step(step, env=resolved_env, use_twinerd_tui=use_twinerd_tui)
         backend = str(dec.get("router_backend") or backend)
         decisions.append(dec)
         ex = str(dec.get("executor") or "shell")
@@ -184,6 +218,7 @@ def route_tutorial(
         "schema": "cotutorial.task-route/v1",
         "tutorial_id": tutorial.id,
         "router_backend": backend,
+        "resolved_env": resolved_env or str(env or "auto"),
         "step_count": len(decisions),
         "human_gate_count": human_gates,
         "executor_counts": executor_counts,
@@ -191,4 +226,33 @@ def route_tutorial(
     }
 
 
-__all__ = ["route_tutorial", "route_tutorial_step"]
+def select_tutorial_executor(
+    tutorial: Tutorial,
+    *,
+    env: Optional[str] = None,
+    tab_url: Optional[str] = None,
+    novnc_url: Optional[str] = None,
+    use_twinerd_tui: bool = True,
+) -> Dict[str, Any]:
+    """Select an effective Cotutorial CLI executor (`twinerd`/`surface`/`shell`/`standard`) for `--executor auto`."""
+    resolved_env = resolve_router_env(env, tab_url=tab_url, novnc_url=novnc_url)
+    routed = route_tutorial(tutorial, env=resolved_env, use_twinerd_tui=use_twinerd_tui)
+    non_human = [str(d.get("executor") or "") for d in routed["decisions"] if not d.get("human_gate_required")]
+    human_gate_steps = [str(d.get("step_id") or "") for d in routed["decisions"] if d.get("human_gate_required")]
+
+    if tab_url or novnc_url or "twinerd" in non_human:
+        recommended = "twinerd"
+    elif "surface" in non_human:
+        recommended = "surface"
+    elif "shell" in non_human or "nlp2cmd" in non_human:
+        recommended = "shell"
+    else:
+        recommended = "standard"
+
+    routed["recommended_executor"] = recommended
+    routed["human_gate_steps"] = human_gate_steps
+    routed["resolved_env"] = resolved_env or str(env or "auto")
+    return routed
+
+
+__all__ = ["resolve_router_env", "route_tutorial", "route_tutorial_step", "select_tutorial_executor"]
