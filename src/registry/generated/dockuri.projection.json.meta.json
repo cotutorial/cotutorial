@@ -1,0 +1,23 @@
+{
+  "artifactSha256": "sha256:d0ae74cbee41899ac1675af22b0b74c0b630e8e912a8daf36e5a1074d1b72a94",
+  "entryCount": 16,
+  "extraArtifacts": [
+    {
+      "artifactSha256": "sha256:5df450b2165897f8f6f72ea0070ccc4fd24e894d9d7a14b60eeaebf86dde304b",
+      "format": "toon@1",
+      "path": "src/registry/generated/dockuri.toon"
+    }
+  ],
+  "generator": {
+    "name": "wellmanifest-registry",
+    "version": "0.1.0"
+  },
+  "projectionId": "DOCKURI_V1",
+  "schema": "wellmanifest.registry/sidecar/v1",
+  "semanticSha256": "sha256:6a98cade22f0e8b49e7dc4725f6b8b3a4681550a806d3e6babaf56d0ec780c41",
+  "source": "src/registry/dockuri.registry.policy",
+  "specSha256": "sha256:c27c960946ad46d96f053bc9851b11d5c96b551d30aa2894add579e325d92978",
+  "target": "src/registry/generated/dockuri.projection.json",
+  "targetFormat": "repo-json@1",
+  "targetSchema": "wellmanifest.poa/registry/v1"
+}

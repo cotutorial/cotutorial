@@ -1,0 +1,31 @@
+DOCUMENT COTUTORIAL_DOCKURI
+VERSION 1
+LANGUAGE EN
+MODE STRICT
+PURPOSE "Declarative Policy DSL v1.1 registry rules for cotutorial/cotutorial Dockuri POA processes"
+POLICY "wellmanifest.registry/policy/v1"
+
+SOURCE DOCKURI_PROCESSES
+  KIND = "poa-process"
+  ADAPTER = "json-entries@v1"
+  COLLECTION_KEY = "processes"
+  ROOTS = ["dockuri.json"]
+  SYMLINKS = "forbid"
+  PIN_MODE = "content-sha256"
+END
+
+PROJECTION DOCKURI_V1
+  SCHEMA = "wellmanifest.poa/registry/v1"
+  FORMAT = "repo-json@1"
+  OUTPUT = "src/registry/generated/dockuri.projection.json"
+  ALSO_EMIT = ["toon@1"]
+  SORT_BY = ["id"]
+END
+
+RULE REG-SEC-001 TYPE FORBIDDEN
+WHEN ENTRY.HAS_SECRET_LITERAL = TRUE OR ENTRY.IS_SYMLINK = TRUE
+FORBID INCLUDE
+
+RULE REG-POA-001 TYPE REQUIRED
+WHEN ENTRY.URI != ""
+DO INCLUDE TARGET = DOCKURI_V1
