@@ -19,6 +19,8 @@
     "proc://cotutorial/twinerd/vm_inject/v1",
     "proc://cotutorial/twinerd/workspace/v1",
     "proc://cotutorial/uribus/run/v1",
-    "proc://cotutorial/twinerd/launch_browser/v1"
+    "proc://cotutorial/twinerd/launch_browser/v1",
+    "proc://cotutorial/surfaces/discover/v1",
+    "proc://cotutorial/surfaces/run/v1"
   ]
 }
