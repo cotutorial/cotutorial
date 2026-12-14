@@ -1,0 +1,107 @@
+"""Tests for the fail-closed JSON-RPC 2.0 Co-Tutorial MCP stdio server (PLF-009)."""
+
+from __future__ import annotations
+
+import io
+import json
+
+from cotutorial import mcp_server
+
+
+def test_initialize_ping_and_notification():
+    init = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert init is not None
+    assert init["result"]["protocolVersion"] == mcp_server.MCP_PROTOCOL_VERSION
+    assert init["result"]["serverInfo"]["name"] == "cotutorial"
+
+    assert mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"] == {}
+
+
+def test_tools_list_exposes_expected_tools():
+    resp = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+    assert resp is not None
+    names = {tool["name"] for tool in resp["result"]["tools"]}
+    assert {"registry_search", "task_plan", "surfaces_discover", "ecosystem_status"} <= names
+
+
+def test_tools_call_registry_search_and_task_plan():
+    all_procs = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "registry_search", "arguments": {}}}
+    )
+    assert all_procs is not None
+    assert all_procs["result"]["isError"] is False
+    assert all_procs["result"]["structuredContent"]["count"] >= 14
+
+    filtered = mcp_server.handle_jsonrpc_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "registry_search", "arguments": {"query": "surfaces/discover"}},
+        }
+    )
+    assert filtered is not None
+    assert filtered["result"]["structuredContent"]["count"] == 1
+
+    normal_plan = mcp_server.handle_jsonrpc_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "task_plan",
+                "arguments": {"description": "Check API endpoint status"},
+            },
+        }
+    )
+    assert normal_plan is not None
+    assert normal_plan["result"]["structuredContent"]["human_gate_required"] is False
+
+    captcha_plan = mcp_server.handle_jsonrpc_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "task_plan",
+                "arguments": {"description": "Solve login challenge", "has_captcha": True},
+            },
+        }
+    )
+    assert captcha_plan is not None
+    assert captcha_plan["result"]["structuredContent"]["human_gate_required"] is True
+
+
+def test_tools_call_surfaces_and_ecosystem_status(monkeypatch):
+    monkeypatch.setattr(mcp_server, "discover_surfaces", lambda env="all", target="default": {"ok": True, "env": env, "target": target, "backends": []})
+    monkeypatch.setattr(mcp_server, "discover_ecosystem_status", lambda: {"schema": "cotutorial.ecosystem-status/v1", "ok": True})
+
+    surf = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "surfaces_discover", "arguments": {"env": "headless-ci"}}}
+    )
+    assert surf is not None and surf["result"]["structuredContent"]["env"] == "headless-ci"
+
+    eco = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "ecosystem_status", "arguments": {}}}
+    )
+    assert eco is not None and eco["result"]["structuredContent"]["schema"] == "cotutorial.ecosystem-status/v1"
+
+
+def test_fail_closed_errors_and_stdio_loop():
+    unknown = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "nonexistent_tool", "arguments": {}}}
+    )
+    assert unknown is not None and unknown["error"]["code"] == -32601
+
+    missing_desc = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "task_plan", "arguments": {}}}
+    )
+    assert missing_desc is not None and missing_desc["error"]["code"] == -32602
+
+    stdin = io.StringIO("{not valid json\n" + json.dumps({"jsonrpc": "2.0", "id": 12, "method": "ping"}) + "\n")
+    stdout = io.StringIO()
+    assert mcp_server.serve_mcp_stdio(stdin=stdin, stdout=stdout) == 0
+    lines = [json.loads(line) for line in stdout.getvalue().strip().splitlines()]
+    assert lines[0]["error"]["code"] == -32700
+    assert lines[1]["id"] == 12 and lines[1]["result"] == {}

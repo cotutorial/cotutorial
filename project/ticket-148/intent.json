@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-148",
+  "summary": "Add fail-closed JSON-RPC 2.0 MCP stdio server module for wellmanifest/mcp (PLF-009)",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-148/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/mcp_server.py",
+    "tests/test_mcp_server.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
