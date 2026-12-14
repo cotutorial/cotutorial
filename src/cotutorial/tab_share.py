@@ -391,6 +391,28 @@ def tellmesh_tab_sessions_request(
     return False, last_status, last_err
 
 
+def _is_loopback_url(raw_url: str) -> bool:
+    parsed = urllib.parse.urlparse((raw_url or "").strip())
+    host = (parsed.hostname or "").strip().lower().strip("[]")
+    return host in ("127.0.0.1", "localhost", "::1", "0.0.0.0") or host.endswith(".localhost")
+
+
+def _select_remote_novnc_url(disp_info: Dict[str, Any], explicit_novnc_url: Optional[str]) -> Optional[str]:
+    """Select a routable non-loopback noVNC URL for remote `url.twinerd.com` recipients."""
+    candidates = [
+        str(disp_info.get("novnc_relay_url") or "").strip(),
+        str(explicit_novnc_url or "").strip(),
+        str(disp_info.get("novnc_url") or "").strip(),
+    ]
+    for cand in candidates:
+        if not cand:
+            continue
+        parsed = urllib.parse.urlparse(cand)
+        if parsed.scheme.lower() in ("http", "https") and parsed.hostname and not _is_loopback_url(cand):
+            return cand
+    return None
+
+
 def share_browser_tab_session(
     *,
     url: str = "",
@@ -458,8 +480,10 @@ def share_browser_tab_session(
         tw_ref["device_id"] = device_id.strip()
     if disp_info.get("display"):
         tw_ref["display"] = str(disp_info["display"])
-    if disp_info.get("novnc_url"):
-        tw_ref["novnc_url"] = str(disp_info["novnc_url"])
+    remote_novnc = _select_remote_novnc_url(disp_info, novnc_url)
+    if remote_novnc:
+        tw_ref["novnc_url"] = remote_novnc
+    local_novnc = str(disp_info.get("novnc_url") or "").strip() or None
 
     create_body: Dict[str, Any] = {
         "title": selected_title,
@@ -483,6 +507,7 @@ def share_browser_tab_session(
             "target_url": target_url,
             "scope_uri": scope_uri,
             "allowed_users": users,
+            "local_novnc_url": local_novnc,
             "tellmesh_payload": create_body,
             "session_store": session_store,
             "tellmesh_manage_url": manage_url,
@@ -515,6 +540,7 @@ def share_browser_tab_session(
         "url_twinerd": item.get("url_twinerd"),
         "twinerd_portal_url": item.get("twinerd_portal_url"),
         "tellmesh_manage_url": manage_url,
+        "local_novnc_url": local_novnc,
         "item": item,
         "session_store": session_store,
     }

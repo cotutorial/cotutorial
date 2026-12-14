@@ -292,17 +292,22 @@ def test_share_twinerd_session_and_runner_share_flag(tmp_path, monkeypatch):
     )
 
     mock_cred = "".join(["pa_", "at_", "mock_share_1234"])
+    relay_url = "https://url.twinerd.com/_novnc/32869/vnc.html?autoconnect=true&resize=scale"
     with (
         patch("cotutorial.tab_share.load_credentials", return_value=dict(access_token=mock_cred, email="tom@example.com")),
         patch("cotutorial.tab_share._resolve_tellmesh_auth", return_value=("https://tellmesh.com", "")),
-        patch("cotutorial.tab_share.resolve_live_twinerd_display", return_value={"display": ":100", "novnc_url": session.novnc_url}),
+        patch(
+            "cotutorial.tab_share.resolve_live_twinerd_display",
+            return_value={"display": ":100", "novnc_url": session.novnc_url, "novnc_relay_url": relay_url},
+        ),
     ):
         minted = share_twinerd_session(session, title="Live Tab", opener=opener)
         assert minted["status"] == "shared"
         assert minted["share_twinerd"] == "https://share.twinerd.com/s/tbs_0123456789abcdef01234567"
         assert reqs[0]["body"]["scope"] == "scope://digitname.com/cotutorial/live"
         assert reqs[0]["body"]["allowed_users"] == ["tom@example.com"]
-        assert reqs[0]["body"]["twinerd_ref"]["novnc_url"] == session.novnc_url
+        assert reqs[0]["body"]["twinerd_ref"]["novnc_url"] == relay_url
+        assert minted["local_novnc_url"] == session.novnc_url
 
     events: list[dict] = []
     with patch(
@@ -411,3 +416,24 @@ def test_workspace_share_tab_endpoint_and_html():
         )
     assert code_ok == 200
     assert json.loads(raw)["url_twinerd"] == "https://url.twinerd.com/s/tbs_0123456789abcdef01234567"
+
+
+def test_share_tab_omits_loopback_novnc_url_without_https_relay():
+    snap = {
+        "schema": "cotutorial.browser-tabs/v1",
+        "tabs": [{"browser": "firefox", "index": 1, "title": "App", "url": "https://app.heyasa.com/"}],
+        "counts": {"firefox": 1},
+    }
+    with (
+        patch("cotutorial.tab_share.list_recent_browser_tabs", return_value=snap),
+        patch("cotutorial.tab_share.resolve_live_twinerd_display", return_value={"display": ":98", "novnc_url": "http://127.0.0.1:6098/vnc.html"}),
+        patch("cotutorial.tab_share._resolve_tab_sessions_auth", return_value=("https://tellmesh.com", "mock-op-" + "a" * 12, "tom@example.com")),
+    ):
+        dry = share_browser_tab_session(
+            scope="heyasa.com/heyasa/app",
+            allowed_users="alice@example.com",
+            store_session=False,
+            dry_run=True,
+        )
+    assert "novnc_url" not in dry["tellmesh_payload"]["twinerd_ref"]
+    assert dry["local_novnc_url"] == "http://127.0.0.1:6098/vnc.html"

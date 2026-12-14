@@ -117,3 +117,34 @@ def test_the_cli_fails_closed_when_the_window_did_not_open(monkeypatch, tmp_path
         ["twinerd", "launch-browser", "--vm", "vm-t", "--snapshot", str(snap_open), "--url", REQUESTED, "--execute", "--json"]
     ) == 0
     assert json.loads(capsys.readouterr().out)["url_open"] is True
+
+
+def test_existing_cdp_auto_opens_requested_url_via_json_new(monkeypatch, tmp_path) -> None:
+    snap = tmp_path / "snap-new-tab"
+    snap.mkdir(parents=True, exist_ok=True)
+    open_pages = ["https://elsewhere.example/x"]
+
+    monkeypatch.setattr(
+        "cotutorial.twinerd_bridge.discover_twinerd_targets",
+        lambda: {
+            "available": True,
+            "targets": [{"target_id": "vm-t", "display": ":98", "novnc_url": "http://127.0.0.1:6098/vnc.html"}],
+        },
+    )
+    monkeypatch.setattr("cotutorial.twinerd_bridge.find_twinerd_mcp_bin", lambda: "")
+    monkeypatch.setattr("cotutorial.twinerd_bridge.subprocess.Popen", lambda *a, **k: None)
+
+    def fake(url_or_req, timeout=0.6):
+        full = getattr(url_or_req, "full_url", str(url_or_req))
+        if "/json/new?" in full:
+            open_pages.append(REQUESTED)
+            return _Resp({"id": "tab-2", "url": REQUESTED})
+        if full.endswith("/json/list"):
+            return _Resp([{"type": "page", "url": item} for item in open_pages])
+        return _Resp({"Browser": "Chrome/132"})
+
+    monkeypatch.setattr("cotutorial.twinerd_bridge.urllib.request.urlopen", fake)
+    res = launch_vm_browser_with_cdp(vm="vm-t", snapshot_dir=str(snap), url=REQUESTED, execute=True)
+    assert res["status"] == "ready"
+    assert res["launched_via"] == "cdp_new_tab"
+    assert res["url_open"] is True

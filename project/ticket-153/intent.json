@@ -1,0 +1,29 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-153",
+  "summary": "Auto-open URL in launch-browser CDP and avoid loopback novnc_url in share-tab (PLF-010)",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-153/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/browser_picker.py",
+    "src/cotutorial/models.py",
+    "src/cotutorial/tab_share.py",
+    "src/cotutorial/twinerd_bridge.py",
+    "tests/test_launch_browser_target_check.py",
+    "tests/test_tab_share.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

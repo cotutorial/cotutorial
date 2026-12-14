@@ -234,6 +234,70 @@ def discover_live_novnc_displays(ps_output: Optional[str] = None) -> List[Dict[s
     return entries
 
 
+def _resolve_novnc_relay_url(ws_port: Optional[int], *, target_id: str = "default", display: str = "") -> Optional[str]:
+    if not ws_port or int(ws_port) <= 0:
+        return None
+    explicit = (os.environ.get("TWINERD_NOVNC_RELAY_URL") or "").strip()
+    base = (os.environ.get("TWINERD_NOVNC_RELAY_BASE") or "").strip().rstrip("/")
+    if not explicit and not base:
+        relay_file = Path.home() / ".config" / "twinerd" / "relay.json"
+        if relay_file.is_file():
+            try:
+                cfg = json.loads(relay_file.read_text(encoding="utf-8"))
+                if isinstance(cfg, dict):
+                    explicit = str(cfg.get("relay_url") or cfg.get("novnc_relay_url") or "").strip()
+                    base = str(cfg.get("relay_base") or cfg.get("base_url") or "").strip().rstrip("/")
+            except (OSError, ValueError):
+                pass
+    subs = {
+        "ws_port": str(int(ws_port)),
+        "target_id": urllib.parse.quote(str(target_id or "default"), safe="-_."),
+        "display_num": urllib.parse.quote(str(display or "").lstrip(":"), safe=""),
+    }
+    raw = ""
+    if explicit:
+        raw = explicit.format(**subs) if "{" in explicit else explicit
+    elif base:
+        if "{" in base:
+            raw = base.format(**subs)
+        else:
+            p = int(ws_port)
+            raw = f"{base}/_novnc/{p}/vnc.html?autoconnect=true&resize=scale&path=_novnc/{p}/websockify"
+    if not raw:
+        return None
+    parsed = urllib.parse.urlparse(raw)
+    host = (parsed.hostname or "").lower().strip("[]")
+    if parsed.scheme.lower() != "https" or not host or host in ("127.0.0.1", "localhost", "::1", "0.0.0.0") or host.endswith(".localhost"):
+        return None
+    return raw
+
+
+def _read_unified_default_target() -> Optional[Dict[str, Any]]:
+    import tempfile
+
+    override = (os.environ.get("TWINERD_SESSION_REGISTRY_DIR") or "").strip()
+    reg_dir = Path(override) if override else (Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "twinerd-sessions")
+    reg_path = reg_dir / "targets.json"
+    try:
+        if not reg_path.is_file():
+            return None
+        doc = json.loads(reg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    targets = doc.get("targets") if isinstance(doc, dict) else None
+    if not isinstance(targets, dict) or not isinstance(targets.get("default"), dict):
+        return None
+    entry = dict(targets["default"])
+    ws_port = int(entry.get("ws_port") or 0)
+    if ws_port > 0:
+        try:
+            with socket.create_connection(("127.0.0.1", ws_port), timeout=0.2):
+                pass
+        except OSError:
+            return None
+    return entry
+
+
 def resolve_live_twinerd_display(
     *,
     display: Optional[str] = None,
@@ -251,28 +315,51 @@ def resolve_live_twinerd_display(
         if parsed_port is not None:
             for item in live:
                 if int(item["ws_port"]) == int(parsed_port):
-                    return {**item, "novnc_url": clean_url}
+                    relay = _resolve_novnc_relay_url(item.get("ws_port"), target_id=vm, display=item["display"])
+                    return {**item, "novnc_url": clean_url, "novnc_relay_url": relay}
 
     if clean_display:
         for item in live:
             if item["display"] == clean_display:
-                return {**item, "novnc_url": clean_url or item["novnc_url"]}
-        return {"display": clean_display, "ws_port": None, "rfb_port": None, "geometry": "1024x768", "novnc_url": clean_url}
+                relay = _resolve_novnc_relay_url(item.get("ws_port"), target_id=vm, display=item["display"])
+                return {**item, "novnc_url": clean_url or item["novnc_url"], "novnc_relay_url": relay}
+        return {"display": clean_display, "ws_port": None, "rfb_port": None, "geometry": "1024x768", "novnc_url": clean_url, "novnc_relay_url": None}
+
+    if vm == "default":
+        reg_default = _read_unified_default_target()
+        if reg_default:
+            ws_p = int(reg_default.get("ws_port") or 0) or None
+            disp = str(reg_default.get("display") or ":100")
+            relay = str(reg_default.get("novnc_relay_url") or "") or _resolve_novnc_relay_url(ws_p, target_id=vm, display=disp)
+            return {
+                "display": disp,
+                "ws_port": ws_p,
+                "rfb_port": reg_default.get("rfb_port"),
+                "geometry": f"{reg_default.get('width', 1024)}x{reg_default.get('height', 768)}",
+                "novnc_url": reg_default.get("novnc_url") or (f"http://127.0.0.1:{ws_p}/vnc.html?autoconnect=true&resize=scale" if ws_p else None),
+                "novnc_relay_url": relay,
+            }
 
     if live:
-        return dict(live[0])
+        top = dict(live[0])
+        top["novnc_relay_url"] = _resolve_novnc_relay_url(top.get("ws_port"), target_id=vm, display=top["display"])
+        return top
 
     targets = discover_twinerd_targets().get("targets") or []
     for t in targets:
         if t.get("target_id") == vm or t.get("display"):
+            ws_p = urllib.parse.urlparse(str(t.get("novnc_url") or "")).port
+            disp = str(t.get("display") or ":100")
+            relay = str(t.get("novnc_relay_url") or "") or _resolve_novnc_relay_url(ws_p, target_id=vm, display=disp)
             return {
-                "display": str(t.get("display") or ":100"),
-                "ws_port": urllib.parse.urlparse(str(t.get("novnc_url") or "")).port,
+                "display": disp,
+                "ws_port": ws_p,
                 "rfb_port": None,
                 "geometry": str(t.get("resolution") or "1024x768"),
                 "novnc_url": str(t.get("novnc_url") or "") or None,
+                "novnc_relay_url": relay,
             }
-    return {"display": ":100", "ws_port": None, "rfb_port": None, "geometry": "1024x768", "novnc_url": clean_url}
+    return {"display": ":100", "ws_port": None, "rfb_port": None, "geometry": "1024x768", "novnc_url": clean_url, "novnc_relay_url": None}
 
 
 def _build_x11_chrome_env(display: str) -> Dict[str, str]:
