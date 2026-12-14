@@ -1052,21 +1052,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
         eff_executor = str(args.executor or "standard")
         auto_uses_twinerd = False
+        auto_routed_plan: Optional[Dict[str, Any]] = None
         if eff_executor == "auto":
             try:
                 tut_auto = load_run(args.resume_run_id)[0] if args.resume_run_id else plan_tutorial(args.target)[0]
                 if not args.resume_run_id and args.vars:
                     tut_auto = render_tutorial_vars(tut_auto, parse_var_entries(args.vars))
-                auto_uses_twinerd = (
-                    select_tutorial_executor(
-                        tut_auto,
-                        env=str(getattr(args, "env", "local") or "local"),
-                        tab_url=getattr(args, "tab_url", None),
-                        novnc_url=getattr(args, "novnc_url", None),
-                    )["recommended_executor"]
-                    == "twinerd"
+                auto_routed_plan = select_tutorial_executor(
+                    tut_auto,
+                    env=str(getattr(args, "env", "local") or "local"),
+                    tab_url=getattr(args, "tab_url", None),
+                    novnc_url=getattr(args, "novnc_url", None),
                 )
+                auto_uses_twinerd = auto_routed_plan["recommended_executor"] == "twinerd"
             except (TutorialNotFoundError, FileNotFoundError, ValueError):
+                auto_routed_plan = None
                 auto_uses_twinerd = False
         use_graph = bool(getattr(args, "graph", False) and not args.json)
         live_renderer = _graph_view().SplitGraphLiveRenderer(
@@ -1106,6 +1106,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     surface=str(getattr(args, "surface", "auto") or "auto"),
                     env=str(getattr(args, "env", "local") or "local"),
                     env_target=getattr(args, "env_target", None),
+                    routed_plan=auto_routed_plan,
                 )
         else:
             tut, run = run_tutorial(
@@ -1129,6 +1130,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 surface=str(getattr(args, "surface", "auto") or "auto"),
                 env=str(getattr(args, "env", "local") or "local"),
                 env_target=getattr(args, "env_target", None),
+                routed_plan=auto_routed_plan,
             )
         tw_res = None
         if args.twinerd:
@@ -1854,19 +1856,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.reg_command == "run":
             eff_reg_executor = str(args.executor or "standard")
             reg_auto_uses_twinerd = False
+            reg_auto_routed_plan: Optional[Dict[str, Any]] = None
             if eff_reg_executor == "auto":
                 try:
                     tut_reg_auto = plan_tutorial(args.target)[0]
-                    reg_auto_uses_twinerd = (
-                        select_tutorial_executor(
-                            tut_reg_auto,
-                            env=str(getattr(args, "env", "local") or "local"),
-                            tab_url=getattr(args, "tab_url", None),
-                            novnc_url=getattr(args, "novnc_url", None),
-                        )["recommended_executor"]
-                        == "twinerd"
+                    reg_auto_routed_plan = select_tutorial_executor(
+                        tut_reg_auto,
+                        env=str(getattr(args, "env", "local") or "local"),
+                        tab_url=getattr(args, "tab_url", None),
+                        novnc_url=getattr(args, "novnc_url", None),
                     )
+                    reg_auto_uses_twinerd = reg_auto_routed_plan["recommended_executor"] == "twinerd"
                 except (TutorialNotFoundError, FileNotFoundError, ValueError):
+                    reg_auto_routed_plan = None
                     reg_auto_uses_twinerd = False
             use_graph = bool(getattr(args, "graph", False) and not args.json)
             live_renderer = _graph_view().SplitGraphLiveRenderer(
@@ -1948,6 +1950,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 surface=str(getattr(args, "surface", "auto") or "auto"),
                 env=str(getattr(args, "env", "local") or "local"),
                 env_target=getattr(args, "env_target", None),
+                routed_plan=reg_auto_routed_plan,
             )
             if args.save_portal:
                 save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-registry")
