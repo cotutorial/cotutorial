@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-137",
+  "summary": "Expose twinerd-tui color themes, resizable split ratios and html desktop GUI modes in CLI",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-137/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/graph_view.py",
+    "tests/test_graph_view.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "0a44a6d3bd5cf018a0882679e83441b1790fa7f9",
+    "targetBranch": "main",
+    "outcome": "Expose twinerd-tui color themes, resizable split ratios (◉ handle), and html/desktop GUI modes in cotutorial CLI and graph_view facade.",
+    "nonGoals": [
+      "Duplicate twinerd_tui rendering internals inside cotutorial",
+      "Alter existing workflow execution or approval semantics"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Extend the thin graph_view facade and CLI parser flags to forward theme, split coordinates, and html/desktop modes cleanly to twinerd_tui.",
+      "components": [
+        {
+          "name": "graph-view-cli-wiring",
+          "paths": [
+            "src/cotutorial/graph_view.py",
+            "src/cotutorial/cli.py"
+          ]
+        },
+        {
+          "name": "graph-view-tests",
+          "paths": [
+            "tests/test_graph_view.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add --theme, --x-split, --y-split, and html/desktop/auto --gui-mode options on cotutorial plan/verify/run/registry run"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert ticket-137 branch; default auto/semantic CLI behavior stays backward-compatible."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider tests/test_graph_view.py tests/test_screen_ocr.py -q",
+          "./project/governance-check.sh --actor agent --base main --head HEAD"
+        ],
+        "evidence": "Graph view, OCR, theme, 3-pane split, HTML/desktop mode, and CLI flag tests pass with GOV-PASS."
+      }
+    ]
+  }
+}

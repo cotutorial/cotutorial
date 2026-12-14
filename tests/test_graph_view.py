@@ -657,3 +657,77 @@ def test_live_renderer_handles_sigwinch_resize_cleanly(monkeypatch: pytest.Monke
         use_ansi=False,
     )
     assert "PIXELS" in "\n".join(pix_panel) and "DIGITNAME.COM" not in "\n".join(pix_panel)
+
+
+def test_color_themes_html_desktop_modes_split_handle_and_cli_flags() -> None:
+    from cotutorial.cli import _build_parser
+    from cotutorial.graph_view import (
+        COLOR_MODES,
+        GUI_MODES,
+        ResizableWorkspaceController,
+        build_heyasa_workspace_state,
+        compute_3pane_geometry,
+        render_desktop_vm_screen,
+        render_html_to_ascii,
+        render_interactive_ascii_html,
+    )
+
+    assert {"full-color", "256-color", "ansi16", "high-contrast", "bw"} <= set(COLOR_MODES)
+    assert {"desktop", "html", "semantic"} <= set(GUI_MODES)
+
+    tut = _gui_tutorial_dict()
+    html_sample = "<main><h1>Portal Offer</h1><button id='go'>Run Scenario</button></main>"
+    split_3pane = render_split_graph_view(
+        tut,
+        {},
+        ["Step 1 running", "Step 2 queued"],
+        total_width=100,
+        total_height=22,
+        x_split=0.55,
+        y_split=0.45,
+        color_mode="high-contrast",
+        gui_mode="html",
+        use_ansi=False,
+        gui_state={"enabled": True, "display": ":100", "url": "https://digitname.com/", "html": html_sample},
+    )
+    assert "◉" in split_3pane
+    assert "Portal Offer" in split_3pane or "PORTAL OFFER" in split_3pane
+
+    desktop_res = render_desktop_vm_screen(
+        _make_test_png_rgb(48, 24),
+        cols=60,
+        rows=14,
+        window_title="Twinerd VM Desktop",
+        elements=[{"role": "button", "text": "Launch VM", "x": 40, "y": 40, "w": 120, "h": 28}],
+        color_mode="bw",
+        use_ansi=False,
+    )
+    assert "Twinerd VM Desktop" in desktop_res["text"]
+
+    html_res = render_html_to_ascii(html_sample, cols=64, rows=12, color_mode="full-color")
+    assert "Portal Offer" in html_res["text"] or "PORTAL OFFER" in html_res["text"]
+    rendered_html = render_interactive_ascii_html(
+        [{"role": "h1", "text": "Portal Offer", "x": 10, "y": 10, "w": 200, "h": 30}],
+        title="Portal Offer",
+        theme="high-contrast",
+    )
+    assert "Portal Offer" in rendered_html and "dn-ascii" in rendered_html
+
+    ws_state = build_heyasa_workspace_state(preset="twinerd-heyasa", x_split=0.55, y_split=0.45, color_mode="high-contrast")
+    assert ws_state["schema"] == "willcore.workspace-state/v1"
+    ctrl = ResizableWorkspaceController(x_split=0.55, y_split=0.45, color_mode="high-contrast")
+    geom = compute_3pane_geometry(100, 24, x_split=ctrl.x_split, y_split=ctrl.y_split)
+    assert geom.split_x > 40
+
+    parser = _build_parser()
+    parsed_run = parser.parse_args(
+        ["run", "demo", "-g", "--theme", "high-contrast", "--gui-mode", "html", "--x-split", "0.55", "--y-split", "0.45"]
+    )
+    assert parsed_run.theme == "high-contrast"
+    assert parsed_run.gui_mode == "html"
+    assert parsed_run.x_split == pytest.approx(0.55)
+    assert parsed_run.y_split == pytest.approx(0.45)
+
+    parsed_plan = parser.parse_args(["plan", "demo", "-g", "--theme", "bw", "--x-split", "0.60", "--y-split", "0.50"])
+    assert parsed_plan.theme == "bw" and parsed_plan.x_split == pytest.approx(0.60)
+
