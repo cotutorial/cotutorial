@@ -945,8 +945,31 @@ def run_tutorial(
     twinerd_bound_emitted: bool = False
     share_requested = bool(share_twinerd or os.environ.get("COTUTORIAL_SHARE_TWINERD") == "1")
 
+    resolved_router_env: Optional[str] = None
+    step_route_map: Dict[str, Dict[str, Any]] = {}
+    if executor == "auto":
+        from cotutorial.task_router import resolve_router_env, route_tutorial
+
+        resolved_router_env = resolve_router_env(env, tab_url=tab_url, novnc_url=novnc_url)
+        routed_plan = route_tutorial(tut, env=resolved_router_env)
+        step_route_map = {
+            str(dec.get("step_id") or ""): dec
+            for dec in (routed_plan.get("decisions") or [])
+            if isinstance(dec, dict) and dec.get("step_id")
+        }
+    has_twinerd_steps = (
+        executor == "twinerd"
+        or (
+            executor == "auto"
+            and any(
+                str(d.get("executor") or "") == "twinerd" and not d.get("human_gate_required")
+                for d in step_route_map.values()
+            )
+        )
+    )
+
     def _build_gui_context() -> Optional[Dict[str, Any]]:
-        if executor != "twinerd":
+        if not has_twinerd_steps and twinerd_session is None:
             return None
         ctx: Dict[str, Any] = {"enabled": True, "vm": vm}
         if twinerd_session is not None:
@@ -982,6 +1005,15 @@ def run_tutorial(
             }
         )
 
+    def _annotate_route(result: Dict[str, Any], route_decision: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        if route_decision is None:
+            return result
+        if route_decision.get("selected_adapter"):
+            result.setdefault("selected_adapter", str(route_decision["selected_adapter"]))
+        if route_decision.get("router_backend"):
+            result.setdefault("router_backend", str(route_decision["router_backend"]))
+        return result
+
     def _run_one_step(step: TutorialStep) -> Dict[str, Any]:
         nonlocal twinerd_session, twinerd_share, twinerd_share_error, twinerd_bound_emitted
         sid = step.id
@@ -1001,6 +1033,14 @@ def run_tutorial(
             if override is not None:
                 result = dict(result, probe_source="override")
             return result
+        route_decision: Optional[Dict[str, Any]] = None
+        effective_executor = executor
+        if executor == "auto":
+            from cotutorial.task_router import route_tutorial_step
+
+            route_decision = step_route_map.get(sid) or route_tutorial_step(step, env=resolved_router_env)
+            routed_exec = str(route_decision.get("executor") or "shell")
+            effective_executor = "shell" if routed_exec == "nlp2cmd" else routed_exec
         if dry_run or not yes:
             links = list(step.bang_links)
             msg = "Mutating step paused (pass --yes to authorize execution)."
@@ -1009,12 +1049,17 @@ def run_tutorial(
                 msg = "Mutating step requires --yes and TellMesh grant receipt."
             from cotutorial.surface_executor import redact_surface_action
 
-            return {
+            paused: Dict[str, Any] = {
                 "status": "awaiting_human",
                 "message": msg,
                 "bang_links": links,
                 "bang_commands": [redact_surface_action(c) for c in step.bang_commands],
             }
+            if route_decision is not None:
+                paused["routed_executor"] = effective_executor
+                if route_decision.get("human_gate_required") or effective_executor == "human_gate":
+                    paused["human_gate_required"] = True
+            return _annotate_route(paused, route_decision)
         if step.requires_grant:
             if not grant_receipt:
                 uri = f"proc://cotutorial/step/{tut.id}/{step.id}/v1"
@@ -1024,14 +1069,30 @@ def run_tutorial(
                     "bang_links": [build_tellmesh_permission_url(uri, effect="exec", reason=step.title)],
                 }
             verify_grant_receipt(grant_receipt, required_effect="exec")
-        if executor == "shell":
-            return _execute_step_commands(
-                step,
-                global_allowed=global_allowed,
-                per_step=per_step_allowed,
-                command_timeout=command_timeout,
+        if route_decision is not None and (route_decision.get("human_gate_required") or effective_executor == "human_gate"):
+            return {
+                "status": "awaiting_human",
+                "executor": "human_gate",
+                "selected_adapter": str(route_decision.get("selected_adapter") or "human_gate"),
+                "router_backend": str(route_decision.get("router_backend") or ""),
+                "human_gate_required": True,
+                "needs_human": True,
+                "message": str(route_decision.get("reason") or step.description or "Human gate required by task router."),
+                "boundary_code": step.boundary_code or "human_gate",
+                "bang_links": list(step.bang_links),
+                "bang_commands": list(step.bang_commands),
+            }
+        if effective_executor == "shell":
+            return _annotate_route(
+                _execute_step_commands(
+                    step,
+                    global_allowed=global_allowed,
+                    per_step=per_step_allowed,
+                    command_timeout=command_timeout,
+                ),
+                route_decision,
             )
-        if executor == "twinerd":
+        if effective_executor == "twinerd":
             from cotutorial.twinerd_executor import (
                 bind_scoped_tab_session,
                 execute_twinerd_step,
@@ -1043,12 +1104,15 @@ def run_tutorial(
                 if not eff_tab_url and tab_index is None and not tab_match:
                     from cotutorial.twinerd_executor import redact_twinerd_action_command
 
-                    return {
-                        "status": "awaiting_human",
-                        "executor": "twinerd",
-                        "message": "Scoped Twinerd execution requires --tab-url URL, --tab N, or --tab-match TEXT (or a scoped navigate URL in the tutorial).",
-                        "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
-                    }
+                    return _annotate_route(
+                        {
+                            "status": "awaiting_human",
+                            "executor": "twinerd",
+                            "message": "Scoped Twinerd execution requires --tab-url URL, --tab N, or --tab-match TEXT (or a scoped navigate URL in the tutorial).",
+                            "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
+                        },
+                        route_decision,
+                    )
                 try:
                     twinerd_session = bind_scoped_tab_session(
                         tab_url=eff_tab_url,
@@ -1062,12 +1126,15 @@ def run_tutorial(
                         connector=connector,
                     )
                 except Exception as exc:
-                    return {
-                        "status": "failed",
-                        "executor": "twinerd",
-                        "error": type(exc).__name__,
-                        "message": f"Failed to bind scoped Twinerd browser tab: {redact_secrets(str(exc))}",
-                    }
+                    return _annotate_route(
+                        {
+                            "status": "failed",
+                            "executor": "twinerd",
+                            "error": type(exc).__name__,
+                            "message": f"Failed to bind scoped Twinerd browser tab: {redact_secrets(str(exc))}",
+                        },
+                        route_decision,
+                    )
             if not twinerd_bound_emitted:
                 if share_requested and twinerd_share is None:
                     try:
@@ -1111,22 +1178,38 @@ def run_tutorial(
                     step_exec.setdefault("url_twinerd", str(twinerd_share["url_twinerd"]))
             elif twinerd_share_error:
                 step_exec.setdefault("share_error", twinerd_share_error)
-            return step_exec
-        if executor == "surface":
-            from cotutorial.surface_executor import execute_surface_step
+            return _annotate_route(step_exec, route_decision)
+        if effective_executor == "surface":
+            from cotutorial.surface_executor import ENVIRONMENTS as SURFACE_ENVIRONMENTS, execute_surface_step
 
-            return execute_surface_step(
-                step,
-                surface=surface,
-                env=env,
-                env_target=env_target,
-                global_allowed=global_allowed,
-                per_step=per_step_allowed,
-                command_timeout=command_timeout,
-                mcp_client=surface_mcp_client,
-                runner_fn=surface_runner,
+            surface_env = env
+            if executor == "auto":
+                norm_surface_env = str(env or "local").strip().lower()
+                if norm_surface_env not in SURFACE_ENVIRONMENTS:
+                    surface_env = {
+                        "logged-in-cdp-tab": "local",
+                        "local-wayland-uinput": "local",
+                        "local-x11-user": "local",
+                        "headless-ci": "local",
+                        "docker-novnc": "docker",
+                        "remote-ssh-sudo": "ssh",
+                    }.get(norm_surface_env, "local")
+
+            return _annotate_route(
+                execute_surface_step(
+                    step,
+                    surface=surface,
+                    env=surface_env,
+                    env_target=env_target,
+                    global_allowed=global_allowed,
+                    per_step=per_step_allowed,
+                    command_timeout=command_timeout,
+                    mcp_client=surface_mcp_client,
+                    runner_fn=surface_runner,
+                ),
+                route_decision,
             )
-        return {"status": "passed", "message": "Authorized mutating step plan ready."}
+        return _annotate_route({"status": "passed", "message": "Authorized mutating step plan ready."}, route_decision)
 
     if not resume_run_id:
         _emit_step_event("run_start")
@@ -1145,7 +1228,7 @@ def run_tutorial(
         gui_preview: Optional[Dict[str, Any]] = None
         if (
             on_step_event is not None
-            and executor == "twinerd"
+            and (executor == "twinerd" or (executor == "auto" and step_res.get("executor") == "twinerd"))
             and twinerd_session is not None
             and cdp_runner is None
             and str(getattr(twinerd_session, "ws_url", "")).startswith(("ws://", "wss://"))
@@ -1239,9 +1322,18 @@ def run_tutorial(
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)
+    overall_status = reduced["overall_status"]
+    if executor == "auto" and overall_status == "ready" and not reduced["failed_steps"]:
+        ready_ids = reduced.get("ready_machine") or []
+        if ready_ids and all(
+            (step_results.get(sid) or {}).get("status") == "awaiting_human"
+            and (step_results.get(sid) or {}).get("human_gate_required")
+            for sid in ready_ids
+        ):
+            overall_status = "awaiting_human"
     analysis = analyze_blocker(tut, reduced["failed_steps"][0], step_results.get(reduced["failed_steps"][0]) or {}) if reduced["failed_steps"] else None
     run = TutorialRun(
-        run_id=run_id, tutorial_id=tut.id, plan_hash=tut.plan_hash, overall_status=reduced["overall_status"],
+        run_id=run_id, tutorial_id=tut.id, plan_hash=tut.plan_hash, overall_status=overall_status,
         step_results=step_results, waves=waves, oqllm_analysis=analysis,
     )
     save_run(run, tut)
