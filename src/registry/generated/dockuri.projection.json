@@ -1,0 +1,229 @@
+{
+  "authority": "catalog_only_no_execution_grant",
+  "entries": [
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Sign in to cotutorial via PersonAuth RFC 8628 Device Grant",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/auth/login/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/auth/login/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Map a tutorial step into canonical kvm:// connector and twinerd-mcp actions",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/kvm/plan/v1",
+      "kind": "query",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/kvm/plan/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Discover available TUI, GUI, and VUI surface backends across local, Twinerd, Kasm, willmux, Docker, and SSH (observation-only)",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/surfaces/discover/v1",
+      "kind": "query",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/surfaces/discover/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Execute a fail-closed Co-Tutorial scenario across TUI, GUI, and VUI surfaces with cryptographic run receipt",
+      "effects": [
+        "unknown",
+        "unknown"
+      ],
+      "id": "proc://cotutorial/surfaces/run/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/surfaces/run/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Analyze a failing step or human boundary blocker through oqllm.com",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/tutorial/analyze/v1",
+      "kind": "query",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/tutorial/analyze/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Generate a dual human+machine tutorial via oqllm with secret redaction and Rust DAG validation",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/tutorial/generate/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/tutorial/generate/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Compute deterministic topological wave plan for a tutorial",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/tutorial/plan/v1",
+      "kind": "query",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/tutorial/plan/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Run read-only machine probes and detect human boundary pauses",
+      "effects": [
+        "unknown",
+        "unknown"
+      ],
+      "id": "proc://cotutorial/tutorial/verify/v1",
+      "kind": "query",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/tutorial/verify/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Plan PC browser tab/cookie cloning (twinerd-browser-vault) and Lockerless password import",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/twinerd/clone_plan/v1",
+      "kind": "query",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/twinerd/clone_plan/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Observe Twinerd VM via desktop_observe, plan KVM actions via OQLLM Vision/POA, and drive bounded demo",
+      "effects": [
+        "unknown",
+        "unknown"
+      ],
+      "id": "proc://cotutorial/twinerd/demo/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/twinerd/demo/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Stage HTML step guide into Twinerd VM noVNC embedded browser and send OSD coaching notifications",
+      "effects": [
+        "unknown",
+        "unknown"
+      ],
+      "id": "proc://cotutorial/twinerd/guide/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/twinerd/guide/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Launch cloned Twinerd VM Chrome with --remote-debugging-port and target display/noVNC diagnostics",
+      "effects": [
+        "unknown",
+        "unknown"
+      ],
+      "id": "proc://cotutorial/twinerd/launch_browser/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/twinerd/launch_browser/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Plan TellMesh service sharing + Lockerless lease handoff (OQLLM to Codex)",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/twinerd/share_plan/v1",
+      "kind": "query",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/twinerd/share_plan/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Open single-use Lockerless share in VM and inject via origin-checked CDP or auto-wiping clipboard",
+      "effects": [
+        "unknown",
+        "unknown"
+      ],
+      "id": "proc://cotutorial/twinerd/vm_inject/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/twinerd/vm_inject/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Serve loopback-only split-screen Monitor + Redacted Chat + Host Lockerless Relay workspace",
+      "effects": [
+        "unknown"
+      ],
+      "id": "proc://cotutorial/twinerd/workspace/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/twinerd/workspace/v1"
+    },
+    {
+      "content_sha256": "sha256:f967bc5eb099cc96357a9a1763d21618870637c6343c0d2a07a061e1710e4c38",
+      "desc": "Execute 5-mode UriBus workflow through urirun decision-loop acceptance gate with UrtLogStore live mirror",
+      "effects": [
+        "unknown",
+        "unknown"
+      ],
+      "id": "proc://cotutorial/uribus/run/v1",
+      "kind": "command",
+      "source_id": "DOCKURI_PROCESSES",
+      "source_kind": "poa-process",
+      "source_path": "dockuri.json",
+      "uri": "proc://cotutorial/uribus/run/v1"
+    }
+  ],
+  "entry_count": 16,
+  "generated_by": "wellmanifest-registry/0.1.0",
+  "grants_execution_authority": false,
+  "projection_id": "DOCKURI_V1",
+  "schema": "wellmanifest.registry/projection/v1",
+  "source_dsl": "src/registry/dockuri.registry.policy",
+  "spec_sha256": "sha256:c27c960946ad46d96f053bc9851b11d5c96b551d30aa2894add579e325d92978",
+  "target_schema": "wellmanifest.poa/registry/v1",
+  "ttl": null
+}

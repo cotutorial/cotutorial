@@ -1,0 +1,18 @@
+# wellmanifest.registry/toon@1 projection=DOCKURI_V1 schema=wellmanifest.poa/registry/v1
+entries[16]{id,uri,source_kind,effects}:
+  proc://cotutorial/auth/login/v1,proc://cotutorial/auth/login/v1,poa-process,unknown
+  proc://cotutorial/kvm/plan/v1,proc://cotutorial/kvm/plan/v1,poa-process,unknown
+  proc://cotutorial/surfaces/discover/v1,proc://cotutorial/surfaces/discover/v1,poa-process,unknown
+  proc://cotutorial/surfaces/run/v1,proc://cotutorial/surfaces/run/v1,poa-process,unknown|unknown
+  proc://cotutorial/tutorial/analyze/v1,proc://cotutorial/tutorial/analyze/v1,poa-process,unknown
+  proc://cotutorial/tutorial/generate/v1,proc://cotutorial/tutorial/generate/v1,poa-process,unknown
+  proc://cotutorial/tutorial/plan/v1,proc://cotutorial/tutorial/plan/v1,poa-process,unknown
+  proc://cotutorial/tutorial/verify/v1,proc://cotutorial/tutorial/verify/v1,poa-process,unknown|unknown
+  proc://cotutorial/twinerd/clone_plan/v1,proc://cotutorial/twinerd/clone_plan/v1,poa-process,unknown
+  proc://cotutorial/twinerd/demo/v1,proc://cotutorial/twinerd/demo/v1,poa-process,unknown|unknown
+  proc://cotutorial/twinerd/guide/v1,proc://cotutorial/twinerd/guide/v1,poa-process,unknown|unknown
+  proc://cotutorial/twinerd/launch_browser/v1,proc://cotutorial/twinerd/launch_browser/v1,poa-process,unknown|unknown
+  proc://cotutorial/twinerd/share_plan/v1,proc://cotutorial/twinerd/share_plan/v1,poa-process,unknown
+  proc://cotutorial/twinerd/vm_inject/v1,proc://cotutorial/twinerd/vm_inject/v1,poa-process,unknown|unknown
+  proc://cotutorial/twinerd/workspace/v1,proc://cotutorial/twinerd/workspace/v1,poa-process,unknown
+  proc://cotutorial/uribus/run/v1,proc://cotutorial/uribus/run/v1,poa-process,unknown|unknown
