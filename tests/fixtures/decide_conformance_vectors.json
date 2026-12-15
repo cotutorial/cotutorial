@@ -72,7 +72,9 @@
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-AUTONOMY-CONFIRM-GATE",
         "negated": false,
-        "slots": {"entry": "openrouter"}
+        "slots": {
+          "entry": "openrouter"
+        }
       }
     },
     {
@@ -85,7 +87,9 @@
         "execution_allowed": true,
         "blocked_by_constraint": null,
         "negated": false,
-        "slots": {"entry": "openrouter"}
+        "slots": {
+          "entry": "openrouter"
+        }
       }
     },
     {
@@ -111,7 +115,10 @@
         "execution_allowed": true,
         "blocked_by_constraint": null,
         "negated": false,
-        "slots": {"browser": "chrome", "vm": "dev-onboarding"}
+        "slots": {
+          "browser": "chrome",
+          "vm": "dev-onboarding"
+        }
       }
     },
     {
@@ -124,6 +131,45 @@
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-AUTONOMY-SUGGEST-GATE",
         "negated": false,
+        "slots": {}
+      }
+    },
+    {
+      "id": "neg_pl_descriptive_particle",
+      "query": "willmos nie ma sudo, pokaz audyt lockerless",
+      "autonomy_mode": "suggest",
+      "expected": {
+        "selected_uri": "proc://lockerless/audit/list",
+        "risk_score": 1,
+        "execution_allowed": true,
+        "blocked_by_constraint": null,
+        "negated": false,
+        "slots": {}
+      }
+    },
+    {
+      "id": "neg_en_descriptive_particle",
+      "query": "the host has no sudo, list secrets in lockerless",
+      "autonomy_mode": "suggest",
+      "expected": {
+        "selected_uri": "proc://lockerless/secrets/list",
+        "risk_score": 1,
+        "execution_allowed": true,
+        "blocked_by_constraint": null,
+        "negated": false,
+        "slots": {}
+      }
+    },
+    {
+      "id": "neg_pl_modal_directive",
+      "query": "nie wolno usuwac sekretow w lockerless",
+      "autonomy_mode": "suggest",
+      "expected": {
+        "selected_uri": "proc://lockerless/secrets/put",
+        "risk_score": 3,
+        "execution_allowed": false,
+        "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
+        "negated": true,
         "slots": {}
       }
     }
