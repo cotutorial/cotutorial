@@ -215,6 +215,47 @@ def match_intent(query: str, catalog_entries: List[str]) -> Tuple[int, float]:
     return int(best_idx.value), float(score_milli.value) / 1000.0
 
 
+_NEG_FOLD = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzacelnoszz")
+_NEG_STRONG = frozenset({"anuluj", "zatrzymaj", "pomin", "zakaz", "cancel", "stop", "skip", "forbid"})
+_NEG_PARTICLES = frozenset({"nie", "bez", "not", "no", "dont", "never", "without", "wont", "cant"})
+_NEG_FILLER = frozenset({"prosze", "please", "wolno", "juz", "teraz", "sie", "ever", "just", "again", "yet"})
+_NEG_ACTION_EXACT = frozenset({
+    "run", "execute", "exec", "delete", "remove", "deploy", "push", "merge", "commit", "publish", "install",
+    "restart", "start", "send", "apply", "change", "modify", "overwrite", "reveal", "share", "create", "issue",
+    "drop", "reset", "wipe", "kill", "touch", "open", "click", "approve", "release", "upgrade", "update", "rm",
+    "proceed", "continue", "use", "print", "show", "expose", "do", "rotate", "disable", "enable", "stop",
+    "rob", "zrob",
+})
+_NEG_ACTION_STEMS = (
+    "urucham", "uruchom", "odpal", "wykon", "usun", "usuw", "kasuj", "skasuj", "wdraz", "wdroz", "instal",
+    "publik", "restart", "startuj", "wysyl", "wysl", "scal", "nadpis", "zmien", "modyfik", "edyt", "zatwierdz",
+    "akceptuj", "otwier", "otworz", "klik", "wpisuj", "wpisz", "kopiuj", "przenos", "przenies", "wylacz",
+    "wlacz", "aktualiz", "resetuj", "czysc", "wyczysc", "zapisuj", "zapisz", "udostepn", "ujawn", "pokazuj",
+    "pokaz", "wydawaj", "wydaj", "tworz", "utworz", "generuj", "podmien", "commituj", "pushuj", "merguj",
+)
+
+
+def _detect_negation_fallback(query: str) -> bool:
+    norm = (query or "").replace("n't", "nt").replace("n\u2019t", "nt")
+    folded = "".join(ch if ch.isalnum() else " " for ch in norm.translate(_NEG_FOLD).lower())
+    toks = [t for t in folded.split() if t]
+    for i, tok in enumerate(toks):
+        if tok in _NEG_STRONG:
+            return True
+        if tok not in _NEG_PARTICLES:
+            continue
+        seen = 0
+        for nxt in toks[i + 1:]:
+            if seen >= 2:
+                break
+            if nxt in _NEG_FILLER:
+                continue
+            seen += 1
+            if nxt in _NEG_ACTION_EXACT or nxt.startswith(_NEG_ACTION_STEMS):
+                return True
+    return False
+
+
 def detect_negation(query: str) -> bool:
     """Detect PL/EN negation or cancellation directives (`CONF-05`) via Rust kernel."""
     lib = _load_kernel()
@@ -225,9 +266,7 @@ def detect_negation(query: str) -> bool:
         if rc != 0:
             raise NativeArtifactError(f"cotutorial_detect_negation_v1 failed with rc={rc}")
         return bool(out_flag.value)
-    folded = (query or "").lower().replace("'", "")
-    neg = {"nie", "bez", "anuluj", "zatrzymaj", "pomin", "not", "no", "dont", "never", "cancel", "stop", "skip", "without"}
-    return any(tok in neg for tok in folded.split())
+    return _detect_negation_fallback(query)
 
 
 def extract_slots(query: str) -> Dict[str, str]:

@@ -23,7 +23,22 @@ def test_rust_levenshtein_negation_and_slot_extraction() -> None:
 
     assert detect_negation("nie uruchamiaj teraz tego scenariusza") is True
     assert detect_negation("please don't execute on prod") is True
+    assert detect_negation("nie wolno usuwac sekretow w lockerless") is True
+    assert detect_negation("anuluj wdrozenie") is True
     assert detect_negation("clone chrome browser into dev-onboarding") is False
+    assert detect_negation("willmos nie ma sudo, zainstaluj oqllm jako root") is False
+    assert detect_negation("the host has no sudo, list secrets in lockerless") is False
+    assert detect_negation("dzialania wymagajace uprawnien root bez dostepu ssh") is False
+
+    from cotutorial import _detect_negation_fallback
+    for q in (
+        "nie uruchamiaj teraz tego scenariusza",
+        "please don't execute on prod",
+        "nie wolno usuwac sekretow w lockerless",
+        "willmos nie ma sudo, zainstaluj oqllm jako root",
+        "the host has no sudo, list secrets in lockerless",
+    ):
+        assert _detect_negation_fallback(q) is detect_negation(q), q
 
     sample_secret = "ghp_" + "1234567890abcdefghij"
     slots = extract_slots(f"klonuj chrome https://github.com/heyasa/willman/settings --vm dev-onboarding api_key {sample_secret}")

@@ -377,33 +377,115 @@ fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> usize {
     prev[m]
 }
 
+fn negation_is_action(tok: &str) -> bool {
+    if matches!(
+        tok,
+        "run"
+            | "execute"
+            | "exec"
+            | "delete"
+            | "remove"
+            | "deploy"
+            | "push"
+            | "merge"
+            | "commit"
+            | "publish"
+            | "install"
+            | "restart"
+            | "start"
+            | "send"
+            | "apply"
+            | "change"
+            | "modify"
+            | "overwrite"
+            | "reveal"
+            | "share"
+            | "create"
+            | "issue"
+            | "drop"
+            | "reset"
+            | "wipe"
+            | "kill"
+            | "touch"
+            | "open"
+            | "click"
+            | "approve"
+            | "release"
+            | "upgrade"
+            | "update"
+            | "rm"
+            | "proceed"
+            | "continue"
+            | "use"
+            | "print"
+            | "show"
+            | "expose"
+            | "do"
+            | "rotate"
+            | "disable"
+            | "enable"
+            | "stop"
+            | "rob"
+            | "zrob"
+    ) {
+        return true;
+    }
+    const STEMS: &[&str] = &[
+        "urucham", "uruchom", "odpal", "wykon", "usun", "usuw", "kasuj", "skasuj", "wdraz",
+        "wdroz", "instal", "publik", "restart", "startuj", "wysyl", "wysl", "scal", "nadpis",
+        "zmien", "modyfik", "edyt", "zatwierdz", "akceptuj", "otwier", "otworz", "klik",
+        "wpisuj", "wpisz", "kopiuj", "przenos", "przenies", "wylacz", "wlacz", "aktualiz",
+        "resetuj", "czysc", "wyczysc", "zapisuj", "zapisz", "udostepn", "ujawn", "pokazuj",
+        "pokaz", "wydawaj", "wydaj", "tworz", "utworz", "generuj", "podmien", "commituj",
+        "pushuj", "merguj",
+    ];
+    STEMS.iter().any(|stem| tok.starts_with(stem))
+}
+
+fn negation_is_strong(tok: &str) -> bool {
+    matches!(
+        tok,
+        "anuluj" | "zatrzymaj" | "pomin" | "zakaz" | "cancel" | "stop" | "skip" | "forbid"
+    )
+}
+
+fn negation_is_particle(tok: &str) -> bool {
+    matches!(
+        tok,
+        "nie" | "bez" | "not" | "no" | "dont" | "never" | "without" | "wont" | "cant"
+    )
+}
+
+fn negation_is_filler(tok: &str) -> bool {
+    matches!(
+        tok,
+        "prosze" | "please" | "wolno" | "juz" | "teraz" | "sie" | "ever" | "just" | "again" | "yet"
+    )
+}
+
 pub fn detect_negation_str(query: &str) -> bool {
-    let normalized = query
-        .replace("n't", "nt")
-        .replace("n’t", "nt");
+    let normalized = query.replace("n't", "nt").replace("n’t", "nt");
     let folded = fold_ascii_token(&normalized);
-    for tok in folded.split_whitespace() {
-        if matches!(
-            tok,
-            "nie"
-                | "bez"
-                | "anuluj"
-                | "zatrzymaj"
-                | "pomin"
-                | "zakaz"
-                | "not"
-                | "no"
-                | "dont"
-                | "never"
-                | "cancel"
-                | "stop"
-                | "skip"
-                | "without"
-                | "forbid"
-                | "wont"
-                | "cant"
-        ) {
+    let toks: Vec<&str> = folded.split_whitespace().collect();
+    for (i, &tok) in toks.iter().enumerate() {
+        if negation_is_strong(tok) {
             return true;
+        }
+        if !negation_is_particle(tok) {
+            continue;
+        }
+        let mut seen = 0usize;
+        for &nxt in &toks[i + 1..] {
+            if seen >= 2 {
+                break;
+            }
+            if negation_is_filler(nxt) {
+                continue;
+            }
+            seen += 1;
+            if negation_is_action(nxt) {
+                return true;
+            }
         }
     }
     false
@@ -840,7 +922,13 @@ mod tests {
     fn detect_negation_pl_and_en() {
         assert!(detect_negation_str("nie uruchamiaj teraz tego scenariusza"));
         assert!(detect_negation_str("please don't execute on prod"));
+        assert!(detect_negation_str("nie wolno usuwac sekretow w lockerless"));
+        assert!(detect_negation_str("anuluj wdrozenie"));
+        assert!(detect_negation_str("bez wdrazania na produkcje"));
         assert!(!detect_negation_str("uruchom teraz clone-browser w vm"));
+        assert!(!detect_negation_str("willmos nie ma sudo, zainstaluj oqllm jako root"));
+        assert!(!detect_negation_str("the host has no sudo, list secrets in lockerless"));
+        assert!(!detect_negation_str("dzialania wymagajace uprawnien root bez dostepu ssh"));
     }
 
     #[test]

@@ -1,0 +1,80 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-154",
+  "summary": "Scope NOUL negation guard to directive/cancel forms across Rust kernel, Python fallback, and conformance vectors",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-154/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "crates/cotutorial-kernel/src/lib.rs",
+    "src/cotutorial/__init__.py",
+    "tests/fixtures/decide_conformance_vectors.json",
+    "tests/test_algorithmic_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "targetBranch": "main",
+    "acceptedBaseSha": "bdcd123515e5a44c9469e7d9e29e36e3e1d488f4",
+    "outcome": "Require negation particles (nie/bez/not/no/dont/never/without/wont/cant) to govern an action verb within the next two non-filler tokens (keeping strong cancel verbs unconditional) in Rust kernel detect_negation_str and Python _detect_negation_fallback, syncing decide_conformance_vectors.json with cotutorial/api.",
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 4,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "runtimeDependencies": [],
+    "nonGoals": [
+      "Relaxing POLICY-AUTONOMY-CONFIRM-GATE or strong cancel directives."
+    ],
+    "architecture": {
+      "status": "accepted",
+      "decision": "Replace flat token set matching in crates/cotutorial-kernel/src/lib.rs and src/cotutorial/__init__.py with the directive-scoped detector matching cotutorial/api.",
+      "components": [
+        {
+          "name": "cotutorial-kernel-negation-guard",
+          "paths": [
+            "crates/cotutorial-kernel/src/lib.rs",
+            "src/cotutorial/__init__.py",
+            "tests/fixtures/decide_conformance_vectors.json",
+            "tests/test_algorithmic_decision.py"
+          ]
+        }
+      ],
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "responsibilityChanges": false,
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit and rebuild the Rust kernel to restore flat token matching."
+    },
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "cargo test --manifest-path crates/cotutorial-kernel/Cargo.toml --locked",
+          "cargo build --manifest-path crates/cotutorial-kernel/Cargo.toml --release --locked",
+          "PYTHONPATH=src pytest -q",
+          "./project/governance-check.sh --base main --head HEAD"
+        ],
+        "evidence": "Rust kernel tests, release build, full pytest suite, and governance check pass."
+      }
+    ]
+  }
+}
