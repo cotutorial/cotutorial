@@ -1,0 +1,33 @@
+{
+  "schema": "wellmanifest.api-registry/v1",
+  "version": "1.0.0",
+  "services": [{"id": "cotutorial", "name": "Cotutorial", "protocol": "cli"}],
+  "endpoints": [
+    {
+      "id": "dns.plan", "service": "cotutorial", "protocol": "cli",
+      "title": "Preview DNS and TLS steps", "readOnly": true,
+      "cli": {"commandTemplate": "cotutorial ask {query} --plan --json"},
+      "parameters": [{"name": "query", "type": "string", "location": "arg", "required": true}]
+    },
+    {
+      "id": "dns.inspect", "service": "cotutorial", "protocol": "uri",
+      "title": "Check delegation, TLS and HTTPS", "readOnly": true,
+      "uri": {"uri": "proc://cotutorial/dns/inspect/v1"},
+      "parameters": [
+        {"name": "domain", "type": "string", "location": "body", "required": true},
+        {"name": "panel", "type": "string", "location": "body", "required": true}
+      ]
+    },
+    {
+      "id": "dns.cutover", "service": "cotutorial", "protocol": "uri",
+      "title": "Ensure delegation and optionally TLS after verification", "readOnly": false,
+      "uri": {"uri": "proc://cotutorial/dns/cutover/v1", "sensitivity": "restricted"},
+      "parameters": [
+        {"name": "domain", "type": "string", "location": "body", "required": true},
+        {"name": "panel", "type": "string", "location": "body", "required": true},
+        {"name": "scope", "type": "string", "location": "body", "required": true, "enum": ["dns", "dns-www-tls"]},
+        {"name": "address", "type": "string", "location": "body", "required": true}
+      ]
+    }
+  ]
+}
