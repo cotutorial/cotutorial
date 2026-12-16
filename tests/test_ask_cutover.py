@@ -4,9 +4,10 @@ import base64
 import hashlib
 import hmac
 import json
+import sys
 import time
 from contextlib import nullcontext
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -19,6 +20,30 @@ PROMPT = (
     "a po potwierdzeniu delegacji wystaw i sprawdź certyfikat TLS dla domeny i www."
 )
 IP = "93.184.216.34"
+
+
+@pytest.fixture
+def dns_errors(monkeypatch):
+    """Provide just the exception types for simulated delegation, never a resolver."""
+    try:
+        import dns.exception
+    except ModuleNotFoundError as exc:
+        if exc.name != "dns":
+            raise
+
+        class DNSException(Exception):
+            pass
+
+        class Timeout(DNSException):
+            pass
+
+        dns = ModuleType("dns")
+        dns.exception = ModuleType("dns.exception")
+        dns.exception.DNSException = DNSException
+        dns.exception.Timeout = Timeout
+        monkeypatch.setitem(sys.modules, "dns", dns)
+        monkeypatch.setitem(sys.modules, "dns.exception", dns.exception)
+    return dns.exception
 
 
 @pytest.fixture
@@ -140,6 +165,7 @@ def test_no_implicit_authority(profile, capsys, changes, monkeypatch):
     assert json.loads(raw)["state"] == "grant_required"
 
 
+@pytest.mark.usefixtures("dns_errors")
 def test_full_order_and_recheck(profile, monkeypatch, tmp_path):
     request = bridge.cutover_request(PROMPT)
     uri = bridge.run_cutover(request, plan_only=True)["selected_uri"]
@@ -203,6 +229,7 @@ def test_reject_modified_adapter(tmp_path):
         bridge._cutover_adapter(code)
 
 
+@pytest.mark.usefixtures("dns_errors")
 def test_inspection_is_public_only(profile, monkeypatch, capsys):
     engine = SimpleNamespace(
         domains_valid=Mock(),
@@ -236,6 +263,7 @@ def test_inspection_is_public_only(profile, monkeypatch, capsys):
     assert not data["execution_allowed"]
 
 
+@pytest.mark.usefixtures("dns_errors")
 def test_grant_file_and_interrupted_submission(profile, monkeypatch, tmp_path):
     request = bridge.cutover_request(PROMPT)
     uri = bridge.run_cutover(request, plan_only=True)["selected_uri"]
@@ -260,6 +288,7 @@ def test_grant_file_and_interrupted_submission(profile, monkeypatch, tmp_path):
     assert bridge.run_cutover(request, plan_only=False)["state"] == "reconcile"
 
 
+@pytest.mark.usefixtures("dns_errors")
 def test_partial_propagation_does_not_authorize_tls(tmp_path):
     target = ["ns1.przyklad.pl", "ns2.przyklad.pl"]
     cfg = {"domain": "przyklad.pl", "address": IP, "target": target}
@@ -286,6 +315,7 @@ def test_partial_propagation_does_not_authorize_tls(tmp_path):
 
 
 @pytest.mark.parametrize("stale", ["system", "1.1.1.1"])
+@pytest.mark.usefixtures("dns_errors")
 def test_correct_origin_is_not_global_propagation(monkeypatch, tmp_path, stale):
     cfg = {
         "domain": "przyklad.pl",
@@ -317,7 +347,7 @@ def test_correct_origin_is_not_global_propagation(monkeypatch, tmp_path, stale):
     assert web.called == (stale != "system")
 
 
-def test_dns_timeout_retries_only_observation(monkeypatch):
+def test_dns_timeout_retries_only_observation(monkeypatch, dns_errors):
     waits = []
     monkeypatch.setattr(bridge.time, "sleep", waits.append)
     engine = SimpleNamespace(
@@ -331,5 +361,14 @@ def test_dns_timeout_retries_only_observation(monkeypatch):
     assert engine.delegation.call_count == 3
     engine.delegation = Mock(side_effect=ValueError("declaration changed"))
     with pytest.raises(ValueError):
+        bridge._observe_delegation(engine, "przyklad.pl", IP)
+    engine.delegation.assert_called_once()
+
+    waits.clear()
+    engine.delegation = Mock(side_effect=[dns_errors.Timeout(), {"confirmed": True}])
+    assert bridge._observe_delegation(engine, "przyklad.pl", IP)["confirmed"]
+    assert waits == [1]
+    engine.delegation = Mock(side_effect=dns_errors.DNSException("permanent"))
+    with pytest.raises(dns_errors.DNSException, match="permanent"):
         bridge._observe_delegation(engine, "przyklad.pl", IP)
     engine.delegation.assert_called_once()
