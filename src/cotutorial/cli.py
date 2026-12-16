@@ -243,7 +243,7 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
     p_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                        help="Per-command timeout in seconds for --executor shell (default: 30)")
-    p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
+    p_run.add_argument("--uribus-log", default="", help="Append UriBus JSONL trace for the uribus and surface executors")
     p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
     p_run.add_argument("--cdp-port", type=int, help="Attach curllm to an existing Chromium tab via this local port")
     p_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
@@ -572,7 +572,7 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
     p_reg_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                            help="Per-command timeout in seconds for --executor shell (default: 30)")
-    p_reg_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
+    p_reg_run.add_argument("--uribus-log", default="", help="Append UriBus JSONL trace for the uribus and surface executors")
     p_reg_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory")
     p_reg_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
     p_reg_run.add_argument("--tab", dest="tab_index", type=int, default=None, help="Bind --executor twinerd to Nth recent host browser tab")
@@ -767,6 +767,8 @@ def _collect_twinerd_live_links(
 
 
 def _run_with_browser(args: argparse.Namespace, target: str, **kwargs: Any) -> Any:
+    if kwargs.get("executor") == "surface" and args.uribus_log:
+        kwargs["surface_uribus_log"] = Path(args.uribus_log)
     if args.connector != "curllm" or args.dry_run or not args.yes:
         return run_tutorial(target, **kwargs)
 
