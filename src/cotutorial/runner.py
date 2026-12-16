@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -959,6 +960,7 @@ def run_tutorial(
     env_target: Optional[str] = None,
     surface_mcp_client: Optional[Any] = None,
     surface_runner: Optional[Any] = None,
+    surface_uribus_log: Optional[Path] = None,
     routed_plan: Optional[Dict[str, Any]] = None,
 ) -> tuple[Tutorial, TutorialRun]:
     if resume_run_id:
@@ -1035,6 +1037,27 @@ def run_tutorial(
         return ctx
 
     def _emit_step_event(event_name: str, **payload: Any) -> None:
+        nonlocal surface_uribus_log
+        if executor == "surface" and surface_uribus_log is not None:
+            from cotutorial.uribus_runtime import append_surface_event
+
+            result = payload.get("result")
+            finished_run = payload.get("run")
+            status = (
+                result["status"] if result is not None else
+                finished_run.overall_status if finished_run is not None else
+                "started"
+            )
+            try:
+                append_surface_event(
+                    surface_uribus_log, event=event_name, run_id=run_id,
+                    tutorial_id=tut.id, status=status, step_id=payload.get("step_id"),
+                    result=result,
+                )
+            except OSError as exc:
+                # A failed log append must not interrupt saving the result of a launch.
+                logging.getLogger(__name__).warning("Surface UriBus log unavailable: %s", exc.strerror)
+                surface_uribus_log = None
         if on_step_event is None:
             return
         gui_ctx = _build_gui_context()
@@ -1245,6 +1268,8 @@ def run_tutorial(
 
     if not resume_run_id:
         _emit_step_event("run_start")
+    elif executor == "surface" and surface_uribus_log is not None:
+        _emit_step_event("run_resume")
 
     total_waves = len(waves)
     for index, item in enumerate(waves, start=1):
@@ -1361,6 +1386,7 @@ def run_tutorial(
                 env_target=env_target,
                 surface_mcp_client=surface_mcp_client,
                 surface_runner=surface_runner,
+                surface_uribus_log=surface_uribus_log,
                 routed_plan=routed_plan,
             )
 
