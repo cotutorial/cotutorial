@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from cotutorial.models import Tutorial, TutorialRun
-from cotutorial.runner import load_run, save_run
+from cotutorial.runner import load_run, runs_directory, save_run
 
 
 def _sample_tutorial_and_run(run_id: str = "run_demo-fallback_1234abcd", status: str = "awaiting_human") -> tuple[Tutorial, TutorialRun]:
@@ -42,21 +42,27 @@ def _sample_tutorial_and_run(run_id: str = "run_demo-fallback_1234abcd", status:
     return tut, run
 
 
+def _save_global(tut: Tutorial, run: TutorialRun, fake_home: Path) -> Path:
+    # Wellman puts tmp_path inside the checkout. Use the filesystem root only
+    # for repository discovery and verify the write stays in the fake home.
+    outside = Path(fake_home.anchor)
+    assert runs_directory(outside) == fake_home / ".config" / "cotutorial" / "runs"
+    return save_run(run, tut, base=outside)
+
+
 def test_load_run_falls_back_to_global_and_save_syncs_existing_global(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_home = tmp_path / "home"
-    non_repo = tmp_path / "workspace"
     repo_dir = tmp_path / "repo"
     fake_home.mkdir()
-    non_repo.mkdir()
     (repo_dir / ".git").mkdir(parents=True)
 
     monkeypatch.delenv("COTUTORIAL_RUNS_DIR", raising=False)
     monkeypatch.setattr(Path, "home", lambda: fake_home)
 
     tut, run = _sample_tutorial_and_run()
-    saved_global = save_run(run, tut, base=non_repo)
+    saved_global = _save_global(tut, run, fake_home)
     expected_global = fake_home / ".config" / "cotutorial" / "runs" / f"{run.run_id}.json"
     assert saved_global == expected_global
     assert expected_global.is_file()
@@ -98,7 +104,7 @@ def test_load_run_with_explicit_env_does_not_fall_back_and_reports_searched_dirs
     monkeypatch.delenv("COTUTORIAL_RUNS_DIR", raising=False)
 
     tut, run = _sample_tutorial_and_run("run_isolated_abcd1234")
-    save_run(run, tut, base=tmp_path)  # saves into fake_home global dir
+    _save_global(tut, run, fake_home)
 
     monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(override_dir))
     with pytest.raises(FileNotFoundError, match=r"searched:"):
