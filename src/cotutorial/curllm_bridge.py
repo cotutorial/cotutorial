@@ -293,7 +293,9 @@ _DOMAINS = _PREMIUM + "/domain/list.html"
 _LOGIN = _PREMIUM + "/account/login.html"
 
 
-def premium_obstructions(session: BoundTabSession, domain: str) -> dict:
+def premium_obstructions(
+    session: BoundTabSession, domain: str, *, diagnose: bool = False
+) -> dict:
     """Check only the DNS view link in this tab, without interacting with the site."""
     tab = session.curllm_tab
     if (
@@ -305,6 +307,7 @@ def premium_obstructions(session: BoundTabSession, domain: str) -> dict:
         return {}
     try:
         tab.check_scope()
+        options = {"diagnose": True} if diagnose else {}
         # The list and DNS views can contain several identical navigation links.
         # Prefer the exact account row and do not scroll an observation into view.
         row = (
@@ -318,10 +321,12 @@ def premium_obstructions(session: BoundTabSession, domain: str) -> dict:
         if edit.count() == 1:
             element = edit.element_handle(timeout=1500)
             try:
-                return tab.obstructions(element=element)
+                return tab.obstructions(element=element, **options)
             finally:
                 element.dispose()
-        return tab.obstructions('a[href*="viewtype=dns"]:text-is("DNS"):visible')
+        return tab.obstructions(
+            'a[href*="viewtype=dns"]:text-is("DNS"):visible', **options
+        )
     except Exception:  # noqa: BLE001 - optional evidence must not repeat a login
         return {}
 

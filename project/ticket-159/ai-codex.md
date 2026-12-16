@@ -11,3 +11,8 @@ Keep unrelated manual steps and DNS writes outside this action.
 Continuation 2026-12-16. The owner requests browser popup detection and
 diagnostics for the premium.pl DNS workflow. Report obstructions without
 exposing page contents, changing DNS or bulk-closing unrelated windows.
+
+Continuation 2026-12-16. The owner requests a comparison of model-assisted
+browser obstruction diagnostics. Include an optional oqllm route and local
+visual fallback in this ticket’s existing browser observation interface.
+Keep browser input authorization independent of advisory classifications.

@@ -339,6 +339,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_preview.add_argument("--vm", default="default")
     p_preview.add_argument("--tab-url", required=True, help="Exact origin, optionally with a page path")
     p_preview.add_argument("--cdp-port", type=int, help="Attach curllm to an existing Chromium tab via this local port")
+    p_preview.add_argument("--diagnose", action="store_true",
+                           help="Classify a covered --check-target with curllm")
     p_preview.add_argument("--check-target", metavar="SELECTOR",
                            help="Report one read-only curllm hit test as JSON and exit")
     p_preview.add_argument("--cdp-target-id", help="Select one Chrome target when several pages match")
@@ -1400,6 +1402,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.tw_command == "preview":
             from cotutorial.curllm_bridge import browser_session, open_viewer, watch_preview
 
+            if args.diagnose and args.check_target is None:
+                parser.error("--diagnose requires --check-target")
             if not 0.25 <= args.refresh <= 60:
                 parser.error("--refresh must be between 0.25 and 60 seconds")
             with browser_session(tab_url=args.tab_url, port=args.cdp_port, vm=args.vm,
@@ -1407,7 +1411,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if args.open_novnc:
                     open_viewer(session)
                 if args.check_target is not None:
-                    result = session.curllm_tab.run({"action": "detect_obstructions", "selector": args.check_target})
+                    action = {"action": "detect_obstructions", "selector": args.check_target}
+                    if args.diagnose:
+                        action["diagnose"] = True
+                    result = session.curllm_tab.run(action)
                     print(json.dumps(result, ensure_ascii=False))
                     return 0 if result["status"] == "passed" else 1
                 watch_preview(session, once=args.once, refresh=args.refresh)

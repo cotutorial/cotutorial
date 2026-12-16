@@ -121,3 +121,14 @@ The selector should identify a unique element. Machine steps can use the
 `detect_obstructions` action. A completed access check can still report
 a covered DNS link. Covered login fields stop the premium.pl operation
 before a lease request or form submission. No cookie preference is chosen.
+
+## Optional diagnosis
+
+For one target use `cotutorial twinerd preview --vm default --tab-url https://example.org --check-target '#save' --diagnose`.
+An explicit `--cdp-port` attaches to the matching local browser. Without a
+port the browser session uses Firefox. The new curllm build can add a
+diagnostic hint for covered controls. Local rules are the default. The
+node owner may set `CURLLM_UI_ROUTER=auto` for ambiguous observations
+through the configured local oqllm gateway. No diagnosis runs on a timer.
+The API accepts `premium_obstructions(session, domain, diagnose=True)`.
+An observation is independent of permission to read a credential or submit.
