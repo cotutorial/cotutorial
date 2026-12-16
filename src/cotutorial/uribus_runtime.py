@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from cotutorial import redact_secrets
+from cotutorial.execution_metrics import measured
 from cotutorial._compiled import reduce_run_state
 from cotutorial.auth import build_tellmesh_permission_url, verify_grant_receipt
 from cotutorial.hil_runtime import extract_hil_actor_timeline, resolve_hil_status_stage
@@ -80,6 +81,7 @@ def emit_tutorial_uribus_jsonl(
     run_id: Optional[str] = None,
     at_us: Optional[int] = None,
     append: bool = False,
+    _emitted: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Emit a Tutorial as canonical 5-mode `uritime.urtlog.record/v2` UriBus JSONL (`template` or timestamped `plan`)."""
     tut.validate()
@@ -170,6 +172,8 @@ def emit_tutorial_uribus_jsonl(
             )
 
     written = _append_jsonl(path, records, append=append)
+    if _emitted is not None:
+        _emitted.extend(records)
     return {
         "schema": "cotutorial.uribus-emit/v1",
         "path": str(path),
@@ -553,6 +557,27 @@ def _resolve_vm_novnc_url(vm: str) -> str:
     return ""
 
 
+def _mirror_run(rows: List[Dict[str, Any]], state_dir: Optional[Path]) -> Dict[str, Any]:
+    target = str(state_dir) if state_dir is not None else os.environ.get("URTLOG_STATE_DIR", "").strip()
+    if not target:
+        return mirror_records_to_urtlog([], state_dir=state_dir)
+
+    try:
+        from urtlog.dsl import VALID_KINDS
+    except ImportError:
+        pass  # The existing mirror selects the CLI or spool when unavailable.
+    else:
+        # Legacy urtlog only accepts log and intent. Preserve all five modes
+        # together before the store can partially append and then fail.
+        if any(row.get("kind") not in VALID_KINDS for row in rows):
+            from cotutorial.urirun_gate import _spool_records_jsonl
+
+            directory = Path(target).expanduser()
+            directory.mkdir(parents=True, exist_ok=True)
+            return _spool_records_jsonl(directory, rows, extra={"reason": "unsupported_urtlog_kind"})
+    return mirror_records_to_urtlog(rows, state_dir=state_dir)
+
+
 def execute_tutorial_uribus(
     tut: Optional[Tutorial],
     *,
@@ -636,11 +661,18 @@ def execute_tutorial_uribus(
         }
 
     step_map: Dict[str, TutorialStep] = {s.id: s for s in tut.steps}
-    emit_meta = (
-        {"event_count": 0}
-        if (emit_append and uribus_path.exists())
-        else emit_tutorial_uribus_jsonl(tut, uribus_path, mode="plan", device_id=vm, run_id=run_id, append=emit_append)
-    )
+    # Use the same records for the timeline and mirror. Only a resume
+    # needs historical records from disk, before any new effects run.
+    all_rows: List[Dict[str, Any]] = []
+    if emit_append and uribus_path.exists():
+        with uribus_path.open(encoding="utf-8") as stream:
+            all_rows.extend(json.loads(line) for line in stream if line.strip())
+        emit_meta = {"event_count": 0}
+    else:
+        emit_meta = emit_tutorial_uribus_jsonl(
+            tut, uribus_path, mode="plan", device_id=vm, run_id=run_id,
+            append=emit_append, _emitted=all_rows,
+        )
     live_events: List[Dict[str, Any]] = []
 
     def _apply_human_acks() -> bool:
@@ -713,17 +745,22 @@ def execute_tutorial_uribus(
     _apply_human_acks()
     _emit_step_event("run_start")
 
+    # Only an explicit resume may retry a failed or paused dispatch.
+    attempted: set[str] = set()
     total_waves = len(waves)
     for _pass in range(len(waves) + 1):
         progressed = False
         for idx, wave_item in enumerate(waves, start=1):
             sid = wave_item["id"]
+            if sid in attempted:
+                continue
             step = step_map[sid]
             if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
                 continue
             if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
                 continue
 
+            attempted.add(sid)
             step_uri = (
                 str(step.actions[0].get("uri"))
                 if step.actions and step.actions[0].get("uri")
@@ -814,12 +851,14 @@ def execute_tutorial_uribus(
                         step_results[sid] = {"status": "awaiting_human", "message": "Mutating step paused (pass --yes to authorize execution).", "bang_commands": step.bang_commands}
                         _emit_finish(step, step_results[sid], idx)
                         continue
-                    cmd_res = _execute_step_commands(step, global_allowed=global_allowed, per_step=per_step_allowed)
+                    cmd_res = measured("shell", _execute_step_commands, step, global_allowed=global_allowed, per_step=per_step_allowed)
                     step_results[sid] = cmd_res
                     step_status = str(cmd_res.get("status") or "passed")
                 else:
                     for act in step.actions:
-                        out = dispatch_uri_action(act, vm=vm, cdp_port=cdp_port, dry_run=dry_run, yes=yes)
+                        scheme = str(act.get("uri") or "").partition(":")[0].strip().lower()
+                        out = measured(scheme, dispatch_uri_action, act, vm=vm, cdp_port=cdp_port,
+                                       dry_run=dry_run, yes=yes)
                         action_outcomes.append(out)
                         step_msg_parts.append(str(out.get("message") or ""))
                         if out.get("sensor_status"):
@@ -851,11 +890,11 @@ def execute_tutorial_uribus(
                     final_msg = " | ".join(p for p in step_msg_parts if p) or "Actions evaluated."
                     step_results[sid] = {"status": step_status, "message": final_msg, "actions": action_outcomes}
             elif step.kind == "read":
-                probe_res = (
-                    execute_read_probe(step.probe, allow_shell=allow_shell_probes)
-                    if allow_shell_probes
-                    else execute_read_probe(step.probe)
-                )
+                probe_options = {"allow_shell": True} if allow_shell_probes else {}
+                if dry_run:
+                    probe_res = execute_read_probe(step.probe, **probe_options)
+                else:
+                    probe_res = measured("probe", execute_read_probe, step.probe, **probe_options)
                 step_results[sid] = probe_res
                 step_status = str(probe_res.get("status") or "passed")
                 probe_type = clean_segment(str((step.probe or {}).get("type") or "probe"))
@@ -876,7 +915,7 @@ def execute_tutorial_uribus(
                     )
                 )
             else:
-                mut_res = _execute_mutating_step(step, dry_run=dry_run, yes=yes)
+                mut_res = measured("mutation", _execute_mutating_step, step, dry_run=dry_run, yes=yes)
                 step_results[sid] = mut_res
                 step_status = str(mut_res.get("status") or "passed")
             _emit_finish(step, step_results[sid], idx)
@@ -916,8 +955,8 @@ def execute_tutorial_uribus(
             break
 
     appended = _append_jsonl(uribus_path, live_events, append=True)
-    all_rows = [json.loads(line) for line in uribus_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    mirror_res = mirror_records_to_urtlog(all_rows, state_dir=urtlog_state_dir)
+    all_rows.extend(live_events)
+    mirror_res = _mirror_run(all_rows, urtlog_state_dir)
     reduced = reduce_run_state(tut.to_dict(), step_results)
     run = TutorialRun(
         run_id=run_id,
