@@ -5,3 +5,5 @@
 - [OPERATIONS.md](OPERATIONS.md) — what a green step proves: probes, allowlists, executors, receipts, the observed output of a run, and moving an env file's secrets into Lockerless
 
 - [DEVELOPMENT.md](DEVELOPMENT.md) — source builds, JSON generate/verify pairs, and the pinned built-in template resources in a release wheel
+
+- [ANALYSIS/PUBLIC_SURFACE_AUDIT.md](ANALYSIS/PUBLIC_SURFACE_AUDIT.md) — audit of cotutorial.com, docs., api., get. and user. (2026-12-16): version drift, API index vs OpenAPI, missing llms.txt, shell probe semantics
