@@ -5,15 +5,17 @@ from __future__ import annotations
 import json
 import os
 import socket
+import urllib.error
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 from urllib.parse import urlsplit
 
 from cotutorial import detect_negation, extract_slots, match_intent, redact_secrets
 from cotutorial.contracts import COTUTORIAL_OPERATIONS, load_lockerless_contract
 from cotutorial.models import Tutorial
+from cotutorial.nl_plan import benchmark_fallback, dns_plan, recommendation
 
-SYSTEM_ONE_DECISION_SCHEMA = "wellmanifest.system-one-decision/v1"
+SYSTEM_ONE_DECISION_SCHEMA = "cotutorial.decision/v1"
 
 _HUMAN_BOUNDARY_KEYWORDS = (
     "2fa",
@@ -29,7 +31,7 @@ _HUMAN_BOUNDARY_KEYWORDS = (
 )
 
 
-def _cost_attribution_headers(auth_key: Optional[str]) -> Dict[str, str]:
+def _cost_attribution_headers(auth_key: str | None) -> dict[str, str]:
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
@@ -60,16 +62,16 @@ def _is_loopback_port_open(base_url: str, timeout: float = 0.25) -> bool:
 
 
 def _resolve_decide_targets(
-    base_url: Optional[str],
+    base_url: str | None,
     decide_env_base: str,
-    effective_key: Optional[str],
+    effective_key: str | None,
     local_base: str,
     remote_base: str,
-) -> List[Tuple[str, Optional[str]]]:
+) -> list[tuple[str, str | None]]:
     explicit = (base_url or decide_env_base or "").strip()
     if explicit:
         return [(_normalize_decide_url(explicit), effective_key)]
-    targets: List[Tuple[str, Optional[str]]] = []
+    targets: list[tuple[str, str | None]] = []
     disable_local = os.environ.get("COTUTORIAL_DISABLE_LOCAL_OQLLM", "").strip().lower() in ("1", "true", "yes")
     if not disable_local and _is_loopback_port_open(local_base):
         targets.append((_normalize_decide_url(local_base), effective_key))
@@ -80,12 +82,12 @@ def _resolve_decide_targets(
     return targets
 
 
-def _candidate_index() -> Tuple[List[str], Dict[str, Dict[str, Any]], List[str]]:
+def _candidate_index() -> tuple[list[str], dict[str, dict[str, Any]], list[str]]:
     lk = load_lockerless_contract()
     all_ops = list(COTUTORIAL_OPERATIONS) + list(lk["operations"])
-    uris: List[str] = []
-    meta_by_uri: Dict[str, Dict[str, Any]] = {}
-    catalog_lines: List[str] = []
+    uris: list[str] = []
+    meta_by_uri: dict[str, dict[str, Any]] = {}
+    catalog_lines: list[str] = []
     for op in all_ops:
         uri = str(op.get("uri") or "").strip()
         if not uri or uri in meta_by_uri:
@@ -100,7 +102,7 @@ def _candidate_index() -> Tuple[List[str], Dict[str, Dict[str, Any]], List[str]]
     return uris, meta_by_uri, catalog_lines
 
 
-def _risk_for_operation(op: Optional[Dict[str, Any]], uri: str) -> int:
+def _risk_for_operation(op: dict[str, Any] | None, uri: str) -> int:
     if op is None:
         return 2
     sec = op.get("secret_plane") or {}
@@ -123,14 +125,14 @@ _QUERY_STOPWORDS = frozenset(
 _LOCKERLESS_QUERY_HINTS = frozenset({"lockerless", "sekret", "sekretow", "haslo", "hasla", "wpisy", "wpis", "lease", "share", "audyt", "audit", "approval", "akceptacj", "vault"})
 
 
-def _fold_tokens(text: str) -> List[str]:
+def _fold_tokens(text: str) -> list[str]:
     cleaned = []
     for ch in (text or "").translate(_PL_FOLD_TABLE).lower():
         cleaned.append(ch if ch.isalnum() else " ")
     return [tok for tok in "".join(cleaned).split() if tok and tok not in _QUERY_STOPWORDS]
 
 
-def _local_score_candidates(safe_query: str, uris: List[str], meta_by_uri: Dict[str, Dict[str, Any]], catalog_lines: List[str]) -> Tuple[str, Dict[str, float]]:
+def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[str, dict[str, Any]], catalog_lines: list[str]) -> tuple[str, dict[str, float]]:
     if not uris:
         return "proc://cotutorial/health/query", {"proc://cotutorial/health/query": 1.0}
 
@@ -138,7 +140,7 @@ def _local_score_candidates(safe_query: str, uris: List[str], meta_by_uri: Dict[
     q_stems = {t[:5] for t in q_toks if len(t) >= 3}
     wants_lockerless = any(any(h in t for h in _LOCKERLESS_QUERY_HINTS) for t in q_toks)
 
-    raw_weights: List[float] = []
+    raw_weights: list[float] = []
     for uri, line in zip(uris, catalog_lines):
         _idx, score = match_intent(safe_query, [line])
         weight = max(0.01, float(score))
@@ -179,23 +181,35 @@ def _local_score_candidates(safe_query: str, uris: List[str], meta_by_uri: Dict[
 def decide_action_uri(
     query: str,
     *,
-    candidates: Optional[List[str]] = None,
+    candidates: list[str] | None = None,
     autonomy_mode: str = "confirm",
-    base_url: Optional[str] = None,
-    auth_key: Optional[str] = None,
+    base_url: str | None = None,
+    auth_key: str | None = None,
     use_remote: bool = True,
     timeout: float = 30.0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Run System One single-pass typed URI decision (`choice`, `score`, `noul`) with Policy-DSL enforcement."""
-    from cotutorial.oqllm_bridge import DEFAULT_LOCAL_OQLLM, resolve_oqllm_base, resolve_oqllm_token
+    from cotutorial.oqllm_bridge import (
+        DEFAULT_LOCAL_OQLLM,
+        resolve_oqllm_base,
+        resolve_oqllm_token,
+    )
 
     safe_query = redact_secrets(query or "")
+    plan = dns_plan(query or "", candidates)
+    if plan is not None:
+        return plan
     negated = detect_negation(safe_query)
     slots = extract_slots(safe_query)
 
     default_uris, meta_by_uri, default_lines = _candidate_index()
-    if candidates:
+    if candidates is not None:
         candidate_uris = [str(u).strip() for u in candidates if str(u).strip()][:255]
+        if not candidate_uris:
+            return {"schema": SYSTEM_ONE_DECISION_SCHEMA, "selected_uri": "", "risk_score": 3,
+                    "decision": recommendation(status="unsupported", reason="empty_catalog"),
+                    "blocked_by_constraint": "empty_catalog", "decision_source": "local-deterministic",
+                    "negated": negated, "slots": {}, "probabilities": {}, "execution_allowed": False}
         candidate_lines = [f"{u} {meta_by_uri.get(u, {}).get('summary', '')}" for u in candidate_uris]
     else:
         candidate_uris = default_uris
@@ -204,11 +218,11 @@ def decide_action_uri(
     selected_uri: str = ""
     risk_score: int = 2
     execution_allowed: bool = not negated
-    probabilities: Dict[str, Any] = {}
+    probabilities: dict[str, Any] = {}
     decision_source = "local-deterministic"
-    decide_receipt_id: Optional[str] = None
-    decision_model: Optional[str] = None
-    remote_decision_source: Optional[str] = None
+    decide_receipt_id: str | None = None
+    decision_model: str | None = None
+    remote_decision_source: str | None = None
 
     effective_key = auth_key if auth_key is not None else resolve_oqllm_token()
     decide_env_base = os.environ.get("OQLLM_DECIDE_URL", "").strip()
@@ -219,9 +233,11 @@ def decide_action_uri(
         DEFAULT_LOCAL_OQLLM,
         resolve_oqllm_base(),
     ) if use_remote else []
+    benchmark = None
+    failure = None
     if targets:
         payload = {
-            "timeout": max(15, min(int(round(timeout)), 120)),
+            "timeout": max(15, min(round(timeout), 120)),
             "keep_alive": 300,
             "state": {"query": safe_query, "slots": slots, "negated": negated, "autonomy_mode": autonomy_mode},
             "questions": [
@@ -231,8 +247,21 @@ def decide_action_uri(
             ],
         }
         encoded_payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        for url, target_key in targets:
+        for attempt, (url, target_key) in enumerate(targets[:2]):
             try:
+                if attempt:
+                    def probe(body, remaining, url=url, target_key=target_key):
+                        req = urllib.request.Request(
+                            url, data=json.dumps(body).encode(), method="POST",
+                            headers=_cost_attribution_headers(target_key),
+                        )
+                        with urllib.request.urlopen(req, timeout=remaining) as response:
+                            return json.loads(response.read())
+
+                    benchmark = benchmark_fallback(probe, timeout)
+                    if not benchmark["eligible"]:
+                        failure = "benchmark_failed"
+                        break
                 req = urllib.request.Request(
                     url,
                     data=encoded_payload,
@@ -242,27 +271,42 @@ def decide_action_uri(
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     receipt_hdr = resp.headers.get("X-OQLLM-Receipt-Id")
                     remote = json.loads(resp.read().decode("utf-8"))
+                if remote.get("error"):
+                    failure = "provider_denied"
+                    break
                 answers = remote.get("answers") or {}
                 cand_choice = str(answers.get("action_uri") or "")
                 if cand_choice in candidate_uris:
-                    selected_uri = cand_choice
+                    raw_exec = answers.get("execution_allowed")
+                    if not isinstance(raw_exec, (bool, str)):
+                        failure = "invalid_vote"
+                        break
+                    probabilities = dict(remote.get("probabilities") or {})
                     decide_receipt_id = receipt_hdr
                     try:
-                        risk_score = max(1, min(3, int(round(float(answers.get("risk_score", 2))))))
+                        risk_score = max(1, min(3, round(float(answers.get("risk_score", 2)))))
                     except (TypeError, ValueError):
-                        risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
-                    raw_exec = answers.get("execution_allowed")
+                        risk_score = _risk_for_operation(meta_by_uri.get(cand_choice), cand_choice)
                     if isinstance(raw_exec, bool):
                         execution_allowed = raw_exec
                     elif isinstance(raw_exec, str):
                         execution_allowed = raw_exec.strip().lower() in ("true", "1", "yes", "allow")
-                    probabilities = dict(remote.get("probabilities") or {})
+                    risk_score = max(risk_score, _risk_for_operation(meta_by_uri.get(cand_choice), cand_choice))
+                    selected_uri = cand_choice
+                    failure = None
                     decision_source = "oqllm-decide"
                     decision_model = str(remote.get("model")) if remote.get("model") else None
                     remote_decision_source = str(remote.get("decision_source")) if remote.get("decision_source") else None
                     break
-            except Exception:
-                continue
+                failure = "invalid_choice"
+                if answers.get("execution_allowed") is not True:
+                    break
+            except urllib.error.HTTPError as error:
+                failure = "http_error"
+                if error.code < 500:
+                    break
+            except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+                failure = "inference_error"
 
     if not selected_uri:
         selected_uri, uri_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
@@ -275,8 +319,11 @@ def decide_action_uri(
         }
 
     # NUL-020 deterministic cross-question Policy-DSL constraint enforcement
-    blocked_by_constraint: Optional[str] = None
-    if negated or not execution_allowed:
+    blocked_by_constraint: str | None = None
+    if failure:
+        execution_allowed = False
+        blocked_by_constraint = failure
+    elif negated or not execution_allowed:
         execution_allowed = False
         blocked_by_constraint = "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
     elif autonomy_mode == "suggest" and risk_score >= 2:
@@ -288,6 +335,11 @@ def decide_action_uri(
 
     return {
         "schema": SYSTEM_ONE_DECISION_SCHEMA,
+        "decision": recommendation(
+            uri=selected_uri, risk=risk_score,
+            status="proposed" if execution_allowed else "blocked",
+            reason=blocked_by_constraint or "policy",
+        ),
         "selected_uri": selected_uri,
         "risk_score": risk_score,
         "execution_allowed": execution_allowed,
@@ -299,10 +351,11 @@ def decide_action_uri(
         "decide_receipt_id": decide_receipt_id,
         "decision_model": decision_model,
         "remote_decision_source": remote_decision_source,
+        "benchmark": benchmark,
     }
 
 
-def enforce_secret_boundaries(tut: Tutorial) -> Tuple[Tutorial, List[Dict[str, Any]]]:
+def enforce_secret_boundaries(tut: Tutorial) -> tuple[Tutorial, list[dict[str, Any]]]:
     """Static secret-boundary analyzer: demote unsafe machine secret steps to human boundaries (`CONF-11`)."""
     lk = load_lockerless_contract()
     refuse_uris = {
@@ -310,11 +363,11 @@ def enforce_secret_boundaries(tut: Tutorial) -> Tuple[Tutorial, List[Dict[str, A
         for op in lk["operations"]
         if (op.get("secret_plane") or {}).get("bus_policy") == "refuse_ephemeral_guard" and op.get("uri")
     }
-    adjustments: List[Dict[str, Any]] = []
+    adjustments: list[dict[str, Any]] = []
 
     for step in tut.steps:
-        kept_actions: List[Dict[str, Any]] = []
-        removed_uris: List[str] = []
+        kept_actions: list[dict[str, Any]] = []
+        removed_uris: list[str] = []
         for action in step.actions:
             uri = str(action.get("uri") or "").strip()
             if uri in refuse_uris:

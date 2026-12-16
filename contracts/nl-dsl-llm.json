@@ -1,0 +1,8 @@
+{
+  "schema": "wellmanifest.nl-dsl-llm/v1",
+  "nl": {"languages": ["pl", "en"], "profile": "deterministic"},
+  "dsl": {"id": "cotutorial", "registry": "contracts/api-registry.json"},
+  "llm": {"decision": "wellmanifest.system-one-decision/v2", "authority": false},
+  "transports": ["cli", "mcp"],
+  "profiles": {"dns": {"transports": ["cli", "python"], "execution": "host-grant-required"}}
+}
