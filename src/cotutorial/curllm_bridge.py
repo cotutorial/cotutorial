@@ -501,3 +501,420 @@ def premium_access(
         return "verified" if _verify_domain(page, domain) else "domain_unverified"
     except Exception:  # noqa: BLE001 - never serialize page or driver exceptions
         return "access_unverified"
+
+
+# One audited Heyasa adapter supplies the registrar form checks, DNS, ACME and
+# attempt journal. Pin its bytes before use, including when a checkout moves.
+_CUTOVER_SHA256 = "5077ef8412213dc10ac55bd98437744af0d5568d40b0b32ec7ec156c1260da1a"
+_PL_DOMAIN = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.pl"
+_CUTOVER_URI = "proc://cotutorial/dns/cutover/v1"
+
+
+def cutover_request(query: str) -> dict | None:
+    """Accept an entire imperative, never a suggestive substring or model vote."""
+    import unicodedata
+
+    text = " ".join(query.lower().split()).rstrip(".")
+    folded = unicodedata.normalize("NFKD", text.replace("ł", "l"))
+    text = "".join(c for c in folded if not unicodedata.combining(c))
+    if not re.search(r"\b(?:dns|ns|nameservers|delegacj\w*)\b", text) or not (
+        "premium.pl" in text
+        or ("plesk" in text and re.search(r"\b[a-z0-9-]+\.pl\b", text))
+    ):
+        return None
+    if re.search(r"\b(?:nie|bez|nigdy|not|never|without|don't|stop|anuluj)\b", text):
+        return {"state": "negated"}
+    if (
+        len(text) > 512
+        or "?" in text
+        or any(ord(c) > 127 for c in query if c.lower() not in "ąćęłńóśźż")
+    ):
+        return {"state": "clarify"}
+    text = re.sub(r",\s*", " ", text)
+    text = re.sub(
+        r"^zaloguj sie (?:do |na )?premium\.pl (?:i )?", "w premium.pl ", text
+    )
+    text = re.sub(r"^w premium\.pl (zmien|przelacz|ustaw) ", r"\1 w premium.pl ", text)
+    # Registrar and panel must each occur exactly once, in a known role.
+    if text.split().count("premium.pl") != 1:
+        return {"state": "clarify"}
+    text = re.sub(r"\b(?:w|na|at|in) premium\.pl(?: |$)", "", text).strip()
+    match = re.fullmatch(
+        rf"(?P<verb>zmien|przelacz|ustaw|sprawdz|change|switch|check) "
+        rf"(?:delegacje dns|dns|ns|nameservers|dns i tls|dns and tls) "
+        rf"(?:(?:dla |for )?(?:domeny |domain )?)?(?P<domain>{_PL_DOMAIN}) "
+        rf"(?:(?:zgodnie ze? |wedlug |wg )?(?:(?:konfiguracja|ustawieniami|strefa) )?(?:na )?"
+        rf"|according to |to |using |from )plesk(?:a|u)? (?:na |at |on )?"
+        rf"(?P<panel>{_PL_DOMAIN})"
+        r"(?P<tls> (?:a |i |and |then )?(?:po potwierdzeniu delegacji |potem )?"
+        r"(?:wystaw|issue)(?: i sprawdz| and verify)? (?:certyfikat |a )?(?:tls|ssl)"
+        r"(?: dla (?:domeny i )?www| for (?:the )?domain and www| i sprawdz dzialanie strony)?)?",
+        text,
+    )
+    if not match:
+        return {"state": "clarify"}
+    domain, panel = match["domain"], match["panel"]
+    inspect = match["verb"] in ("sprawdz", "check")
+    if (
+        len({domain, panel, "premium.pl"}) != 3
+        or (inspect and match["tls"])
+        or (not inspect and re.search(r"dns (?:i|and) tls", text))
+    ):
+        return {"state": "clarify"}
+    return {
+        "domain": domain,
+        "panel": panel,
+        "inspect": inspect,
+        "tls": inspect or bool(match["tls"]),
+    }
+
+
+def _cutover_adapter(path):
+    import hashlib
+    import types
+    from pathlib import Path
+
+    source = Path(path)
+    if (
+        not source.is_absolute()
+        or not source.is_file()
+        or source.stat().st_size > 100_000
+    ):
+        raise AttachError("adapter_unavailable")
+    code = source.read_bytes()
+    if hashlib.sha256(code).hexdigest() != _CUTOVER_SHA256:
+        raise AttachError("adapter_mismatch")
+    adapter = types.ModuleType("heyasa_dns_cutover")
+    exec(compile(code, str(source), "exec"), adapter.__dict__)  # noqa: S102 - verified bytes, no second file read
+    return adapter
+
+
+def _cutover_grant(uri, token):
+    from cotutorial.auth import (
+        _parse_expiry_epoch,
+        lease_tellmesh_grant_hmac,
+        verify_grant_receipt,
+    )
+
+    if not token:
+        raise AttachError("grant_required")
+    secret = lease_tellmesh_grant_hmac()
+    if not secret:
+        raise AttachError("grant_required")
+    try:
+        grant = verify_grant_receipt(
+            token,
+            required_uri=uri,
+            required_effect="exec",
+            hmac_secret=secret,
+            require_hmac=True,
+        )
+        expiry = _parse_expiry_epoch(grant.get("expires_at"))
+        if (
+            not expiry
+            or expiry <= time.time()
+            or not str(grant.get("approved_by") or "").strip()
+            or grant.get("principal") != "cotutorial-cli"
+            or (grant.get("uri_pattern") or grant.get("uri")) != uri
+        ):
+            raise AttachError("grant_required")
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise AttachError("grant_required") from exc
+    return expiry
+
+
+def _public_dns(domain, address):
+    """Report each resolver independently without following a parked domain."""
+    import socket
+
+    import dns.exception
+    import dns.resolver
+
+    results = {}
+    for server in ("system", "1.1.1.1", "8.8.8.8", "9.9.9.9"):
+        resolver = dns.resolver.Resolver(configure=False)
+        if server != "system":
+            resolver.nameservers = [server]
+        results[server] = {}
+        for name in (domain, "www." + domain):
+            try:
+                if server == "system":
+                    ips = set(socket.gethostbyname_ex(name)[2])
+                else:
+                    ips = {
+                        rr.address
+                        for rr in resolver.resolve(
+                            name + ".", "A", search=False, lifetime=3
+                        )
+                    }
+                state = "match" if ips == {address} else "different"
+            except (OSError, dns.exception.DNSException):
+                state = "unavailable"
+            results[server][name] = state
+    return results
+
+
+def _cutover_web(domain, address):
+    """Check both public names with verified hostnames and no redirect following."""
+    import socket
+
+    for name in (domain, "www." + domain):
+        if set(socket.gethostbyname_ex(name)[2]) != {address}:
+            return False
+        conn = http.client.HTTPSConnection(name, timeout=6)
+        try:
+            conn.request("GET", "/")
+            reply = conn.getresponse()
+            if 200 <= reply.status < 300:
+                continue
+            if (
+                reply.status not in (301, 302, 307, 308)
+                or name == domain
+                or reply.getheader("Location") != f"https://{domain}/"
+            ):
+                return False
+        finally:
+            conn.close()
+    return True
+
+
+def _register_cutover(engine, cfg, directory, authorize):
+    domain, address = cfg["domain"], cfg["address"]
+    authorize()
+    with browser_session(
+        tab_url=_PREMIUM, vm=cfg["vm"], port=cfg.get("cdp_port")
+    ) as session:
+        state = premium_access(session, domain)
+        if state != "verified":
+            return state
+        tab = session.curllm_tab
+        if engine.readback(tab, domain, address, ["delegate"]):
+            return "dns_pending"
+        for action in ("ns1", "ns2", "delegate"):
+            if action != "delegate" and engine.readback(tab, domain, address, [action]):
+                continue
+            if action == "delegate" and not engine.readback(
+                tab, domain, address, ["ns1", "ns2"]
+            ):
+                return "glue_unverified"
+            if not _original(engine, engine.delegation(domain, address)):
+                return "dns_pending"
+            authorize()
+            result = engine.registrar(tab, directory, domain, address, action)
+            if result["state"] != "registrar_verified":
+                return "reconcile"
+    return "dns_pending"
+
+
+def _original(engine, status):
+    return len(status["parents"]) == 2 and all(
+        row["names"] == list(engine.OLD_NS) for row in status["parents"]
+    )
+
+
+def _cutover_steps(engine, cfg, directory, request, authorize, deadline, evidence):
+    domain, address = cfg["domain"], cfg["address"]
+    observed = engine.delegation(domain, address)
+    evidence["delegation"] = observed["confirmed"]
+    target = set(cfg["target"])
+    if not observed["confirmed"] and not request["inspect"]:
+        if _original(engine, observed):
+            state = _register_cutover(engine, cfg, directory, authorize)
+            if state != "dns_pending":
+                return state
+        elif any(
+            set(row["names"]) not in (target, set(engine.OLD_NS))
+            for row in observed["parents"]
+        ):
+            return "unexpected_delegation"
+    while not observed["confirmed"]:
+        if request["inspect"] or time.monotonic() >= deadline:
+            return "dns_pending"
+        time.sleep(15)
+        observed = engine.delegation(domain, address)
+    evidence["delegation"] = True
+    if not request["tls"]:
+        return "dns_verified"
+
+    def attempted(action):
+        return (directory / f"{domain}.{action}.attempt").exists()
+
+    while True:
+        evidence["tls_trusted"] = engine.trusted(engine.tls_status(domain, address))
+        if evidence["tls_trusted"]:
+            results = evidence["public_dns"] = _public_dns(domain, address)
+            ready = all(
+                state == "match" for row in results.values() for state in row.values()
+            )
+            evidence["https_verified"] = False
+            if all(state == "match" for state in results["system"].values()):
+                try:
+                    evidence["https_verified"] = _cutover_web(domain, address)
+                except (OSError, http.client.HTTPException):
+                    pass
+            if ready and evidence["https_verified"]:
+                return "verified"
+            if request["inspect"] or time.monotonic() >= deadline:
+                return "https_pending" if ready else "propagation_pending"
+            time.sleep(30)
+            continue
+        if request["inspect"] or time.monotonic() >= deadline:
+            return "tls_pending"
+        if not attempted("issue"):
+            step = "issue"
+        elif not attempted("dns-accepted"):
+            return "reconcile"
+        elif not attempted("continue"):
+            step = "continue"
+        else:
+            time.sleep(10)
+            continue
+        authorize()
+        try:
+            result = engine.run(cfg, directory, step, f"{step}:{domain}:{address}")
+        except engine.CutoverError as exc:
+            if str(exc) not in {"challenge_pending", "unexpected_challenge"}:
+                raise
+        except Exception as exc:
+            # DNS resolvers may negatively cache TXT during publication. Only
+            # retry the read if continuation has not reached its write marker.
+            import dns.exception
+
+            if (
+                not isinstance(exc, dns.exception.DNSException)
+                or step != "continue"
+                or attempted("continue")
+            ):
+                raise
+        else:
+            if result["state"] == "issuance_unverified":
+                return "reconcile"
+        time.sleep(10)
+
+
+def run_cutover(request: dict, *, plan_only: bool) -> dict:
+    """One local entrypoint for CLI and the Heyasa runner. No grant in a prompt."""
+    import ipaddress
+    import json
+    import socket
+
+    from cotutorial.auth import config_dir
+
+    out = {
+        "matched_template": "plesk-domain-dns-tls",
+        "selected_uri": _CUTOVER_URI,
+        "negated": request.get("state") == "negated",
+        "execution_allowed": False,
+        "slots": {},
+        "steps": [],
+        "risk_score": 3,
+        "decision_source": "local-deterministic",
+    }
+    if "state" in request:
+        return dict(out, state=request["state"])
+    domain, panel = request["domain"], request["panel"]
+    scope = (
+        "inspect" if request["inspect"] else "dns-www-tls" if request["tls"] else "dns"
+    )
+    names = [f"ns{i}.{domain}" for i in (1, 2)]
+    out["slots"] = {
+        "domain": domain,
+        "registrar": "premium.pl",
+        "panel": panel,
+        "ns": names,
+        "scope": scope,
+    }
+    if not request["inspect"]:
+        out["steps"] = ["TellMesh", "Plesk DNS", "premium.pl", "glue", "NS"]
+    out["steps"].append("DNS .pl")
+    if request["tls"]:
+        out["steps"].extend(["TLS", "HTTPS"])
+    out["selected_uri"] = f"{_CUTOVER_URI}/{domain}/{panel}/{scope}"
+    base = config_dir()
+    try:
+        profile = json.loads((base / "dns-cutover.json").read_text())
+        address = str(ipaddress.IPv4Address(profile["address"]))
+        if (
+            profile["panel"] != panel
+            or not ipaddress.IPv4Address(address).is_global
+            or ipaddress.IPv4Address(address).is_multicast
+            or not all(
+                isinstance(profile[key], str) and profile[key]
+                for key in ("entry", "vm", "adapter")
+            )
+            or (
+                profile.get("cdp_port") is not None
+                and (
+                    type(profile["cdp_port"]) is not int
+                    or not 1 <= profile["cdp_port"] <= 65535
+                )
+            )
+        ):
+            raise ValueError
+        out["slots"]["address"] = address
+        out["selected_uri"] += "/" + address
+    except (OSError, KeyError, ValueError, TypeError):
+        return dict(out, state="plan" if plan_only else "profile_required")
+    if plan_only:
+        return dict(out, state="plan")
+    try:
+        expiry = 0
+        if not request["inspect"]:
+            token = os.environ.get("COTUTORIAL_DNS_GRANT", "").strip()
+            grant_path = base / "dns-grants" / (domain + ".tmrcpt")
+            if (
+                not token
+                and grant_path.is_file()
+                and grant_path.stat().st_size <= 16384
+            ):
+                token = grant_path.read_text(encoding="utf-8").strip()
+            expiry = _cutover_grant(out["selected_uri"], token)
+            out["execution_allowed"] = True
+
+        def authorize():
+            if request["inspect"] or time.time() >= expiry:
+                raise AttachError("grant_required")
+
+        engine = _cutover_adapter(profile["adapter"])
+        engine.domains_valid(domain, address)
+        if set(socket.gethostbyname_ex(panel)[2]) != {address}:
+            return dict(out, state="panel_address_mismatch")
+        cfg = {
+            "domain": domain,
+            "panel": panel,
+            "address": address,
+            "target": names,
+            "original": list(engine.OLD_NS),
+            "challenge": "dns",
+            "entry": profile["entry"],
+            "tls": [domain, "www." + domain],
+            "vm": profile["vm"],
+            "cdp_port": profile.get("cdp_port"),
+        }
+        directory = base / "runs" / "dns-cutover" / domain
+        if not request["inspect"]:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            state = _cutover_steps(
+                engine, cfg, directory, request, authorize, time.monotonic() + 1200, out
+            )
+        except engine.CutoverError as exc:
+            # Only the pinned adapter's fixed public codes may leave this process.
+            state = str(exc) if re.fullmatch("[a-z_]{3,48}", str(exc)) else "unverified"
+        return dict(out, state=state)
+    except FileExistsError:
+        return dict(out, state="reconcile")
+    except AttachError as exc:
+        code = str(exc)
+        if code == "grant_required":
+            out["execution_allowed"] = False
+        return dict(
+            out,
+            state=code
+            if code in {"adapter_unavailable", "adapter_mismatch", "grant_required"}
+            else "browser_unavailable",
+        )
+    except ImportError:
+        return dict(out, state="dependency_missing")
+    except Exception:  # noqa: BLE001 - drivers and API errors can include credentials
+        return dict(out, state="unverified")

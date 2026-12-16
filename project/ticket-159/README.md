@@ -132,3 +132,18 @@ node owner may set `CURLLM_UI_ROUTER=auto` for ambiguous observations
 through the configured local oqllm gateway. No diagnosis runs on a timer.
 The API accepts `premium_obstructions(session, domain, diagnose=True)`.
 An observation is independent of permission to read a credential or submit.
+
+## One-sentence premium.pl request
+
+Route the premium.pl and Plesk command to an exact domain. Use the existing
+Twinerd and Lockerless bridge, check signed authority, reconcile registrar
+state and verify delegation before invoking Heyasa certificate operations.
+Keep dry runs local. Do not infer consent from the text or a model score.
+
+Use `cotutorial ask "Zmień w premium.pl DNS domeny przyklad.pl zgodnie ze strefą Pleska na panel.pl i wystaw TLS dla domeny i www" --plan --json` to preview a command without contacting a server. Remove the TLS clause for delegation only. A request starting with `Sprawdź` checks the delegation, TLS and website without accessing the vault or the browser. The CLI's `decide` command only plans this operation.
+
+The local profile is `dns-cutover.json` in the Cotutorial configuration directory. It contains the Plesk `panel` hostname, its public IPv4 `address`, the Lockerless `entry` for the Plesk API key, Twinerd `vm`, optional Chromium `cdp_port` and absolute `adapter` path to the reviewed Heyasa install script `dns-cutover.py`. The bridge pins the script by SHA-256. Install dnspython, requests, curllm with Playwright, and a Firefox engine when not attaching to Chromium. Prepare an authoritative Plesk zone with ns1 and ns2 under the domain pointing at the same address, www aliased to the apex and no DS or IPv6. Review MX changes and the shared failure domain before approving.
+
+An execution needs a signed TellMesh receipt with the exact planned URI, effect `exec`, principal `cotutorial-cli`, an independent approver and a future expiry. Pass it through the trusted launcher environment `COTUTORIAL_DNS_GRANT` or the protected file `dns-grants/DOMAIN.tmrcpt` in the configuration directory. Keep it out of prompts and logs. The verifier leases the HMAC key through Lockerless. No grant is issued by this command.
+
+The adapter journals attempts under `runs/dns-cutover/DOMAIN` in this directory. Keep the directory across invocations. On an uncertain write, reconcile the panel before another submission. Rerunning the same sentence after an interruption reads the current state and resumes pending DNS validation when safe. The polling budget is twenty minutes. A pending result exits 1. A block or unresolved failure exits 2. A verified, preview or explicitly negated request exits 0. Check the JSON state for the result. A verified HTTPS result describes the local resolver and three sampled public resolvers at check time.

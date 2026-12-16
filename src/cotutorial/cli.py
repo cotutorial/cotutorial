@@ -522,6 +522,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_ask = sub.add_parser("ask", help="Match a PL/EN request to a tutorial template or API operation")
     p_ask.add_argument("query")
+    p_ask.add_argument("--plan", action="store_true", help="Preview only. Never access premium.pl, DNS or the vault.")
     p_ask.add_argument("--json", action="store_true")
 
     p_dec = sub.add_parser("decide", help="Run System One single-pass URI decision with Policy-DSL constraints (NUL-019/020)")
@@ -805,6 +806,52 @@ def _run_with_browser(args: argparse.Namespace, target: str, **kwargs: Any) -> A
                     kwargs.update(resume_run_id=run.run_id, human_steps=(gate,))
                     return run_tutorial(target, **kwargs)
         return tut, run
+
+
+def _ask_cutover(args: argparse.Namespace) -> int | None:
+    """Keep ambiguous registrar prompts out of generic URI ranking."""
+
+    from cotutorial.curllm_bridge import cutover_request, run_cutover
+
+    request = cutover_request(args.query)
+    if request is None:
+        return None
+    plan_only = args.command == "decide" or args.plan
+    report = run_cutover(request, plan_only=plan_only)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    else:
+        messages = {
+            "clarify": "Podaj jedną domenę .pl, premium.pl i adres Pleska. Określ, czy wystawić TLS dla domeny i www.",
+            "negated": "Polecenie zawiera zakaz. Nie wykonano operacji.",
+            "plan": "Plan lokalny. Nie uruchomiono operacji.",
+            "profile_required": "Brak profilu Pleska dns-cutover.json lub profil nie pasuje do polecenia.",
+            "grant_required": "Wymagana jest ważna zgoda TellMesh dla wskazanego URI.",
+            "dns_pending": "Trwa publikacja delegacji. Ponów polecenie, aby sprawdzić postęp.",
+            "propagation_pending": "Delegacja i TLS są poprawne. Część odpowiedzi DNS wciąż się różni lub jest niedostępna.",
+            "https_pending": "Certyfikat jest zaufany. Publiczny HTTPS nie został jeszcze potwierdzony.",
+            "tls_pending": "Oczekiwanie na weryfikację TLS. Ponów polecenie, aby sprawdzić postęp.",
+            "verified": "Potwierdzono DNS, certyfikat i odpowiedź HTTPS dla domeny i www.",
+            "dns_verified": "Potwierdzono delegację i glue. Zakres obejmował tylko DNS.",
+            "reconcile": "Sprawdź poprzednią próbę. Zapis nie zostanie powtórzony.",
+        }
+        print(messages.get(report["state"], report["state"]))
+        if report["slots"]:
+            print(" → ".join(report["steps"]))
+            print(report["selected_uri"])
+            for server, answers in report.get("public_dns", {}).items():
+                print(
+                    server,
+                    " · ".join(f"{host} {status}" for host, status in answers.items()),
+                )
+    if report["state"] in {"plan", "negated", "verified", "dns_verified"}:
+        return 0
+    return (
+        1
+        if report["state"]
+        in {"dns_pending", "tls_pending", "https_pending", "propagation_pending"}
+        else 2
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1844,6 +1891,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
             for t in tpls:
                 print(f"  {t['id']:<34} {t['title']}")
         return 0
+
+    if args.command in ("ask", "decide"):
+        cutover_status = _ask_cutover(args)
+        if cutover_status is not None:
+            return cutover_status
 
     if args.command == "ask":
         from cotutorial.decision import decide_action_uri

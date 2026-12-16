@@ -16,3 +16,5 @@ Continuation 2026-12-16. The owner requests a comparison of model-assisted
 browser obstruction diagnostics. Include an optional oqllm route and local
 visual fallback in this ticket’s existing browser observation interface.
 Keep browser input authorization independent of advisory classifications.
+
+SESSION_EXECUTION_AUTHORIZATION 2026-12-16. Connect the existing premium.pl browser path to a single Cotutorial ask command. Scope all writes to an independently signed TellMesh receipt. Test without performing new registrar or certificate writes.
