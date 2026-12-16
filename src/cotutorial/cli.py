@@ -42,7 +42,6 @@ from cotutorial.oqllm_bridge import (
     load_builtin_templates,
     resolve_oqllm_base,
     resolve_oqllm_token,
-    select_best_template,
 )
 from cotutorial.query import QueryBackendUnavailable, QueryOptions, query_runs, format_result
 from cotutorial.portal_sync import (
@@ -69,7 +68,6 @@ from cotutorial.runner import (
     plan_tutorial,
     run_tutorial,
     runs_directory,
-    serve_stdio,
     verify_tutorial,
 )
 from cotutorial.secret_relay import (
@@ -540,7 +538,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_receipt_verify.add_argument("--json", action="store_true", help="Emit the verification report as JSON")
 
     p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / A2A / MCP / GBNF / JSON-Schema catalog")
-    p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "gbnf", "a2a", "mcp", "json-schema", "federated"), default="poa")
+    p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "menu", "gbnf", "a2a", "mcp", "json-schema", "federated"), default="poa")
 
     p_reg = sub.add_parser("registry", help="List, save, or run tutorials from PersonAuth user registry")
     reg_sub = p_reg.add_subparsers(dest="reg_command", required=True)
@@ -627,7 +625,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_save.add_argument("--api-base", default=DEFAULT_API_BASE)
     p_reg_save.add_argument("--json", action="store_true")
 
-    sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
+    p_mcp = sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
+    p_mcp.add_argument("--local", action="store_true", help="Expose only inert planning and the fixed public Heyasa² check")
 
     p_eco = sub.add_parser("ecosystem", help="Inspect dockuri, taskand, paxlet, and subactor integration readiness")
     eco_sub = p_eco.add_subparsers(dest="eco_command", required=True)
@@ -817,7 +816,11 @@ def _ask_cutover(args: argparse.Namespace) -> int | None:
     if request is None:
         return None
     plan_only = args.command == "decide" or args.plan
-    report = run_cutover(request, plan_only=plan_only)
+    if plan_only:
+        from cotutorial.ask import plan
+        report = plan(args.query)
+    else:
+        report = run_cutover(request, plan_only=False)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     else:
@@ -1894,27 +1897,38 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.command in ("ask", "decide"):
-        cutover_status = _ask_cutover(args)
+        from cotutorial.heyasa_publish import release_plan
+
+        if not args.query.strip() or len(args.query) > 4096:
+            print('{"error":"invalid_query"}' if args.json else "Podaj od 1 do 4096 znaków.")
+            return 2
+        cutover_status = None if release_plan(args.query) is not None else _ask_cutover(args)
         if cutover_status is not None:
             return cutover_status
 
     if args.command == "ask":
-        from cotutorial.decision import decide_action_uri
+        from cotutorial.ask import run_cli
 
-        tpl, score = select_best_template(args.query)
-        decision = decide_action_uri(args.query, use_remote=False)
-        out = {
-            "query": args.query,
-            "matched_template": tpl["id"],
-            "title": tpl["title"],
-            "score": round(score, 3),
-            "selected_uri": decision["selected_uri"],
-            "negated": decision["negated"],
-            "slots": decision["slots"],
-            "execution_allowed": decision["execution_allowed"],
-        }
-        print(json.dumps(out, indent=2, ensure_ascii=False) if args.json else f"{tpl['id']} (score={score:.2f}, uri={decision['selected_uri']}, allowed={decision['execution_allowed']}): {tpl['title']}\nRun: cotutorial verify {tpl['id']}")
-        return 0
+        out = run_cli(args.query, plan_only=args.plan)
+        if args.json:
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+        elif "observation" in out:
+            data = out["observation"]["data"]
+            print(out["title"])
+            print(" · ".join(f"{key}={value}" for key, value in data["checks"].items()))
+            if data["checks"]["login"] == "plesk_default":
+                print("Pod domeną działa strona domyślna Pleska. Sprawdź powiązanie usługi i klienta PersonAuth.")
+            elif out["observation"]["success"]:
+                print("Publiczne testy przeszły. Sesja po zalogowaniu wymaga osobnego sprawdzenia.")
+        elif out.get("blocked_by_constraint") == "deployment_requires_controller":
+            print("Publikacja wymaga kontrolera wdrożeń. Nie wprowadzono zmian.")
+            print("Sprawdź pakiet, klienta PersonAuth apk-heyasa-com, gniazdo usługi i konfigurację hosta.")
+            print("!cotutorial plan heyasa2-release")
+        elif out["state"] == "plan":
+            print(f"{out.get('title', '')} · {out['selected_uri']} · plan bez wykonania")
+        else:
+            print(f"Nie wykonano operacji. {out.get('blocked_by_constraint') or out['state']}")
+        return 0 if out["state"] in ("plan", "public_checks_passed") else 2
 
     if args.command == "decide":
         from cotutorial.decision import decide_action_uri
@@ -2005,8 +2019,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(build_api_registry(federated=True), indent=2, ensure_ascii=False))
         elif args.format == "a2a":
             print(json.dumps(build_a2a_agent_card(), indent=2, ensure_ascii=False))
+        elif args.format == "menu":
+            from cotutorial.contracts import build_local_menu
+            print(json.dumps(build_local_menu(), indent=2, ensure_ascii=False))
         elif args.format == "mcp":
-            print(json.dumps({"tools": build_mcp_tools(include_lockerless=True)}, indent=2, ensure_ascii=False))
+            from cotutorial.mcp_server import SERVER_NAME, SERVER_VERSION
+            print(json.dumps({"serverName": SERVER_NAME, "version": SERVER_VERSION,
+                              "tools": build_mcp_tools(include_lockerless=True)}, indent=2, ensure_ascii=False))
         elif args.format == "json-schema":
             print(json.dumps(build_tutorial_json_schema(), indent=2, ensure_ascii=False))
         else:
@@ -2257,7 +2276,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.command == "mcp":
-        return serve_stdio()
+        from cotutorial.mcp_server import serve_mcp_stdio
+        return serve_mcp_stdio(profile="local" if args.local else "full")
 
     if args.command == "ecosystem":
         ws = Path(args.workspace) if getattr(args, "workspace", "") else None

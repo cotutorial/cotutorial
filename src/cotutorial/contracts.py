@@ -313,6 +313,21 @@ COTUTORIAL_OPERATIONS: List[Dict[str, Any]] = [
         "nl": {"pl": ["^analizuj blad (?<target>.+)$"], "en": ["^analyze blocker (?<target>.+)$"]},
     },
     {
+        "id": "heyasa.status",
+        "method": "GET",
+        "path": "/v1/heyasa/status",
+        "uri": "proc://cotutorial/heyasa/status/v1",
+        "urn": "urn:heyasa:cotutorial:site:apk.heyasa.com",
+        "mcp": "cotutorial_heyasa_status",
+        "skill": "tutorials",
+        "principals": ["anyone"],
+        "mutates": False,
+        "reveals": False,
+        "summary": "Check the public Heyasa² login page, TLS, health and anonymous access rejection at apk.heyasa.com.",
+        "args": [],
+        "nl": {"pl": ["^sprawdź publikację heyasa2$"], "en": ["^check heyasa2 deployment$"]},
+    },
+    {
         "id": "tutorials.ask",
         "method": "POST",
         "path": "/v1/tutorials/ask",
@@ -323,7 +338,7 @@ COTUTORIAL_OPERATIONS: List[Dict[str, Any]] = [
         "principals": ["anyone"],
         "mutates": False,
         "reveals": False,
-        "summary": "Match a PL/EN query to a cotutorial template via Rust .so.",
+        "summary": "Plan a PL/EN request locally without executing it or contacting external services.",
         "args": [{"name": "query", "type": "string", "required": True}],
         "nl": {"pl": ["^dopasuj (?<query>.+)$"], "en": ["^ask (?<query>.+)$"]},
     },
@@ -771,7 +786,54 @@ def build_api_registry(*, federated: bool = False) -> Dict[str, Any]:
         reg["services"] = ["cotutorial", "lockerless"]
         reg["lockerless_contract"] = {"source": lk["source"], "version": lk["version"], "count": len(lk["operations"])}
         reg["lockerless_operations"] = lk["operations"]
+    else:
+        reg["services"] = [{"id": "cotutorial", "name": "CoTutorial", "protocol": "mcp"}]
+        reg["endpoints"] = [_nl_endpoint(op) for op in operations]
     return reg
+
+
+LOCAL_TOOLS = frozenset({"cotutorial_ask", "cotutorial_heyasa_status"})
+
+
+def _nl_endpoint(op):
+    protected = op["reveals"] or any(arg.get("secret") for arg in op["args"])
+    endpoint = {
+        "id": op["id"], "service": "cotutorial", "protocol": "mcp" if op.get("mcp") else "uri",
+        "title": op["summary"], "readOnly": not op["mutates"], "roles": op["principals"],
+        "uri": {"uri": op["uri"], "allowedRoles": op["principals"],
+                "ephemeral": protected or op["id"] == "tutorials.ask",
+                "sensitivity": "secret" if protected else "restricted" if op["mutates"] else "internal"},
+        "parameters": [{"name": arg["name"], "type": arg["type"], "location": "body",
+                        "required": bool(arg.get("required"))} for arg in op["args"]],
+        "nlIntents": [{"lang": lang, "phrases": [], "patterns": patterns}
+                      for lang, patterns in op["nl"].items() if lang in ("pl", "en")],
+    }
+    if op.get("mcp"):
+        endpoint["mcp"] = {"tool": op["mcp"]}
+    if op.get("mcp") in LOCAL_TOOLS:
+        endpoint["menuBinding"] = {
+            "category": "cotutorial", "group": "local",
+            "label": "Zaplanuj zadanie" if op["args"] else "Sprawdź publikację Heyasa²",
+            "interactionType": "view_navigate" if op["args"] else "trigger",
+        }
+    return endpoint
+
+
+def build_local_menu():
+    items, index = [], []
+    for endpoint in build_api_registry()["endpoints"]:
+        binding = endpoint.get("menuBinding")
+        if not binding or not endpoint["readOnly"]:
+            continue
+        key = endpoint["id"]
+        common = {"id": key, "endpointId": key, "interactionType": binding["interactionType"]}
+        items.append(dict(common, label=binding["label"], description=endpoint["title"]))
+        index.append(dict(common, title=binding["label"], category=binding["category"],
+                          group=binding["group"], keywords=[key, endpoint["title"]]))
+    return {"schema": "wellmanifest.menu-tree/v1", "version": CONTRACT_VERSION,
+            "categories": [{"id": "cotutorial", "title": "CoTutorial",
+                            "groups": [{"id": "local", "title": "Lokalnie", "items": items}]}],
+            "searchIndex": index}
 
 
 def _arg_json_schema(arg: Dict[str, Any]) -> Dict[str, Any]:
@@ -897,7 +959,7 @@ def build_gbnf_grammar(*, federated: bool = True) -> str:
         'root ::= cli-cmd | action-uri | dsl-call | resource-urn\n'
         'cli-cmd ::= "cotutorial " subcmd\n'
         'subcmd ::= "generate " arg | "from-oql " arg | "plan " arg | "verify " arg | "run " arg | "runs" opt-arg | "record" opt-arg | "watch" opt-arg | "analyze " arg | "ask " arg | "decide " arg | "templates" | "surfaces" opt-arg | "catalog " catalog-fmt | "mcp" | "doctor" | "login" | "logout" | "whoami" | "twinerd " twcmd\n'
-        'catalog-fmt ::= "--format " ("json" | "poa" | "nl-api" | "gbnf" | "a2a" | "mcp" | "json-schema" | "federated")\n'
+        'catalog-fmt ::= "--format " ("json" | "poa" | "nl-api" | "menu" | "gbnf" | "a2a" | "mcp" | "json-schema" | "federated")\n'
         'twcmd ::= "status" | "guide " arg | "demo " arg | "clone-browser" opt-arg | "secret-relay" opt-arg | "seal-clipboard" opt-arg | "share-service" opt-arg | "vm-inject" opt-arg | "workspace" opt-arg | "launch-browser" opt-arg\n'
         f'dsl-call ::= ({dsl_ops}) (" " [a-z_]+ "=" [^\\s\\n]+)*\n'
         f'action-uri ::= {proc_rule} | "vm://twinerd/" [^\\s\\n]+ | "browser://cdp/" [^\\s\\n]+ | "tui://" [^\\s\\n]+ | "gui://" [^\\s\\n]+ | "vui://" [^\\s\\n]+ | "human://handoff/" [^\\s\\n]+\n'
@@ -1046,8 +1108,15 @@ def _dispatch_operation(op_id: str, args: Dict[str, Any]) -> Tuple[Dict[str, Any
     elif op_id == "lockerless.metadata":
         result = list_lockerless_metadata()
     elif op_id == "tutorials.ask":
-        tpl, score = select_best_template(str(args["query"]))
-        result = {"template_id": tpl["id"], "title": tpl["title"], "score": score}
+        from cotutorial.ask import plan
+        if set(args) != {"query"}:
+            raise ValueError("unexpected_arguments")
+        result = plan(args["query"])
+    elif op_id == "heyasa.status":
+        from cotutorial.heyasa_publish import inspect_release
+        if args:
+            raise ValueError("unexpected_arguments")
+        result = inspect_release(protocol="a2a")
     elif op_id == "tutorials.generate":
         tut = generate_tutorial(str(args["problem"]), template_id=args.get("template_id"), lang=str(args.get("lang") or "pl"), use_llm=False)
         result = {"tutorial": tut.to_dict()}

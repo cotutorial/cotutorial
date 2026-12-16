@@ -196,7 +196,9 @@ def decide_action_uri(
     )
 
     safe_query = redact_secrets(query or "")
-    plan = dns_plan(query or "", candidates)
+    from cotutorial.heyasa_publish import release_plan
+
+    plan = release_plan(query or "", candidates) or dns_plan(query or "", candidates)
     if plan is not None:
         return plan
     negated = detect_negation(safe_query)
@@ -224,7 +226,7 @@ def decide_action_uri(
     decision_model: str | None = None
     remote_decision_source: str | None = None
 
-    effective_key = auth_key if auth_key is not None else resolve_oqllm_token()
+    effective_key = auth_key if auth_key is not None else (resolve_oqllm_token() if use_remote else None)
     decide_env_base = os.environ.get("OQLLM_DECIDE_URL", "").strip()
     targets = _resolve_decide_targets(
         base_url,
