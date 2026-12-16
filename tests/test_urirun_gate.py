@@ -5,10 +5,17 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 
 from cotutorial.models import Tutorial, TutorialStep
 from cotutorial.oqllm_bridge import generate_tutorial
-from cotutorial.urirun_gate import DECISION_LOOP_SCHEMA, evaluate_urirun_acceptance, mirror_records_to_urtlog
+from cotutorial.urirun_gate import (
+    DECISION_LOOP_SCHEMA,
+    evaluate_urirun_acceptance,
+    mirror_records_to_urtlog,
+)
 
 
 def test_urirun_acceptance_gate_accepts_jetson_and_blocks_violations() -> None:
@@ -33,7 +40,7 @@ def test_urirun_acceptance_gate_accepts_jetson_and_blocks_violations() -> None:
                 description="bad",
                 actions=[
                     {"uri": "ftp://evil.example/file", "payload": {}},
-                    {"uri": "shell://local/exec", "payload": {"password": "raw-password-leak", "command": "echo hi"}},
+                    {"uri": "shell://local/exec", "payload": {"password": "<placeholder>", "command": "echo hi"}},
                 ],
             )
         ],
@@ -47,17 +54,23 @@ def test_urirun_acceptance_gate_accepts_jetson_and_blocks_violations() -> None:
     assert "SECRET_PLANE_VIOLATION" in codes
 
 
+@patch.dict(sys.modules)
 def test_mirror_records_to_real_urtlog_store(tmp_path: Path, monkeypatch) -> None:
-    urtlog_src = Path("/home/tom/github/uritime/urtlog/src")
-    if not urtlog_src.is_dir():
-        return
-    if str(urtlog_src) not in sys.path:
-        sys.path.insert(0, str(urtlog_src))
+    urtlog_src = Path.home() / "github" / "uritime" / "urtlog" / "src"
+    if not (urtlog_src / "urtlog" / "__init__.py").is_file():
+        pytest.skip("The five-kind UrtLog integration requires the companion checkout")
+    # Earlier UriBus tests can already have imported the two-kind dependency.
+    # Reload only the companion package and restore the import cache on exit.
+    monkeypatch.syspath_prepend(str(urtlog_src))
+    for name in tuple(sys.modules):
+        if name == "urtlog" or name.startswith("urtlog."):
+            del sys.modules[name]
 
     state_dir = tmp_path / "urtlog-state"
     monkeypatch.setenv("URTLOG_STATE_DIR", str(state_dir))
 
     from urtlog import AccessContext, UrtLogStore
+
     from cotutorial.uribus_runtime import execute_tutorial_uribus
 
     monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
@@ -68,6 +81,7 @@ def test_mirror_records_to_real_urtlog_store(tmp_path: Path, monkeypatch) -> Non
 
     tut = generate_tutorial("tellmesh-jetson-orin-to-oqllm", template_id="tellmesh-jetson-orin-to-oqllm", use_llm=False)
     _t, _r, summary = execute_tutorial_uribus(tut, uribus_path=tmp_path / "live.uribus.jsonl", dry_run=True)
+    assert summary["urtlog_mirror"]["mode"] == "python_store"
     assert summary["urtlog_mirror"]["mirrored"] >= 10
 
     store = UrtLogStore(state_dir)

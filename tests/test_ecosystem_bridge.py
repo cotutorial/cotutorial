@@ -72,6 +72,11 @@ def test_resolve_cotutorial_root_from_wheel_install(tmp_path: Path, monkeypatch)
     (home_repo / "dockuri.json").write_text(json.dumps({"app": "cotutorial", "processes": [{"uri": "proc://cotutorial/home/v1"}, {"uri": "proc://cotutorial/home/v2"}]}), encoding="utf-8")
 
     monkeypatch.setattr(ecosystem_bridge, "__file__", str(wheel_mod))
+    # Wellman scratch lives under the real checkout. Only the simulated
+    # filesystem should supply repository candidates for this wheel test.
+    is_repo = ecosystem_bridge._is_cotutorial_repo
+    monkeypatch.setattr(ecosystem_bridge, "_is_cotutorial_repo",
+                        lambda path: path.is_relative_to(tmp_path) and is_repo(path))
     monkeypatch.chdir(other_repo)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home_dir))
 
