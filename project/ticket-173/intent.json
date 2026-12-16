@@ -1,0 +1,93 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-173",
+  "summary": "Document surface tracing and cut CoTutorial 0.12.0",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-173/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "dockuri.json",
+    "docs/OPERATIONS.md",
+    "pyproject.toml",
+    "uriprocess.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "99009364128e747827c8583366fdfc48e133c9a3",
+    "targetBranch": "main",
+    "outcome": "Document the surface execution trace and synchronize the 0.12.0 source version for the wheel matrix.",
+    "nonGoals": [
+      "Change executable behavior, activate hosting, or publish artifacts from an unverified revision."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Documentation and release metadata for the approved CLI behavior.",
+      "components": [
+        {
+          "name": "operations-docs",
+          "paths": [
+            "docs/OPERATIONS.md"
+          ]
+        },
+        {
+          "name": "release-metadata",
+          "paths": [
+            "VERSION",
+            "pyproject.toml",
+            "dockuri.json",
+            "uriprocess.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the source metadata and guide before distribution; retain artifact hashes in staging."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "cat VERSION",
+          "python3 -m json.tool dockuri.json",
+          "python3 -m json.tool uriprocess.json"
+        ],
+        "evidence": "All four version carriers report 0.12.0; the guide documents resume and acknowledgement."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh --base origin/main --head HEAD"
+        ],
+        "evidence": "Local GOV-PASS and independent verification before release use."
+      }
+    ]
+  }
+}

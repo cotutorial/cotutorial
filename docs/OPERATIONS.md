@@ -13,6 +13,25 @@ prove?**
 - `PROBE shell` fails closed without `--allow-shell-probes`, and the command is `shlex`-split —
   never handed to a shell — so metacharacters stay literal.
 
+### Trace a surface run and its resume
+
+CoTutorial 0.12.0 accepts `--uribus-log` with `--executor surface` on both `run` and
+`registry run`. Supply the same log path when resuming a saved run to append events under its
+existing run ID.
+
+```bash
+cotutorial run tutorial.json --executor surface --env twinerd --surface gui \
+  --env-target default --uribus-log trace.jsonl --receipt-out first-receipt.json --yes
+cotutorial run --resume "$(jq -r .runId first-receipt.json)" --executor surface \
+  --env twinerd --surface gui --env-target default --uribus-log trace.jsonl --yes
+```
+
+A successful Twinerd acknowledgement confirms that Twinerd started a process. It leaves the
+process exit unverified. Put a separate read probe after the launch to check the expected outcome.
+The saved run retains attempted launches, so resuming after a failed verification does not repeat
+the launch. A log write failure is reported as a warning while the runner saves the run state.
+The log contains step outcomes and run IDs and omits raw commands, tool replies, and probe output.
+
 ## 2. Declaring verification in OQL
 
 ```oql
