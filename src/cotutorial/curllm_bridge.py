@@ -678,6 +678,20 @@ def _cutover_web(domain, address):
     return True
 
 
+def _observe_delegation(engine, domain, address):
+    """Retry only transient transport errors on the read-only DNS probes."""
+    import dns.exception
+
+    for delay in (0, 1, 2):
+        if delay:
+            time.sleep(delay)
+        try:
+            return engine.delegation(domain, address)
+        except (OSError, dns.exception.Timeout):
+            continue
+    raise AttachError("dns_timeout")
+
+
 def _register_cutover(engine, cfg, directory, authorize):
     domain, address = cfg["domain"], cfg["address"]
     authorize()
@@ -697,7 +711,7 @@ def _register_cutover(engine, cfg, directory, authorize):
                 tab, domain, address, ["ns1", "ns2"]
             ):
                 return "glue_unverified"
-            if not _original(engine, engine.delegation(domain, address)):
+            if not _original(engine, _observe_delegation(engine, domain, address)):
                 return "dns_pending"
             authorize()
             result = engine.registrar(tab, directory, domain, address, action)
@@ -714,7 +728,7 @@ def _original(engine, status):
 
 def _cutover_steps(engine, cfg, directory, request, authorize, deadline, evidence):
     domain, address = cfg["domain"], cfg["address"]
-    observed = engine.delegation(domain, address)
+    observed = _observe_delegation(engine, domain, address)
     evidence["delegation"] = observed["confirmed"]
     target = set(cfg["target"])
     if not observed["confirmed"] and not request["inspect"]:
@@ -731,7 +745,7 @@ def _cutover_steps(engine, cfg, directory, request, authorize, deadline, evidenc
         if request["inspect"] or time.monotonic() >= deadline:
             return "dns_pending"
         time.sleep(15)
-        observed = engine.delegation(domain, address)
+        observed = _observe_delegation(engine, domain, address)
     evidence["delegation"] = True
     if not request["tls"]:
         return "dns_verified"
@@ -911,7 +925,13 @@ def run_cutover(request: dict, *, plan_only: bool) -> dict:
         return dict(
             out,
             state=code
-            if code in {"adapter_unavailable", "adapter_mismatch", "grant_required"}
+            if code
+            in {
+                "dns_timeout",
+                "adapter_unavailable",
+                "adapter_mismatch",
+                "grant_required",
+            }
             else "browser_unavailable",
         )
     except ImportError:

@@ -827,6 +827,7 @@ def _ask_cutover(args: argparse.Namespace) -> int | None:
             "plan": "Plan lokalny. Nie uruchomiono operacji.",
             "profile_required": "Brak profilu Pleska dns-cutover.json lub profil nie pasuje do polecenia.",
             "grant_required": "Wymagana jest ważna zgoda TellMesh dla wskazanego URI.",
+            "dns_timeout": "Trzy próby odczytu DNS nie powiodły się. Przerwano weryfikację.",
             "dns_pending": "Trwa publikacja delegacji. Ponów polecenie, aby sprawdzić postęp.",
             "propagation_pending": "Delegacja i TLS są poprawne. Część odpowiedzi DNS wciąż się różni lub jest niedostępna.",
             "https_pending": "Certyfikat jest zaufany. Publiczny HTTPS nie został jeszcze potwierdzony.",
