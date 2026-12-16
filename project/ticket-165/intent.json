@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-165",
+  "summary": "Plan correlated diagnostics and reusable CoTutorial operations with verified Planfile delivery",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-165/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/README.md",
+    "docs/plan/diagnostic-flow.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "28557dd3a84f988125194d1d98fae53f5157c370",
+    "targetBranch": "main",
+    "outcome": "Plan correlated diagnostics and reusable CoTutorial operations with verified Planfile delivery",
+    "nonGoals": [
+      "Do not change live services, assign agents, execute refactors or publish packages."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 40,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 1
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Verify unique Planfile issue bindings, dependency order and GitHub create receipts for the twelve follow-up tasks. Document diagnostic evidence, reusable operation boundaries, risk controls and acceptance criteria for a staged rollout.",
+      "components": [
+        {
+          "name": "diagnostic-flow",
+          "paths": [
+            "docs/README.md",
+            "docs/plan/diagnostic-flow.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the plan and index. Existing issue history is independent."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "planfile ticket waves --sprint backlog --format json"
+        ],
+        "evidence": "Verify unique Planfile issue bindings, dependency order and GitHub create receipts for the twelve follow-up tasks."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "jq empty docs/plan/diagnostic-flow.json",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Document diagnostic evidence, reusable operation boundaries, risk controls and acceptance criteria for a staged rollout."
+      }
+    ]
+  }
+}

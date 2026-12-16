@@ -9,3 +9,5 @@
 - [ANALYSIS/PUBLIC_SURFACE_AUDIT.md](ANALYSIS/PUBLIC_SURFACE_AUDIT.md) — audit of cotutorial.com, docs., api., get. and user. (2026-12-16): version drift, API index vs OpenAPI, missing llms.txt, shell probe semantics
 
 - [Kolejka refaktoryzacji CoTutorial z ApiFit i Bottlenecks](plan/apifit-rollout.json) — 9 zadań w 5 falach dla 6 repozytoriów. Zacznij od [PLF-013](https://github.com/cotutorial/cotutorial/issues/172). Pole `after` określa zależności, a `rank` kolejność wyboru.
+
+- [Diagnostyka i ponowne użycie operacji w CoTutorial](plan/diagnostic-flow.json) — przyczyny alarmów, próby NL i 12 zadań uzupełniających. [D01](https://github.com/cotutorial/cotutorial/issues/181), [D02](https://github.com/cotutorial/cotutorial/issues/182) i [D03](https://github.com/cotutorial/cotutorial/issues/183) można rozpocząć równolegle. Oba plany obejmują 21 zadań w 6 etapach.
