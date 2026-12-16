@@ -520,7 +520,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_ask = sub.add_parser("ask", help="Match a PL/EN request to a tutorial template or API operation")
     p_ask.add_argument("query")
-    p_ask.add_argument("--plan", action="store_true", help="Preview only. Never access premium.pl, DNS or the vault.")
+    p_ask.add_argument("--plan", action="store_true", help="Preview only. Skip package inspection, DNS, HTTP and vault calls.")
     p_ask.add_argument("--json", action="store_true")
 
     p_dec = sub.add_parser("decide", help="Run System One single-pass URI decision with Policy-DSL constraints (NUL-019/020)")
@@ -626,7 +626,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_save.add_argument("--json", action="store_true")
 
     p_mcp = sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
-    p_mcp.add_argument("--local", action="store_true", help="Expose only inert planning and the fixed public Heyasa² check")
+    p_mcp.add_argument("--local", action="store_true", help="Expose planning, local package checks and the public Heyasa² status check")
 
     p_eco = sub.add_parser("ecosystem", help="Inspect dockuri, taskand, paxlet, and subactor integration readiness")
     eco_sub = p_eco.add_subparsers(dest="eco_command", required=True)
@@ -1916,19 +1916,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
             data = out["observation"]["data"]
             print(out["title"])
             print(" · ".join(f"{key}={value}" for key, value in data["checks"].items()))
-            if data["checks"]["login"] == "plesk_default":
+            if out["observation"]["endpointId"] == "heyasa.preflight":
+                if data.get("files_verified"):
+                    print(f'Zweryfikowano {data["files_verified"]} plików pakietu.')
+                if not out["observation"]["success"]:
+                    print(out["observation"]["error"]["message"])
+            elif data["checks"]["login"] == "plesk_default":
                 print("Pod domeną działa strona domyślna Pleska. Sprawdź powiązanie usługi i klienta PersonAuth.")
             elif out["observation"]["success"]:
                 print("Publiczne testy przeszły. Sesja po zalogowaniu wymaga osobnego sprawdzenia.")
         elif out.get("blocked_by_constraint") == "deployment_requires_controller":
             print("Publikacja wymaga kontrolera wdrożeń. Nie wprowadzono zmian.")
             print("Sprawdź pakiet, klienta PersonAuth apk-heyasa-com, gniazdo usługi i konfigurację hosta.")
+            print('!cotutorial ask "Sprawdź pakiet i powiązanie Heyasa2"')
             print("!cotutorial plan heyasa2-release")
         elif out["state"] == "plan":
             print(f"{out.get('title', '')} · {out['selected_uri']} · plan bez wykonania")
         else:
             print(f"Nie wykonano operacji. {out.get('blocked_by_constraint') or out['state']}")
-        return 0 if out["state"] in ("plan", "public_checks_passed") else 2
+        return 0 if out["state"] in ("plan", "public_checks_passed", "package_verified") else 2
 
     if args.command == "decide":
         from cotutorial.decision import decide_action_uri

@@ -90,12 +90,13 @@ def get_template(template_id: str) -> Optional[Dict[str, Any]]:
 
 
 def select_best_template(query: str) -> tuple[Dict[str, Any], float]:
-    from cotutorial.heyasa_publish import TEMPLATE, release_plan
+    from cotutorial.heyasa_publish import LOCAL_TEMPLATE, TEMPLATE, release_plan
 
     templates = load_builtin_templates()
-    if release_plan(query) is not None:
-        return next(t for t in templates if t["id"] == TEMPLATE), 1.0
-    templates = [t for t in templates if t["id"] != TEMPLATE]
+    release = release_plan(query)
+    if release is not None:
+        return next(t for t in templates if t["id"] == release["template_id"]), 1.0
+    templates = [t for t in templates if t["id"] not in (TEMPLATE, LOCAL_TEMPLATE)]
     entries = [f"{t['id']} {t['title']} {' '.join(t.get('tags') or [])} {t.get('summary', '')}" for t in templates]
     idx, score = match_intent(query, entries)
     if idx < 0 or idx >= len(templates):

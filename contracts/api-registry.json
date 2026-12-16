@@ -10,6 +10,14 @@
       "parameters": [{"name": "query", "type": "string", "location": "body", "required": true}]
     },
     {
+      "id": "heyasa.preflight", "service": "cotutorial", "protocol": "mcp",
+      "title": "Inspect the local Heyasa² release package and production binding", "readOnly": true,
+      "roles": ["local"], "mcp": {"tool": "cotutorial_heyasa_preflight"},
+      "uri": {"uri": "proc://cotutorial/heyasa/preflight/v1", "allowedRoles": ["local"]},
+      "parameters": [{"name": "scope", "type": "string", "location": "body", "required": false,
+                      "enum": ["package", "deployment"], "default": "deployment"}]
+    },
+    {
       "id": "heyasa.status", "service": "cotutorial", "protocol": "uri",
       "title": "Check the Heyasa² public release", "readOnly": true,
       "uri": {"uri": "proc://cotutorial/heyasa/status/v1"},

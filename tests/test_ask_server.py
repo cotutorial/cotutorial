@@ -27,6 +27,7 @@ def test_same_inert_plan(query, monkeypatch, capsys):
     assert plan["matched_template"] == release.TEMPLATE
     assert plan["decision"]["selected_uri"] == release.URI
     assert plan["decision"]["execution_allowed"] is plan["execution_allowed"] is False
+    assert plan["next_tool"] == {"name": "cotutorial_heyasa_status", "arguments": {}}
     assert plan["steps"] == ["health", "public-checks", "session"]
 
 
@@ -41,6 +42,7 @@ def test_no_fallthrough(query, state, monkeypatch):
     result = ask.run_cli(query, plan_only=False)
     assert result["state"] == state and not result["execution_allowed"]
     assert "selected_uri" not in result["decision"]
+    assert "next_tool" not in result
     assert result["selected_uri"] == "" and result["slots"] == {}
 
 
@@ -62,7 +64,7 @@ def test_local_tool_boundary():
     response = mcp_server.handle_jsonrpc_message(
         {"jsonrpc": "2.0", "id": 0, "method": "tools/list"}, profile="local")
     tools = response["result"]["tools"]
-    assert {t["name"] for t in tools} == {"cotutorial_ask", "cotutorial_heyasa_status"}
+    assert {t["name"] for t in tools} == {"cotutorial_ask", "cotutorial_heyasa_status", "cotutorial_heyasa_preflight"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
     assert rpc("cotutorial_run")["error"]["code"] == -32601
     assert rpc("cotutorial_heyasa_status", url="https://example.org")["error"]["code"] == -32602
@@ -109,6 +111,97 @@ def test_local_menu_references_read_only_endpoints():
     ops = {ep["id"]: ep for ep in registry["endpoints"]}
     assert len(ops) == len(registry["operations"])
     menu = contracts.build_local_menu()
-    assert {i["endpointId"] for i in menu["searchIndex"]} == {"tutorials.ask", "heyasa.status"}
+    assert {i["endpointId"] for i in menu["searchIndex"]} == {"tutorials.ask", "heyasa.status", "heyasa.preflight"}
     for item in menu["categories"][0]["groups"][0]["items"]:
         assert ops[item["endpointId"]]["readOnly"]
+
+
+@pytest.fixture
+def package(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import tarfile
+
+    monkeypatch.setenv("COTUTORIAL_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(release.socket, "getaddrinfo", lambda *a, **k: pytest.fail("unexpected DNS"))
+    archive = tmp_path / "package.tar.gz"
+    inventory = tmp_path / "registry.json"
+    inventory.write_text(json.dumps({"schema": "subactor.deployment-bindings/v1", "bindings": []}))
+
+    def make(mode="normal"):
+        files = ["host.py", "heyasa-apk.service", "heyasa-apk.socket", "proxy.conf", "login.html"]
+        manifest = "".join(hashlib.sha256(f.encode()).hexdigest() + "  " + f + "\n" for f in files).encode()
+        with tarfile.open(archive, "w:gz") as tar:
+            paths = ["SHA256SUMS", *files]
+            if mode in ("extra", "link", "../outside"):
+                paths.append(mode)
+            if mode == "duplicate":
+                paths.append("host.py")
+            for name in paths:
+                info = tarfile.TarInfo("private/" + name)
+                if name == "link":
+                    info.type, info.linkname = tarfile.SYMTYPE, "/outside"
+                    tar.addfile(info)
+                    continue
+                raw = manifest if name == "SHA256SUMS" else name.encode()
+                if mode == "file" and name == "host.py":
+                    raw = b"changed"
+                info.size = len(raw)
+                tar.addfile(info, io.BytesIO(raw))
+        profile = {"target": release.HOST, "artifact": str(archive), "registry": str(inventory),
+                   "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                   "manifestSha": hashlib.sha256(manifest).hexdigest()}
+        if mode in ("manifestSha", "sha256"):
+            profile[mode] = "0"*64
+        (tmp_path / "heyasa2-release.json").write_text(json.dumps(profile))
+        return inventory
+    return make
+
+
+@pytest.mark.parametrize("query", ["Sprawdź pakiet Heyasa²", "Verify Heyasa2 package"])
+def test_verify_offline_scope(package, query, capsys):
+    package().unlink()
+    plan = rpc("cotutorial_ask", query=query)["result"]["structuredContent"]
+    assert plan["selected_uri"] == release.PREFLIGHT and plan["slots"]["scope"] == "package"
+    follow = plan["next_tool"]
+    assert follow == {"name": "cotutorial_heyasa_preflight", "arguments": {"scope": "package"}}
+    assert rpc(follow["name"], **follow["arguments"])["result"]["structuredContent"]["success"]
+    assert cli.main(["ask", query, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["observation"]["data"]
+    assert data["files_verified"] == 5 and data["state"] == "package_verified"
+    assert data["checks"] == {"package": "passed"} and not data["execution_allowed"]
+
+
+@pytest.mark.parametrize("mode", ["manifestSha", "sha256", "duplicate", "file", "link", "../outside", "extra"])
+def test_invalid_package_never_passes(package, mode, tmp_path):
+    package(mode)
+    result = rpc("cotutorial_heyasa_preflight", scope="package")["result"]["structuredContent"]
+    assert result["data"]["state"] == "package_invalid" and not result["success"]
+    assert str(tmp_path) not in json.dumps(result) and not (tmp_path / "outside").exists()
+
+
+@pytest.mark.parametrize("count,expected", [(0, "missing"), (1, "site_sync_only"), (2, "ambiguous")])
+def test_preflight_separates_binding_from_package(package, count, expected):
+    registry = package()
+    row = {"environment": "production", "target": {"domain": release.HOST},
+           "connector_uri": "plesk://host/site/command/sync"}
+    other = [dict(row, environment="staging"), dict(row, target={"domain": "app.heyasa.com"})]
+    registry.write_text(json.dumps({"schema": "subactor.deployment-bindings/v1", "bindings": other+[row]*count}))
+    result = ask.run_cli("Sprawdź pakiet i powiązanie Heyasa2", plan_only=False)
+    assert result["state"] == "binding_" + expected
+    assert result["observation"]["data"]["checks"] == {
+        "package": "passed", "binding": expected, "personauth": "not_tested"}
+    assert not result["execution_allowed"]
+
+
+def test_preflight_keeps_local_paths_private(tmp_path, monkeypatch):
+    monkeypatch.setenv("COTUTORIAL_CONFIG_DIR", str(tmp_path))
+    assert release.preflight()["data"]["state"] == "profile_required"
+    for args in ({"artifact": "file"}, {"scope": "apply"}, {"scope": None}):
+        assert rpc("cotutorial_heyasa_preflight", **args)["error"]["code"] == -32602
+    with pytest.raises(KeyError):
+        contracts._dispatch_operation("heyasa.preflight", {})
+    assert "heyasa.preflight" not in json.dumps(contracts.build_a2a_agent_card())
+    monkeypatch.setattr(release, "_read_file", lambda *a: pytest.fail("unexpected file read"))
+    assert ask.run_cli("Check Heyasa2 preflight", plan_only=True)["state"] == "plan"
+    assert ask.run_cli("Nie sprawdzaj pakietu Heyasa2", plan_only=False)["state"] == "blocked"

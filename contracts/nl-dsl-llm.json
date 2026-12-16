@@ -5,6 +5,7 @@
   "llm": {"decision": "wellmanifest.system-one-decision/v2", "authority": false},
   "transports": ["cli", "mcp"],
   "profiles": {
+    "heyasa2-preflight": {"transports": ["cli", "python", "mcp"], "execution": "read-only", "mcp": ["cotutorial_ask", "cotutorial_heyasa_preflight"]},
     "heyasa2-release": {"transports": ["cli", "python", "mcp", "a2a"], "execution": "read-only", "mcp": ["cotutorial_ask", "cotutorial_heyasa_status"]},
     "dns": {"transports": ["cli", "python"], "execution": "host-grant-required"}}
 }

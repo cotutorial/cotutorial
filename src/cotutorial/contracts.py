@@ -313,6 +313,22 @@ COTUTORIAL_OPERATIONS: List[Dict[str, Any]] = [
         "nl": {"pl": ["^analizuj blad (?<target>.+)$"], "en": ["^analyze blocker (?<target>.+)$"]},
     },
     {
+        "id": "heyasa.preflight",
+        "method": "GET",
+        "path": "/v1/heyasa/preflight",
+        "uri": "proc://cotutorial/heyasa/preflight/v1",
+        "urn": "urn:heyasa:cotutorial:site:apk.heyasa.com",
+        "mcp": "cotutorial_heyasa_preflight",
+        "skill": "tutorials",
+        "principals": ["local"],
+        "mutates": False,
+        "reveals": False,
+        "summary": "Check the configured local Heyasa² archive, checksums and production binding offline. No deployment.",
+        "args": [{"name": "scope", "type": "string", "required": False,
+                  "enum": ["package", "deployment"], "default": "deployment"}],
+        "nl": {"pl": ["^sprawdź pakiet heyasa2$"], "en": ["^check heyasa2 package$"]},
+    },
+    {
         "id": "heyasa.status",
         "method": "GET",
         "path": "/v1/heyasa/status",
@@ -792,7 +808,7 @@ def build_api_registry(*, federated: bool = False) -> Dict[str, Any]:
     return reg
 
 
-LOCAL_TOOLS = frozenset({"cotutorial_ask", "cotutorial_heyasa_status"})
+LOCAL_TOOLS = frozenset({"cotutorial_ask", "cotutorial_heyasa_status", "cotutorial_heyasa_preflight"})
 
 
 def _nl_endpoint(op):
@@ -804,7 +820,9 @@ def _nl_endpoint(op):
                 "ephemeral": protected or op["id"] == "tutorials.ask",
                 "sensitivity": "secret" if protected else "restricted" if op["mutates"] else "internal"},
         "parameters": [{"name": arg["name"], "type": arg["type"], "location": "body",
-                        "required": bool(arg.get("required"))} for arg in op["args"]],
+                        "required": bool(arg.get("required")),
+                        **{k: arg[k] for k in ("enum", "default") if k in arg and not arg.get("secret")}}
+                       for arg in op["args"]],
         "nlIntents": [{"lang": lang, "phrases": [], "patterns": patterns}
                       for lang, patterns in op["nl"].items() if lang in ("pl", "en")],
     }
@@ -813,7 +831,8 @@ def _nl_endpoint(op):
     if op.get("mcp") in LOCAL_TOOLS:
         endpoint["menuBinding"] = {
             "category": "cotutorial", "group": "local",
-            "label": "Zaplanuj zadanie" if op["args"] else "Sprawdź publikację Heyasa²",
+            "label": {"tutorials.ask": "Zaplanuj zadanie", "heyasa.status": "Sprawdź publikację Heyasa²",
+                      "heyasa.preflight": "Sprawdź pakiet Heyasa²"}[op["id"]],
             "interactionType": "view_navigate" if op["args"] else "trigger",
         }
     return endpoint
@@ -889,6 +908,8 @@ def build_a2a_agent_card(base_url: str = "https://api.cotutorial.com") -> Dict[s
     """Build A2A `/.well-known/agent.json` card grouped from contract skills."""
     skills: Dict[str, Dict[str, Any]] = {}
     for op in COTUTORIAL_OPERATIONS:
+        if op["principals"] == ["local"]:
+            continue
         sid = str(op["skill"])
         if sid not in skills:
             skills[sid] = {
@@ -1082,7 +1103,7 @@ def interpret_text_command(text: str) -> Optional[Tuple[str, Dict[str, Any]]]:
 
 def _dispatch_operation(op_id: str, args: Dict[str, Any]) -> Tuple[Dict[str, Any], bool, Dict[str, Any]]:
     op = _OPS_BY_ID.get(op_id)
-    if op is None:
+    if op is None or op["principals"] == ["local"]:
         raise KeyError(op_id)
     for arg_spec in op.get("args") or []:
         name = str(arg_spec["name"])

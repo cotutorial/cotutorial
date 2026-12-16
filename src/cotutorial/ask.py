@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from cotutorial import redact_secrets
-from cotutorial.heyasa_publish import HOST, URI, inspect_release
+from cotutorial.heyasa_publish import HOST, PREFLIGHT, URI, inspect_release, preflight
 from cotutorial.nl_plan import recommendation
 
 
@@ -17,7 +17,7 @@ def plan(query: str) -> dict:
         return result
     tpl, score = select_best_template(redact_secrets(query))
     vote = result["decision"]
-    if (score <= 0 or vote.get("selected_uri") == URI) and not result["negated"]:
+    if (score <= 0 or vote.get("selected_uri") in (URI, PREFLIGHT)) and not result["negated"]:
         vote = recommendation(status="clarify", reason="no_match")
     proposed = vote["status"] == "proposed"
     return {
@@ -31,8 +31,13 @@ def plan(query: str) -> dict:
 
 def run_cli(query: str, *, plan_only: bool) -> dict:
     result = plan(query)
-    if (not plan_only and result["state"] == "plan"
-            and result["selected_uri"] == URI and result.get("slots") == {"host": HOST}):
+    if plan_only or result["state"] != "plan" or result.get("slots", {}).get("host") != HOST:
+        return result
+    if result["selected_uri"] == PREFLIGHT:
+        observation = preflight(scope=result["slots"]["scope"])
+    elif result["selected_uri"] == URI:
         observation = inspect_release()
-        result = dict(result, state=observation["data"]["state"], observation=observation)
-    return result
+    else:
+        return result
+    result.pop("next_tool", None)
+    return dict(result, state=observation["data"]["state"], observation=observation)

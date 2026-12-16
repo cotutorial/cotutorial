@@ -70,9 +70,6 @@ MCP_TOOLS: List[Dict[str, Any]] = [
 ]
 
 
-
-
-
 def _local_tools():
     from cotutorial.contracts import build_mcp_tools
     tools = []
@@ -101,6 +98,11 @@ def call_mcp_tool(name: str, arguments: Optional[Mapping[str, Any]] = None) -> D
         if set(args) != {"query"}:
             raise ValueError("Expected only query")
         return plan(args["query"])
+    if name == "cotutorial_heyasa_preflight":
+        from cotutorial.heyasa_publish import preflight
+        if set(args) - {"scope"}:
+            raise ValueError("Expected only scope")
+        return preflight(protocol="mcp", scope=args.get("scope", "deployment"))
     if name == "cotutorial_heyasa_status":
         from cotutorial.heyasa_publish import inspect_release
         if args:

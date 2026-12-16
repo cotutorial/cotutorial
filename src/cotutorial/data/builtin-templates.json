@@ -596,6 +596,22 @@
           ]
         }
       ]
+    },
+    {
+      "id": "heyasa2-preflight",
+      "title": "Heyasa² · pakiet i konfiguracja wdrożenia",
+      "tags": ["heyasa2", "preflight", "package", "pakiet", "binding"],
+      "summary": "Porównaj pakiet z zatwierdzonymi sumami i sprawdź wpis produkcyjny bez połączenia z serwerem.",
+      "steps": [
+        {
+          "id": "preflight",
+          "actor": "human",
+          "kind": "manual",
+          "title": "Sprawdź pakiet i rejestr produkcyjny",
+          "description": "Użyj lokalnego cotutorial_heyasa_preflight albo polecenia poniżej. Kontroler wdrożeń potwierdza klienta PersonAuth i usługę.",
+          "bang_commands": ["cotutorial ask 'Sprawdź pakiet i powiązanie Heyasa2' --json"]
+        }
+      ]
     }
   ]
 }

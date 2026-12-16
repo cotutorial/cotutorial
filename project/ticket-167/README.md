@@ -15,12 +15,15 @@ SESSION_EXECUTION_AUTHORIZATION. Use cotutorial ask for Heyasa server work, fix 
 - [x] AC-01: Keep the CLI and local MCP planner in sync, with inert decisions and explicit effect boundaries.
 - [x] AC-02: Register a repeatable Heyasa diagnostic scenario with explicit DNS, TLS, page, health and private session checks.
 - [x] AC-03: Exercise PL and EN via stdio, validate the NL schemas and verify the installed local profile.
+- [x] AC-04: Continue the server diagnostic through a local artifact integrity check and report exact binding availability without granting activation.
 
 ## Local usage
 
 Use `cotutorial ask "Sprawdź wdrożenie Heyasa2 na apk.heyasa.com" --plan --json` for an offline recommendation. Omit `--plan` to check the fixed public host. Exit 2 indicates a blocked or incomplete result. A request to publish provides a checklist for the deployment controller. Authenticated checks remain separate.
 
-Configure a stdio client to launch `cotutorial mcp --local`. The two tools are `cotutorial_ask` with a query and `cotutorial_heyasa_status` without arguments. The second tool contacts the registered host. Export the local menu with `cotutorial catalog --format menu`.
+Configure a stdio client to launch `cotutorial mcp --local`. Use `cotutorial_ask` with a query to receive an inert proposal. Approved read calls can use the returned `next_tool` name and arguments. Only `cotutorial_heyasa_status` contacts the registered host.
+
+For offline verification use `cotutorial ask "Sprawdź pakiet Heyasa2"` or `cotutorial_heyasa_preflight` with scope `package`. Add “i powiązanie” to the Polish request or use scope `deployment` (the default) to inspect the production registry too. The latter requires separate controller review even if an entry exists. The local profile `heyasa2-release.json` in the CoTutorial config directory takes `target`, absolute `artifact` and `registry` paths, and the trusted SHA-256 values `sha256` for the archive and `manifestSha` for SHA256SUMS. Source both digests from the reviewed release record. Never take paths or digests from a chat request. Export the local menu with `cotutorial catalog --format menu`.
 
 ## Tracking boundary
 
