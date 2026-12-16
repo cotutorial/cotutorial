@@ -315,3 +315,21 @@ def test_correct_origin_is_not_global_propagation(monkeypatch, tmp_path, stale):
     assert status == "propagation_pending"
     assert evidence["delegation"] and evidence["tls_trusted"]
     assert web.called == (stale != "system")
+
+
+def test_dns_timeout_retries_only_observation(monkeypatch):
+    waits = []
+    monkeypatch.setattr(bridge.time, "sleep", waits.append)
+    engine = SimpleNamespace(
+        delegation=Mock(side_effect=[TimeoutError(), {"confirmed": True}])
+    )
+    assert bridge._observe_delegation(engine, "przyklad.pl", IP)["confirmed"]
+    assert waits == [1]
+    engine.delegation = Mock(side_effect=TimeoutError())
+    with pytest.raises(bridge.AttachError, match="dns_timeout"):
+        bridge._observe_delegation(engine, "przyklad.pl", IP)
+    assert engine.delegation.call_count == 3
+    engine.delegation = Mock(side_effect=ValueError("declaration changed"))
+    with pytest.raises(ValueError):
+        bridge._observe_delegation(engine, "przyklad.pl", IP)
+    engine.delegation.assert_called_once()
