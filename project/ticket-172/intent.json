@@ -1,0 +1,27 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-172",
+  "summary": "Use one inert decision for CoTutorial ask and DNS preview",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-172/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/ask.py",
+    "src/cotutorial/decision.py",
+    "src/cotutorial/nl_plan.py",
+    "tests/test_nl_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

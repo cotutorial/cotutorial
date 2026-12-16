@@ -20,26 +20,39 @@ def recommendation(*, uri="", risk=3, status="proposed", reason=""):
     return result
 
 
+def _unresolved_dns(state):
+    return {"state": state, "negated": state == "negated", "slots": {}, "risk_score": 3,
+            "decision_source": "local-deterministic", "selected_uri": ""}
+
+
 def dns_plan(query, candidates):
     """Reuse the CLI grammar and inert planner before generic candidate scoring."""
-    if not re.search(r"premium\.pl|plesk", query, re.IGNORECASE):
+    from cotutorial import detect_negation
+
+    mentions_dns = bool(re.search(r"\b(dns|ns|nameservers|delegacj\w*)\b", query, re.IGNORECASE))
+    mentions_provider = bool(re.search(r"premium\.pl|plesk", query, re.IGNORECASE))
+    if not mentions_dns and not mentions_provider:
         return None
-    try:
-        bridge = import_module("cotutorial.curllm_bridge")
-    except ModuleNotFoundError as exc:
-        if exc.name != "cotutorial.curllm_bridge":
-            raise
-        bridge = None
-    if not bridge or not hasattr(bridge, "cutover_request"):
-        if not re.search(r"\b(dns|ns|nameservers|delegacj\w*)\b", query, re.IGNORECASE):
-            return None
-        plan = {"state": "unsupported", "negated": False, "slots": {}, "risk_score": 3,
-                "decision_source": "local-deterministic", "selected_uri": ""}
+    if not mentions_provider:
+        plan = _unresolved_dns("negated" if detect_negation(query) else "clarify")
     else:
-        request = bridge.cutover_request(query)
-        if request is None:
-            return None
-        plan = bridge.run_cutover(request, plan_only=True)
+        try:
+            bridge = import_module("cotutorial.curllm_bridge")
+        except ModuleNotFoundError as exc:
+            if exc.name != "cotutorial.curllm_bridge":
+                raise
+            bridge = None
+        if not bridge or not hasattr(bridge, "cutover_request"):
+            if not mentions_dns:
+                return None
+            plan = _unresolved_dns("unsupported")
+        else:
+            request = bridge.cutover_request(query)
+            if request is None and not mentions_dns:
+                return None
+            plan = bridge.run_cutover(request, plan_only=True) if request is not None else _unresolved_dns(
+                "negated" if detect_negation(query) else "clarify"
+            )
     state = plan["state"]
     if state == "plan" and candidates is not None and plan["selected_uri"] not in candidates:
         state = "outside_catalog"
@@ -51,6 +64,8 @@ def dns_plan(query, candidates):
         kind = {"negated": "blocked", "clarify": "clarify"}.get(state, "unsupported")
         vote = recommendation(status=kind, reason=state)
         plan.update(state=state, selected_uri="", steps=[], slots={})
+        if state == "clarify":
+            plan["clarification"] = "Podaj domenę i źródło odczytu DNS, np. profil panelu lub rejestratora."
         block = state
     return dict(plan, schema="cotutorial.decision/v1", decision=vote, execution_allowed=False,
                 blocked_by_constraint=block, probabilities={}, decide_receipt_id=None,
