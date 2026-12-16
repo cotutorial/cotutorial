@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-162",
+  "summary": "Declare optional DNS adapter dependencies and document offline test boundaries",
+  "workstream": "integration",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-162/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "fb920f6ec45fe551e86a4e2927e0f1300cc040ee",
+    "targetBranch": "main",
+    "outcome": "Declare optional DNS adapter dependencies and document offline test boundaries",
+    "nonGoals": [
+      "No service deployment, DNS action, browser install or change to base dependencies."
+    ],
+    "complexity": "L",
+    "estimatedMinutes": 40,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 3
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep DNS adapter libraries optional. The test extra also exercises the real DNS exception types.",
+      "components": [
+        {
+          "name": "packaging",
+          "paths": [
+            "pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Offer the dns extra and include dnspython in test."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the optional metadata changes and rebuild the wheel."
+    },
+    "runtimeDependencies": [
+      "dnspython",
+      "requests",
+      "playwright"
+    ],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m build --wheel --no-isolation"
+        ],
+        "evidence": "project/ticket-162/README.md"
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_nl_decision.py tests/test_ask_cutover.py"
+        ],
+        "evidence": "project/ticket-162/README.md"
+      }
+    ]
+  }
+}
