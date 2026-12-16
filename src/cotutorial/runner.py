@@ -296,19 +296,22 @@ def _probe_oql_scenario_store(probe: Dict[str, Any]) -> Dict[str, Any]:
 def _probe_expectation_failures(
     probe: Dict[str, Any], *, exit_code: int, stdout: str, stderr: str
 ) -> List[str]:
-    """Return one message per failed EXPECT clause declared on the probe."""
+    """Return one message per failed EXPECT clause declared on the probe.
+
+    A probe that declares no `exit` clause still has to exit 0: a verification command that
+    failed must never be reported as a passed step just because its author left EXPECT out.
+    """
     expect = probe.get("expect") or {}
     if not isinstance(expect, dict):
         return ["expect must be an object of EXPECT keys"]
     failures: List[str] = []
-    if "exit" in expect:
-        try:
-            wanted = int(expect["exit"])
-        except (TypeError, ValueError):
-            failures.append("EXPECT exit is not an integer")
-        else:
-            if exit_code != wanted:
-                failures.append(f"EXPECT exit {wanted}, got {exit_code}")
+    try:
+        wanted = int(expect.get("exit", 0))
+    except (TypeError, ValueError):
+        failures.append("EXPECT exit is not an integer")
+    else:
+        if exit_code != wanted:
+            failures.append(f"EXPECT exit {wanted}, got {exit_code}")
     for key, haystack in (("stdout_matches", stdout), ("stderr_matches", stderr)):
         if key not in expect:
             continue
