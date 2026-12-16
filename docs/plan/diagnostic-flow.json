@@ -1,0 +1,378 @@
+{
+  "date": "2026-12-16",
+  "status": "plan",
+  "queue": "cotutorial/cotutorial",
+  "sprint": "backlog",
+  "related": "apifit-rollout.json",
+  "scope": "Dwanaście dodatkowych zadań do realizacji przez agentów. Stan odzwierciedla odczyt przy planowaniu. Przed rozpoczęciem sprawdź aktualny ticket, repozytorium celu, otwarte PR i dzierżawy.",
+  "decision": "Wykorzystaj istniejące narzędzia. Monag, Reflex i Diagit dostarczają obserwacje. Subactor łączy dowody, Heyasa sprawdza właściciela i zasady zgłoszeń. Planfile jako jedyny zapisuje ticket i synchronizuje go z GitHubem. CoTutorial korzysta z tych samych operacji z poziomu NL i MCP.",
+  "observations": [
+    {
+      "key": "D01",
+      "sources": [
+        "uritime/urtlog/src/urtlog/facts.py",
+        "oqllm/proxy/src/oqllm_proxy/ollama_native.py",
+        "uritime-urtlog-retry-monag.service"
+      ],
+      "finding": "URTLog w odczycie z 16 grudnia od północy CET do około 22.22 zarejestrował 50 błędów HTTP 410 dla 18 run_id doradcy Monag. Usługa wskazuje wydanie 8e8dfcd-main, które wysyła d1:3b. Proxy wycofało ten model i zwraca 410. Badany kod 5504f38 używa już d1:2b. Wynik CLI pokazuje tylko HTTPError. Te dane dotyczą porad modelu, brak podstaw do wnioskowania o utracie obserwacji."
+    },
+    {
+      "key": "D02",
+      "sources": [
+        "subactor/observability/services/diagnostic-archive/collectors.py",
+        "subactor-diagnostic-archive.service"
+      ],
+      "finding": "W zachowanym dzienniku od 15.45 do 22.21 CET 393 raporty z listą źródeł wskazały błąd tego samego źródła ClickHouse. Konfiguracja wskazuje nazwę kontenera nieobecną w Docker podczas kontroli. Powód jego zniknięcia nieustalony."
+    },
+    {
+      "key": "D03",
+      "sources": [
+        "subactor-host-doctor.service",
+        "subactor-autonom-user.service"
+      ],
+      "finding": "Doctor wskazuje head_ahead dla core i orchestrator. Autonom widzi tę samą parę rozbieżności. Weryfikuj każdą parę wersji i właściciela, łącz zgodne obserwacje, zachowaj oba źródła. Nie cofaj kodu na podstawie alarmu."
+    },
+    {
+      "key": "D04",
+      "sources": [
+        "semcod/planfile/planfile/api/server.py",
+        "semcod/planfile/planfile/mcp/server.py",
+        "semcod/planfile/planfile/sync/auto.py",
+        "https://github.com/semcod/planfile/issues/202"
+      ],
+      "finding": "CLI potwierdza utworzenie w GitHub. POST /tickets może zlecić wysyłkę po odpowiedzi HTTP. planfile_create_ticket w MCP wywołuje lokalny SDK bez tej ścieżki. Zastosuj ten sam kontrakt przy jawnym uprawnieniu do publikacji. Cztery starsze wpisy PLF-008–011 miały stan pending i zero prób. Nie potwierdzono ich związku z Monag."
+    },
+    {
+      "key": "D05",
+      "sources": [
+        "semcod/monag/src/monag/autodiagnosis.py",
+        "semcod/monag/src/monag/cli.py"
+      ],
+      "finding": "dispatch_tickets_to_planfile modyfikuje plik sprintu. Opcja --sync-github domyślnie wyłączona, po włączeniu wywołuje synchronizację całego repozytorium. Taka ścieżka nie daje zgłaszającemu potwierdzenia konkretnego issue."
+    },
+    {
+      "key": "D06",
+      "sources": [
+        "semcod/diagit/src/diagit/ask_read.py"
+      ],
+      "finding": "Wynik diagit ask dla semcod/diagit ostrzega o audycie d106e7b9939f przy HEAD c086b1d0a5b2 i sprawdza oba pliki lokalnie. Obie wersje 0.12.5 są zgodne. Zachowaj istniejący mechanizm i przekazuj świeżość przy eksporcie do korelacji."
+    },
+    {
+      "key": "D10",
+      "sources": [
+        "cotutorial/cotutorial/src/cotutorial/cli.py",
+        "cotutorial/cotutorial/src/cotutorial/decision.py"
+      ],
+      "finding": "W gałęzi ask niezależne select_best_template i decide_action_uri mogą zwrócić różne cele. Poniższe próbki są projekcją lokalną bez sieci, modelu i wykonania. execution_allowed jest tylko polem wyniku."
+    }
+  ],
+  "architecture": [
+    "Obsługa incydentu powinna wykorzystywać mechanizmy incident-claim oraz incident-coverage z ops-observer. Wyodrębnij reguły dotyczące Pleska. Reflex przekazuje propozycje, a ticket-radar szuka istniejącej pracy. Weryfikuj dowody oraz źródła przed zapisem.",
+    "Ustal właściciela i tożsamość incydentu na podstawie zaufanej konfiguracji. Klucz obejmuje domenę dostępu, repo, środowisko, zasób i potwierdzoną przyczynę. Identyfikator obserwacji eliminuje retransmisje. Po potwierdzonym ustąpieniu kolejny epizod można powiązać z poprzednim.",
+    "Trwała kolejka wysyłki, ponowienia i potwierdzenia należą do Planfile. Heyasa i Willman odczytują stan. Dopiero zgodność pełnej nazwy repo, numeru GitHub, identyfikatora PLF i wersji danych potwierdza publikację. Osobno potwierdź przyjęcie przez queue-agent lub coding-agent.",
+    "URTLog udostępnia proc://uribus/registry/search i proc://uribus/registry/poa. UriBus przenosi żądania i wyniki, ApiFit dopasowuje schematy. CoTutorial ogranicza kandydatów według sesji, uprawnień, dostępności i efektów. UriRun wykonuje zatwierdzony plan, Taskand porządkuje zależności.",
+    "UriTask wiąże zgłoszenie z odtworzeniem i weryfikacją. UriBench i TRIZ służą ocenie wariantów. Wyniki modelu są doradcze. Żaden opis operacji, tekst logu, ticket ani status GitHub nie nadaje uprawnień."
+  ],
+  "rules": [
+    "Najpierw PLF-013 z poprzedniego planu. D01, D02 i D03 mają niezależne zakresy. W ramach rozszerzenia wybieraj po rank po zakończeniu wszystkich after. Przed pracą sprawdź także istniejące tickety właściciela.",
+    "Użyj alokatora celu, osobnego PR, testów przed i po oraz procedury wycofania. Uzupełnij zadanie źródłowe o link do PR oraz wynik odbioru. Bez zmian instalacji w ramach planowania.",
+    "Automatyczne wystawienie tylko dla potwierdzonych usterek ze znanej listy źródeł i dozwolonych repozytoriów. Przy niepewności pozostaw lokalną propozycję. Przed publikacją usuń prywatne logi, identyfikatory sesji i dane użytkowników.",
+    "Do akceptacji używaj atrap. Mierz opóźnienie od wykrycia przez utworzenie do odczytu z GitHub, pokrycie źródeł, błędne alarmy, duplikaty i czas potwierdzenia naprawy. Oddziel wynik działania usługi od stanu obserwacji i doradcy."
+  ],
+  "verification": {
+    "planfile": "0.1.129",
+    "localTestsPassed": {
+      "planfile": 64,
+      "reflex": 28,
+      "diagit": 23
+    },
+    "limitations": [
+      "Planfile zgłosił 7 ostrzeżeń o przestarzałym argumencie PyGithub.",
+      "Lokalne testy Monag zatrzymał GOV-TICKET-001 dla wcześniejszego pliku docs/analysis/PLF-34934-history-coverage-2026-12-13.md. Osobno potwierdzono zielony status OneDev dla PR #211.",
+      "Weryfikacja dotyczy istniejących funkcji i zgłoszeń. Przepływ od monitorów do GitHub wymaga implementacji i testów D12."
+    ],
+    "creation": {
+      "firstAttempt": 12,
+      "secondsFromLocalCreationToReceipt": {
+        "min": 8.95,
+        "median": 10.39,
+        "max": 15.34
+      },
+      "edges": 19
+    }
+  },
+  "offlineDecisions": [
+    {
+      "query": "pokaż stan DNS domeny example.org",
+      "template": "governance-standard-refresh",
+      "score": 0.18,
+      "selected_uri": "proc://lockerless/orgs/list",
+      "execution_allowed": true
+    },
+    {
+      "query": "pokaż błędy Monag z dzisiaj",
+      "template": "twinerd-novnc-ai-guided-demo",
+      "score": 0.225,
+      "selected_uri": "proc://cotutorial/templates/list",
+      "execution_allowed": true
+    },
+    {
+      "query": "pokaż ostatni raport Diagit dla semcod/diagit",
+      "template": "twinerd-novnc-ai-guided-demo",
+      "score": 0.15,
+      "selected_uri": "proc://lockerless/secrets/put",
+      "execution_allowed": false
+    },
+    {
+      "query": "przeanalizuj powtarzające się błędy w Reflex",
+      "template": "github-app-install-lockerless",
+      "score": 0,
+      "selected_uri": "proc://cotutorial/tutorial/analyze/v1",
+      "execution_allowed": true
+    },
+    {
+      "query": "utwórz ticket Planfile z awarii archiwum",
+      "template": "quarantine-triage",
+      "score": 0.36,
+      "selected_uri": "proc://cotutorial/tutorial/generate/v1",
+      "execution_allowed": true
+    },
+    {
+      "query": "nie twórz ticketu Planfile",
+      "template": "quarantine-triage",
+      "score": 0.585,
+      "selected_uri": "proc://cotutorial/tutorial/generate/v1",
+      "execution_allowed": false
+    },
+    {
+      "query": "show open tickets in Planfile",
+      "template": "quarantine-triage",
+      "score": 0.45,
+      "selected_uri": "proc://lockerless/shares/open",
+      "execution_allowed": false
+    }
+  ],
+  "revisions": {
+    "semcod/monag": "51c67391209162a594808e021d9d2aca9d45550b",
+    "semcod/diagit": "c086b1d0a5b277dab7137b29738f11072036ec65",
+    "semcod/planfile": "c559299b156ec463220562dbb73e6ded5b45e70e",
+    "semcod/apifit": "5a061c0903c808bcf8b469d65922070448f3e08e",
+    "semcod/bottlenecks": "5d4a443a60a13a521413a1fe0b4a3d21c6802b92",
+    "subactor/reflex": "859aca2e4f6780ab002b0c07e4135d10b9d2cfda",
+    "subactor/autonom": "12c61ca21e0a402cb04b759a6bed84571ea93d43",
+    "subactor/observability": "2fa90776519f0495576e61b83713d9544fcb3ae5",
+    "subactor/process-envelope": "1fead45823ea606e37f97b6b61e1e93af7d76207",
+    "subactor/ticket-radar": "d9ecbec24ded41f66639d42e77a72d8f24a071c4",
+    "subactor/queue-agent": "1bf281873c38150f973db5f6916af2e74e0a9cf1",
+    "subactor/coding-agent": "f97ad057df5b23838994238a0f549503ad53de96",
+    "heyasa/heyasa": "588e7716765f2f7d7b583407267251d9de6a1295",
+    "heyasa/willman": "daebbdabb0f165fa2cc903111939d0552976d016",
+    "heyasa/taskand": "f10478b9ffae586465846f645689056bb1359f6f",
+    "dockuri/urirun": "8919fe80cb4d38904f882da0a791cd95c68346ff",
+    "uritime/uribus": "2ca4de13c3a6f82bcda0316a7935f45397aeaab5",
+    "uritime/urtlog": "5504f3895be23590f8f95220f03fbba99527cfa2",
+    "uri-pot/triz": "9e6dbb95f05e302c9db6e71070d8798a367921aa",
+    "uri-pot/uritask": "ad2c8a50ae55ec1f06151290967e38c8bcb79e32",
+    "uri-pot/uribench": "c1245b63b158d8ad545d5cd02d47557f102ee260",
+    "cotutorial/cotutorial": "28557dd3a84f988125194d1d98fae53f5157c370",
+    "oqllm/proxy": "b864a73d4d85dfecd751d77864290b67d3fa398d"
+  },
+  "tasks": [
+    {
+      "rank": 1,
+      "wave": 1,
+      "id": "PLF-021",
+      "key": "D01",
+      "github": "https://github.com/cotutorial/cotutorial/issues/181",
+      "priority": "high",
+      "repository": "uritime/urtlog",
+      "sourceRevision": "5504f3895be23590f8f95220f03fbba99527cfa2",
+      "after": [],
+      "title": "[D01] Monag – usuń powtarzające się HTTP 410 dla doradcy OQLLM",
+      "acceptance": "Cel w uritime/urtlog. W facts.py aktywnego wydania 8e8dfcd-main pozostał d1:3b. W badanym źródle 5504f38 jest d1:2b. Zbadaj wszystkie aktywne nadpisania i właściciela wydania. Dodaj test rozbieżności instalacji z zatwierdzonym profilem. Dla model_retired oznacz trwałą blokadę do zmiany profilu, dla 429/5xx stosuj ograniczone ponowienia. Pokaż kod HTTP, model i wersję w wyniku. Odtwórz 50 odmów dla 18 zdarzeń bez ponownego zlecania pracy. Potwierdź jedną udaną poradę na fiksturze po zmianie wersji. Aktywacja wymaga odrębnego okna. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 10.12
+    },
+    {
+      "rank": 2,
+      "wave": 1,
+      "id": "PLF-022",
+      "key": "D02",
+      "github": "https://github.com/cotutorial/cotutorial/issues/182",
+      "priority": "high",
+      "repository": "subactor/observability",
+      "sourceRevision": "2fa90776519f0495576e61b83713d9544fcb3ae5",
+      "after": [],
+      "title": "[D02] Archiwum – rozpoznaj nieistniejące źródło Docker i pokaż częściowe wyniki",
+      "acceptance": "Cel w subactor/observability. W services/diagnostic-archive porównaj skonfigurowane źródła z bieżącym inwentarzem. Brak kontenera ClickHouse wywołuje diagnostic_source_command_failed. Rozróżnij brak źródła, awarię Docker i brak uprawnień. Zachowaj sprawne odczyty, jawnie oznacz niepełne pokrycie i agreguj kolejne próby. Bez usuwania źródeł i automatycznego uruchamiania kontenerów. Testy zniknięcia, powrotu, zmiany tożsamości i awarii inwentarza. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 12.32
+    },
+    {
+      "rank": 3,
+      "wave": 1,
+      "id": "PLF-023",
+      "key": "D03",
+      "github": "https://github.com/cotutorial/cotutorial/issues/183",
+      "priority": "high",
+      "repository": "subactor/observability",
+      "sourceRevision": "2fa90776519f0495576e61b83713d9544fcb3ae5",
+      "after": [],
+      "title": "[D03] Wspólny format incydentu i korelacja raportów wielu narzędzi",
+      "acceptance": "Cel w subactor/observability. Wydziel z ops-observer neutralną część incident-claim i incident-coverage. Oprzyj rekord na istniejących wellmanifest/logs, uribus i process-envelope. Jawne pola wersji, właściciela, zasobu, środowiska, kodu przyczyny, wpływu, świeżości, oczekiwanego i obserwowanego stanu, dowodów, czasu pierwszego i ostatniego, licznika, trace oraz kroku naprawy. Fingerprint ma łączyć ten sam potwierdzony problem z doctor i autonom. Oddziel inne zasoby, zespoły i nowe epizody po naprawie. Testy współbieżności, zgodności Plesk, maskowania danych i duplikatów po restarcie. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 11.47
+    },
+    {
+      "rank": 4,
+      "wave": 2,
+      "id": "PLF-024",
+      "key": "D04",
+      "github": "https://github.com/cotutorial/cotutorial/issues/184",
+      "priority": "high",
+      "repository": "semcod/planfile",
+      "sourceRevision": "c559299b156ec463220562dbb73e6ded5b45e70e",
+      "after": [
+        "PLF-023"
+      ],
+      "title": "[D04] Potwierdzenie synchronizacji pojedynczego incydentu z GitHubem",
+      "acceptance": "Cel w semcod/planfile. Powiąż z istniejącym semcod/planfile#202. Uzupełnij wyłącznie brakujący odczyt stanu konkretnej mutacji po dedupe_key i identyfikatorze. Wykorzystaj POST /tickets, sync/auto, retry i receipts. Zwracaj ticket_id, repo, skrót rewizji, stan, URL po weryfikacji, klasę błędu i termin ponowienia. Testy CLI/API, restart po zapisie i po odpowiedzi GitHub, 429, brak uprawnień, brak celu, wyłączony sync i ponowna dostawa. Dwa wywołania mają dać jedno issue. Rozlicz na fiksturach PLF-008–011 bez ponownego otwierania zakończonych zgłoszeń. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 13.24
+    },
+    {
+      "rank": 5,
+      "wave": 3,
+      "id": "PLF-025",
+      "key": "D05",
+      "github": "https://github.com/cotutorial/cotutorial/issues/185",
+      "priority": "high",
+      "repository": "semcod/monag",
+      "sourceRevision": "51c67391209162a594808e021d9d2aca9d45550b",
+      "after": [
+        "PLF-024"
+      ],
+      "title": "[D05] Monag – przekaż diagnozę przez Planfile zamiast zapisu sprintu YAML",
+      "acceptance": "Cel w semcod/monag. Zmień dispatch_tickets_to_planfile w src/monag/autodiagnosis.py. Użyj jawnego trybu publikacji i jednego klienta Planfile dla wskazanego repo, dedupe_key oraz potwierdzenia z D04. Zachowaj podgląd offline. Nie uruchamiaj pełnego sync github po każdym incydencie. Dla nieznanego właściciela pozostań przy propozycji. Sprawdź równoległy zapis, brak sieci, ponowienie i zgodność indeksu. Raport ma rozróżniać wykrycie, zapis, synchronizację i potwierdzony numer. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 10.95
+    },
+    {
+      "rank": 6,
+      "wave": 2,
+      "id": "PLF-026",
+      "key": "D06",
+      "github": "https://github.com/cotutorial/cotutorial/issues/186",
+      "priority": "high",
+      "repository": "semcod/diagit",
+      "sourceRevision": "c086b1d0a5b277dab7137b29738f11072036ec65",
+      "after": [
+        "PLF-023"
+      ],
+      "title": "[D06] Diagit – rozróżnij nieaktualny audyt i bieżący błąd repozytorium",
+      "acceptance": "Cel w semcod/diagit. Wykorzystaj ask_read, istniejące projekcje i ticket_radar. Zwróć HEAD, rewizję audytu, czas, źródło i bezpieczną komendę ponownego sprawdzenia. Przekaż do korelacji D03 tylko aktualne ustalenia. Testy zmiany HEAD pomiędzy odczytem a publikacją, braku audytu i dwóch monitorów pin_drift. Stary raport o uv.lock nie może sam utworzyć ticketu naprawy. Zachowaj brak efektów ubocznych ask --explain. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 9.81
+    },
+    {
+      "rank": 7,
+      "wave": 2,
+      "id": "PLF-027",
+      "key": "D07",
+      "github": "https://github.com/cotutorial/cotutorial/issues/187",
+      "priority": "normal",
+      "repository": "subactor/reflex",
+      "sourceRevision": "859aca2e4f6780ab002b0c07e4135d10b9d2cfda",
+      "after": [
+        "PLF-023"
+      ],
+      "title": "[D07] Reflex – połącz powtórzenia z dowodami i istniejącym zgłoszeniem",
+      "acceptance": "Cel w subactor/reflex. Dodaj projekcję do D03 przy zachowaniu trybu doradczego ingest, patterns, autonomy_triage i urtlog_bridge. Wyróżnij pojedynczy błąd, serię, regresję i ustąpienie. Podawaj liczbę prób i unikalnych zdarzeń, poziom pewności i dowody. Hipoteza modelu nie może zatwierdzić publikacji. Odtwórz serię HTTP 410 i brak źródła archiwum jako dwa odrębne przypadki. Sprawdź, że ponowny odczyt tych samych event_id nie zawyża liczników i że brak modelu nie blokuje raportu. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 9.13
+    },
+    {
+      "rank": 8,
+      "wave": 4,
+      "id": "PLF-028",
+      "key": "D08",
+      "github": "https://github.com/cotutorial/cotutorial/issues/188",
+      "priority": "high",
+      "repository": "heyasa/heyasa",
+      "sourceRevision": "588e7716765f2f7d7b583407267251d9de6a1295",
+      "after": [
+        "PLF-024",
+        "PLF-025",
+        "PLF-026",
+        "PLF-027"
+      ],
+      "title": "[D08] Heyasa – jedna ścieżka przyjęcia incydentu i widoczny stan kolejki",
+      "acceptance": "Cel w heyasa/heyasa. Połącz uribus_repair_reporter, engines/planfile_intake, planfile_readback i istniejące powiązania Willman. Jedna polityka decyduje, które potwierdzone incydenty z dozwolonych źródeł i repo publikować od razu. Sprawdź istniejący numer i otwarte zgłoszenia także po zmianie nazwy repo. Pozostałe propozycje pokaż do weryfikacji. Rozróżnij otrzymanie, zapis, synchronizację GitHub, przyjęcie przez centralną kolejkę, realizację i weryfikację. Wykorzystaj subactor/process-envelope v2. Testy pętli zwrotnej i dwóch równoczesnych dostaw. Brak automatycznego startu prac po utworzeniu. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 9.32
+    },
+    {
+      "rank": 9,
+      "wave": 3,
+      "id": "PLF-029",
+      "key": "D09",
+      "github": "https://github.com/cotutorial/cotutorial/issues/189",
+      "priority": "high",
+      "repository": "uritime/urtlog",
+      "sourceRevision": "5504f3895be23590f8f95220f03fbba99527cfa2",
+      "after": [
+        "PLF-014",
+        "PLF-023"
+      ],
+      "title": "[D09] Katalog dostępnych operacji UriBus z warunkami użycia",
+      "acceptance": "Cel w uritime/urtlog. Przez istniejący uribus_task_bridge i registry udostępnij ograniczoną projekcję dla ApiFit. Pola operacji obejmują identyfikator, URI, wersję, schematy wejścia i wyjścia, efekt, właściciela, wymagane uprawnienia, TTL, stan wykonawcy i skrót katalogu. Użyj wellmanifest/uribus i uritime/uribus. Testuj brak uprawnień, niezaufany wpis, zmianę wersji, brak wykonawcy i wygasły cache. Żaden deklarowany opis nie przyznaje prawa wykonania. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 9.42
+    },
+    {
+      "rank": 10,
+      "wave": 4,
+      "id": "PLF-030",
+      "key": "D10",
+      "github": "https://github.com/cotutorial/cotutorial/issues/190",
+      "priority": "high",
+      "repository": "cotutorial/cotutorial",
+      "sourceRevision": "28557dd3a84f988125194d1d98fae53f5157c370",
+      "after": [
+        "PLF-029",
+        "PLF-016"
+      ],
+      "title": "[D10] CoTutorial – wybór operacji diagnostycznej z aktualnego katalogu przez NL",
+      "acceptance": "Cel w cotutorial/cotutorial. Rozszerz wynik PLF-013/014. Jeden wybór dla ask, decide i MCP z przecięcia katalogu D09, celu, sesji i aktywnych adapterów. ApiFit ma mapować typy. Model d1:2b wybiera wyłącznie dozwolone ID lub odmowę. Wiąż URI i skrót planu z podglądem UriRun. Testy PL/EN na siedmiu zapytaniach z audytu, negacji, niejednoznaczności, zmianie katalogu i niedostępnym modelu. Po dodaniu lub wycofaniu zaufanego opisu zmień listę bez edycji routera. Żadnego uruchomienia ani zapisu podczas podglądu. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 8.95
+    },
+    {
+      "rank": 11,
+      "wave": 2,
+      "id": "PLF-031",
+      "key": "D11",
+      "github": "https://github.com/cotutorial/cotutorial/issues/191",
+      "priority": "normal",
+      "repository": "uri-pot/uritask",
+      "sourceRevision": "ad2c8a50ae55ec1f06151290967e38c8bcb79e32",
+      "after": [
+        "PLF-023"
+      ],
+      "title": "[D11] UriTask – przenośne odtworzenie i dowód usunięcia przyczyny",
+      "acceptance": "Cel w uri-pot/uritask. Połącz scripts/evidence_bridge.py z projekcją D03. Przenoś identyfikator incydentu, oczekiwany wynik, minimalną fiksturę, wersje, skróty dowodów i referencje do Planfile, GitHub i PR. Bez drugiej kolejki zadań. Sprawdź odtwarzanie offline, uszkodzony skrót, brak praw i różnicę między scaleniem a weryfikacją wdrożenia. Opcjonalne rekomendacje uri-pot/triz i benchmarki uri-pot/uribench nie nadają uprawnień. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 10.67
+    },
+    {
+      "rank": 12,
+      "wave": 6,
+      "id": "PLF-032",
+      "key": "D12",
+      "github": "https://github.com/cotutorial/cotutorial/issues/192",
+      "priority": "normal",
+      "repository": "cotutorial/cotutorial",
+      "sourceRevision": "28557dd3a84f988125194d1d98fae53f5157c370",
+      "after": [
+        "PLF-021",
+        "PLF-022",
+        "PLF-028",
+        "PLF-030",
+        "PLF-031",
+        "PLF-020"
+      ],
+      "title": "[D12] Odbiór całego przepływu od sygnału do sprawdzonej naprawy",
+      "acceptance": "Cel w cotutorial/cotutorial. Odtwórz serię HTTP 410, brak źródła Docker, jeden konflikt wersji zgłoszony przez dwa monitory, nieaktualny raport, brak potwierdzenia SDK i utratę potwierdzenia GitHub. Testuj przejście od incydentu do unikalnego PLF i GitHub, widoczność w Heyasa oraz niezależny dowód naprawy UriTask. Minimum 30 powtórzeń wariantu przez semcod/bottlenecks. Raportuj p50/p95, liczbę błędnych wyborów i duplikatów, czas do potwierdzenia, utraty oraz udział poprawnych odmów. Zero niezamierzonych efektów. Używaj atrap sieci i urządzeń. Zapisz testy, dowody przed i po oraz sposób wycofania w PR. Bez wdrożenia.",
+      "secondsToCreateReceipt": 15.34
+    }
+  ]
+}
