@@ -353,7 +353,10 @@ def _mcp_action(
     mcp_client: Optional[Any], timeout: float, expect_text: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Only the outcome crosses the boundary into saved runs and receipts."""
+    launch_attempted = False
+
     def invoke(client: Any) -> str:
+        nonlocal launch_attempted
         # Keep the identity check and the effect on the same connection. Read-only
         # inventory and status requests do not open a desktop or send input.
         if "target_id" in args and tool != "target_status":
@@ -365,6 +368,7 @@ def _mcp_action(
                 _require_target(_target_rows(inventory), args["target_id"], args.get("display"))
             except ValueError:
                 return "ambiguous"
+        launch_attempted = tool == "app_launch"
         reply = client.call_tool(tool, args)
         verdict = mcp_outcome(reply, tool)
         if verdict == "success" and expect_text and str(expect_text) not in json.dumps(reply, ensure_ascii=False):
@@ -388,6 +392,8 @@ def _mcp_action(
         "status": "passed" if outcome == "success" else "failed",
         "outcome": outcome,
     }
+    if tool == "app_launch":
+        record["launch_attempted"] = launch_attempted
     if outcome != "success":
         record["message"] = f"Twinerd MCP {tool} returned {outcome}"
     return record
@@ -714,6 +720,7 @@ def execute_surface_step(
                     "executor": "surface",
                     "surface": enforce_surface,
                     "env": norm_env,
+                    "actions": results,
                     "message": f"Non-surface step command is not allowlisted with --cmd: {raw}",
                 }
             rc, out, err = run_argv(_wrap_env_argv(shlex.split(raw), norm_env, env_target), default_timeout)
@@ -768,6 +775,9 @@ def execute_surface_step(
                 "message": out_rec.get("message") or f"{act_surface} action {act_name!r} failed",
             }
 
+    message = f"{len(results)} surface action(s) completed on env={norm_env}."
+    if any(item.get("launch_attempted") for item in results):
+        message = "Twinerd acknowledged application launch, process exit unverified."
     return {
         "status": "passed",
         "executor": "surface",
@@ -775,5 +785,5 @@ def execute_surface_step(
         "env": norm_env,
         "env_target": env_target,
         "actions": results,
-        "message": f"{len(results)} surface action(s) completed on env={norm_env}.",
+        "message": message,
     }

@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from cotutorial import redact_secrets
 from cotutorial._compiled import reduce_run_state, render_terminal_view
@@ -31,7 +31,7 @@ from cotutorial.auth import (
     verify_grant_receipt,
     verify_userinfo,
 )
-from cotutorial.models import Tutorial, TutorialRun
+from cotutorial.models import Tutorial, TutorialRun, TutorialStep
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
@@ -1250,7 +1250,17 @@ def run_tutorial(
     for index, item in enumerate(waves, start=1):
         sid = item["id"]
         step = step_map[sid]
-        if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
+        previous = step_results.get(sid) or {}
+        if previous.get("status") in ("passed", "completed", "skipped"):
+            continue
+        # A failed launch reply (or a later action in the same step) does not
+        # prove that the process never started. Older runs lack the attempt flag.
+        if previous.get("executor") == "surface" and any(
+            action.get("backend") == "twinerd_mcp" and action.get("action") == "app_launch"
+            and action.get("launch_attempted", True)
+            for action in previous.get("actions", [])
+        ):
+            previous["message"] = "Launch step held on resume. Check the target before starting a new run."
             continue
         if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
             continue
