@@ -1,0 +1,1 @@
+SESSION_EXECUTION_AUTHORIZATION 2026-12-16. The owner requested continued implementation and testing of NL/API standards and consumer fixes. Declare the optional DNS adapter dependencies identified while reproducing ticket-160 in minimal CI. Keep base installation and production services unchanged.

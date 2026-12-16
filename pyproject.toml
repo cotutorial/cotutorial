@@ -16,7 +16,8 @@ classifiers = ["Private :: Do Not Upload"]
 dependencies = ["uritime-uribus @ git+https://github.com/uritime/uribus.git@151d9be2073329a3ed44e758b58e55360234abab"]
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+test = ["pytest>=8", "dnspython>=2"]
+dns = ["dnspython>=2", "requests>=2", "playwright>=1.40"]
 tui = ["twinerd-tui>=0.1.0"]
 
 [project.urls]
