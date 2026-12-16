@@ -63,13 +63,49 @@ def build_uribus_record(**kwargs: Any) -> Dict[str, Any]:
 
 def _append_jsonl(path: Path, records: Iterable[Dict[str, Any]], *, append: bool = True) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
-    mode = "a" if append and path.exists() else "w"
+    mode = "a" if append else "w"
     count = 0
     with path.open(mode, encoding="utf-8") as fh:
         for rec in records:
             fh.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
             count += 1
     return count
+
+
+def append_surface_event(
+    path: Path,
+    *,
+    event: str,
+    run_id: str,
+    tutorial_id: str,
+    status: str,
+    step_id: str | None = None,
+    result: dict[str, Any] | None = None,
+) -> None:
+    """Record the runner's observations without copying commands or raw responses."""
+    scope = f"scenario/{clean_segment(tutorial_id)}"
+    metadata: dict[str, Any] = {"event": event, "executor": "surface"}
+    summary = f"Surface {event.replace('_', ' ')}"
+    if step_id is not None:
+        scope = f"step/{clean_segment(tutorial_id)}/{clean_segment(step_id)}"
+        metadata["step_id"] = step_id
+    launches = [
+        action for action in (result or {}).get("actions", ())
+        if action.get("action") == "app_launch" and action.get("launch_attempted")
+    ]
+    if launches:
+        metadata["launch_acknowledged"] = all(action.get("status") == "passed" for action in launches)
+        metadata["process_exit_verified"] = False
+        summary += ". Application launch attempted, process exit unverified."
+    record = build_uribus_record(
+        kind="log",
+        uri=f"proc://cotutorial/{scope}",
+        status=status,
+        summary=summary,
+        run_id=run_id,
+        metadata=metadata,
+    )
+    _append_jsonl(path, [record])
 
 
 def emit_tutorial_uribus_jsonl(
