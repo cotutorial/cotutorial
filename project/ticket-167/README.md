@@ -16,6 +16,7 @@ SESSION_EXECUTION_AUTHORIZATION. Use cotutorial ask for Heyasa server work, fix 
 - [x] AC-02: Register a repeatable Heyasa diagnostic scenario with explicit DNS, TLS, page, health and private session checks.
 - [x] AC-03: Exercise PL and EN via stdio, validate the NL schemas and verify the installed local profile.
 - [x] AC-04: Continue the server diagnostic through a local artifact integrity check and report exact binding availability without granting activation.
+- [x] AC-05: Preserve independent HTTPS probe results when a single route fails in transport and verify the installed MCP path.
 
 ## Local usage
 

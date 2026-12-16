@@ -102,6 +102,24 @@ def _fetch(path):
         conn.close()
 
 
+def _check_response(name, code, body):
+    if name == "private":
+        return "passed" if code == 401 else "unexpected_status"
+    if name == "login":
+        if b"Domain Default page" in body:
+            return "plesk_default"
+        markers = (b"Zaloguj przez PersonAuth", b"/login.js", b'id="start"')
+        signed_out = code == 200 and len(body) <= LIMIT and all(marker in body for marker in markers)
+        return "passed" if signed_out else "wrong_page"
+    try:
+        health = json.loads(body) if code == 200 and len(body) <= LIMIT else None
+    except (ValueError, RecursionError):
+        health = None
+    healthy = (isinstance(health, dict) and health.get("ok") is True
+               and health.get("private") is True and health.get("urn") == "urn:heyasa:app:heyasa2")
+    return "passed" if healthy else "invalid"
+
+
 def inspect_release(protocol="cli"):
     """Read only fixed public routes. Never log response bodies, cookies or identities."""
     start = time.monotonic()
@@ -113,34 +131,28 @@ def inspect_release(protocol="cli"):
         if not socket.getaddrinfo(HOST, 443, type=socket.SOCK_STREAM):
             raise socket.gaierror()
         checks["dns"] = "passed"
-        code, page = _fetch("/")
-        checks["tls"] = "passed"
-        codes["login"] = code
-        if b"Domain Default page" in page:
-            checks["login"] = "plesk_default"
-        else:
-            signed_out = all(marker in page for marker in (b"Zaloguj przez PersonAuth", b"/login.js", b'id="start"'))
-            checks["login"] = "passed" if signed_out and code == 200 and len(page) <= LIMIT else "wrong_page"
-        code, raw = _fetch("/api/health")
-        codes["health"] = code
-        try:
-            health = json.loads(raw) if code == 200 and len(raw) <= LIMIT else None
-        except (ValueError, RecursionError):
-            health = None
-        healthy = (isinstance(health, dict) and health.get("ok") is True
-                   and health.get("private") is True and health.get("urn") == "urn:heyasa:app:heyasa2")
-        checks["health"] = "passed" if healthy else "invalid"
-        code, _ = _fetch("/private/book")
-        codes["private"] = code
-        checks["private"] = "passed" if code == 401 else "unexpected_status"
     except socket.gaierror:
         checks["dns"] = "failed"
         failed = "dns_failed"
-    except ssl.SSLError:
-        checks["tls"] = "failed"
-        failed = "tls_failed"
-    except (OSError, http.client.HTTPException):
-        failed = "https_unavailable"
+
+    if not failed:
+        for name, path in (("login", "/"), ("health", "/api/health"), ("private", "/private/book")):
+            try:
+                code, body = _fetch(path)
+            except ssl.SSLError:
+                checks[name] = "tls_failed"
+                checks["tls"] = "failed"
+                failed = "tls_failed"
+                break
+            except (OSError, http.client.HTTPException):
+                # DNS above is a point-in-time observation. Preserve it and
+                # continue checking the other routes after a transport error.
+                checks[name] = "https_unavailable"
+                failed = "https_unavailable"
+                continue
+            checks["tls"] = "passed"
+            codes[name] = code
+            checks[name] = _check_response(name, code, body)
     ok = all(v == "passed" for v in checks.values())
     state = failed or ("public_checks_passed" if ok else "activation_pending")
     result = {

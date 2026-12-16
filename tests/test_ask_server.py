@@ -205,3 +205,21 @@ def test_preflight_keeps_local_paths_private(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "_read_file", lambda *a: pytest.fail("unexpected file read"))
     assert ask.run_cli("Check Heyasa2 preflight", plan_only=True)["state"] == "plan"
     assert ask.run_cli("Nie sprawdzaj pakietu Heyasa2", plan_only=False)["state"] == "blocked"
+
+
+def test_unavailable_login_still_checks_api_and_private_access(monkeypatch):
+    monkeypatch.setattr(release.socket, "getaddrinfo", lambda *a, **k: [True])
+    def fetch(path):
+        if path == "/":
+            raise TimeoutError("login timed out")
+        if path == "/api/health":
+            return 200, b'{"ok":true,"private":true,"urn":"urn:heyasa:app:heyasa2"}'
+        return 200, b""
+    monkeypatch.setattr(release, "_fetch", fetch)
+    report = rpc("cotutorial_heyasa_status")["result"]["structuredContent"]
+    assert report["error"]["code"] == "https_unavailable" and not report["success"]
+    assert report["data"]["checks"] == {
+        "dns": "passed", "tls": "passed", "login": "https_unavailable",
+        "health": "passed", "private": "unexpected_status",
+    }
+    assert report["data"]["http"] == {"health": 200, "private": 200}
