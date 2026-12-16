@@ -100,6 +100,8 @@ class BoundTabSession:
     target_id: str
     ws_url: str
     session_transfer_meta: Dict[str, Any] = field(default_factory=dict)
+    curllm_tab: Optional[Any] = field(default=None, repr=False, compare=False)
+    premium_domain: Optional[str] = None
 
     @property
     def bound_url(self) -> str:
@@ -380,6 +382,8 @@ def bind_scoped_tab_session(
     target_lister: Optional[Callable[[int], List[Dict[str, Any]]]] = None,
 ) -> BoundTabSession:
     """Open or attach a browser tab inside Twinerd noVNC bound to one domain family."""
+    if connector == "curllm":
+        raise ValueError("curllm requires a session from curllm_bridge.browser_session")
     selected_browser = (browser or "auto").strip().lower()
     if tab_index is not None and not tab_url:
         snapshot = list_recent_browser_tabs(browser=selected_browser or "all", limit=max(10, int(tab_index)))
@@ -996,7 +1000,11 @@ def execute_twinerd_step(
     for idx, act in enumerate(actions):
         act_name = str(act.get("action") or "").strip().lower()
         try:
-            if act_name in CDP_ACTION_NAMES:
+            if session.connector == "curllm":
+                from cotutorial.curllm_bridge import execute_action
+
+                res = execute_action(session, act, lockerless_leaser=lockerless_leaser)
+            elif act_name in CDP_ACTION_NAMES:
                 res = execute_cdp_tab_action(
                     session.ws_url,
                     act,
