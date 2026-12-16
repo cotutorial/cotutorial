@@ -67,6 +67,51 @@ def test_read_does_not_propose_a_write(planner):
     assert result["decision"]["risk_score"] == 1
 
 
+@pytest.mark.parametrize(("query", "status"), [
+    ("pokaż stan DNS domeny example.org", "clarify"),
+    ("show DNS status for example.org", "clarify"),
+    ("nie pokazuj DNS example.org", "blocked"),
+    ("don't show DNS records for example.org", "blocked"),
+])
+def test_unqualified_dns_has_one_offline_preview(query, status, monkeypatch, capsys):
+    from cotutorial import cli
+    from cotutorial.mcp_server import call_mcp_tool
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("DNS preview crossed into ranking, inference, or execution")
+
+    monkeypatch.setattr("cotutorial.decision._candidate_index", forbidden)
+    monkeypatch.setattr("cotutorial.oqllm_bridge.resolve_oqllm_token", forbidden)
+    monkeypatch.setattr("urllib.request.urlopen", forbidden)
+    monkeypatch.setattr("socket.create_connection", forbidden)
+    monkeypatch.setattr("subprocess.Popen", forbidden)
+    cli.main(["ask", query, "--plan", "--json"])
+    planned = json.loads(capsys.readouterr().out)
+    cli.main(["decide", query, "--json"])
+    decided = json.loads(capsys.readouterr().out)
+    mcp = call_mcp_tool("cotutorial_ask", {"query": query})
+    assert planned["decision"] == decided["decision"] == mcp["decision"]
+    assert all(not result["execution_allowed"] and not result["selected_uri"] for result in (planned, decided, mcp))
+    assert planned["decision"]["status"] == status
+    if status == "clarify":
+        assert planned["clarification"]
+
+
+def test_generic_ask_uses_only_the_canonical_decision(monkeypatch):
+    from cotutorial.ask import plan
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Ask ranked a second template")
+
+    monkeypatch.setattr("cotutorial.oqllm_bridge.select_best_template", forbidden)
+    for query in ("pokaż sekrety lockerless", "show zephyrglimmer"):
+        preview = plan(query)
+        assert preview["decision"] == decide_action_uri(query, use_remote=False)["decision"]
+        assert preview["matched_template"] is None
+        assert preview["execution_allowed"] is False
+    assert preview["decision"]["status"] == "clarify" and not preview["selected_uri"]
+
+
 @pytest.mark.parametrize("fault", ["down", "denied", "bad_probe", "second_down"])
 def test_failed_inference_does_not_blindly_retry(monkeypatch, fault):
     import io

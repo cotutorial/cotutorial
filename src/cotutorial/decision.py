@@ -123,6 +123,10 @@ _QUERY_STOPWORDS = frozenset(
     }
 )
 _LOCKERLESS_QUERY_HINTS = frozenset({"lockerless", "sekret", "sekretow", "haslo", "hasla", "wpisy", "wpis", "lease", "share", "audyt", "audit", "approval", "akceptacj", "vault"})
+_GENERIC_INTENT_WORDS = frozenset(
+    {"show", "get", "please", "check", "inspect", "read", "status", "state", "pokaz", "podaj", "sprawdz",
+     "odczytaj", "stan", "prosze"},
+)
 
 
 def _fold_tokens(text: str) -> list[str]:
@@ -134,23 +138,27 @@ def _fold_tokens(text: str) -> list[str]:
 
 def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[str, dict[str, Any]], catalog_lines: list[str]) -> tuple[str, dict[str, float]]:
     if not uris:
-        return "proc://cotutorial/health/query", {"proc://cotutorial/health/query": 1.0}
+        return "", {}
 
     q_toks = _fold_tokens(safe_query)
     q_stems = {t[:5] for t in q_toks if len(t) >= 3}
+    subjects = {t[:5] for t in q_toks if len(t) >= 3 and t not in _GENERIC_INTENT_WORDS}
     wants_lockerless = any(any(h in t for h in _LOCKERLESS_QUERY_HINTS) for t in q_toks)
 
     raw_weights: list[float] = []
     for uri, line in zip(uris, catalog_lines):
+        op = meta_by_uri.get(uri) or {}
+        op_toks = _fold_tokens(f"{op.get('id', '')} {uri} {line}")
+        op_stems = {t[:5] for t in op_toks if len(t) >= 3}
+        if not subjects & op_stems:
+            raw_weights.append(0.0)
+            continue
         _idx, score = match_intent(safe_query, [line])
         weight = max(0.01, float(score))
-        op = meta_by_uri.get(uri) or {}
 
         if wants_lockerless and uri.startswith("proc://lockerless/"):
             weight += 0.35
 
-        op_toks = _fold_tokens(f"{op.get('id', '')} {uri} {line}")
-        op_stems = {t[:5] for t in op_toks if len(t) >= 3}
         if q_stems and op_stems:
             overlap = len(q_stems & op_stems) / max(len(q_stems), 1)
             weight += 0.55 * overlap
@@ -172,7 +180,9 @@ def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[
 
         raw_weights.append(weight * weight)
 
-    total = sum(raw_weights) or 1.0
+    total = sum(raw_weights)
+    if not total:
+        return "", {}
     probs = {uri: round(w / total, 6) for uri, w in zip(uris, raw_weights)}
     best_uri = max(uris, key=lambda u: probs.get(u, 0.0))
     return best_uri, probs
@@ -196,7 +206,7 @@ def decide_action_uri(
     )
 
     safe_query = redact_secrets(query or "")
-    from cotutorial.heyasa_publish import release_plan
+    from cotutorial.heyasa_publish import PREFLIGHT, URI, release_plan
 
     plan = release_plan(query or "", candidates) or dns_plan(query or "", candidates)
     if plan is not None:
@@ -205,8 +215,9 @@ def decide_action_uri(
     slots = extract_slots(safe_query)
 
     default_uris, meta_by_uri, default_lines = _candidate_index()
+    release_uris = {URI, PREFLIGHT}
     if candidates is not None:
-        candidate_uris = [str(u).strip() for u in candidates if str(u).strip()][:255]
+        candidate_uris = [u for raw in candidates if (u := str(raw).strip()) and u not in release_uris][:255]
         if not candidate_uris:
             return {"schema": SYSTEM_ONE_DECISION_SCHEMA, "selected_uri": "", "risk_score": 3,
                     "decision": recommendation(status="unsupported", reason="empty_catalog"),
@@ -214,8 +225,8 @@ def decide_action_uri(
                     "negated": negated, "slots": {}, "probabilities": {}, "execution_allowed": False}
         candidate_lines = [f"{u} {meta_by_uri.get(u, {}).get('summary', '')}" for u in candidate_uris]
     else:
-        candidate_uris = default_uris
-        candidate_lines = default_lines
+        candidate_uris = [u for u in default_uris if u not in release_uris]
+        candidate_lines = [line for u, line in zip(default_uris, default_lines) if u not in release_uris]
 
     selected_uri: str = ""
     risk_score: int = 2
@@ -313,11 +324,11 @@ def decide_action_uri(
     if not selected_uri:
         selected_uri, uri_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
         risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
-        execution_allowed = not negated
+        execution_allowed = bool(selected_uri) and not negated
         probabilities = {
             "action_uri": uri_probs,
             "risk_score": {str(i): (1.0 if i == risk_score else 0.0) for i in (1, 2, 3)},
-            "execution_allowed": {"true": 0.0 if negated else 1.0, "false": 1.0 if negated else 0.0},
+            "execution_allowed": {"true": float(execution_allowed), "false": float(not execution_allowed)},
         }
 
     # NUL-020 deterministic cross-question Policy-DSL constraint enforcement
@@ -325,6 +336,8 @@ def decide_action_uri(
     if failure:
         execution_allowed = False
         blocked_by_constraint = failure
+    elif not selected_uri and not negated:
+        blocked_by_constraint = "no_match"
     elif negated or not execution_allowed:
         execution_allowed = False
         blocked_by_constraint = "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
@@ -335,14 +348,16 @@ def decide_action_uri(
         execution_allowed = False
         blocked_by_constraint = "POLICY-AUTONOMY-CONFIRM-GATE"
 
+    selected = meta_by_uri.get(selected_uri) or {}
     return {
         "schema": SYSTEM_ONE_DECISION_SCHEMA,
         "decision": recommendation(
             uri=selected_uri, risk=risk_score,
-            status="proposed" if execution_allowed else "blocked",
+            status="proposed" if execution_allowed else "clarify" if blocked_by_constraint == "no_match" else "blocked",
             reason=blocked_by_constraint or "policy",
         ),
         "selected_uri": selected_uri,
+        "title": selected.get("title") or selected.get("summary", ""),
         "risk_score": risk_score,
         "execution_allowed": execution_allowed,
         "blocked_by_constraint": blocked_by_constraint,
