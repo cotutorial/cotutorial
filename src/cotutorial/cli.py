@@ -27,6 +27,7 @@ from cotutorial.auth import (
     verify_userinfo,
 )
 from cotutorial.contract_enforcer import ContractEnforcer, ContractEnforcerError, load_contract_mandate
+from cotutorial.curllm_bridge import AttachError
 from cotutorial.models import format_version_output, get_api_registry, get_gbnf_grammar, get_poa_operations, probe_version
 from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures, tutorial_to_taskand_dag
 from cotutorial.env_to_lockerless import format_env_import_report, import_env_to_lockerless, parse_name_map
@@ -104,6 +105,17 @@ def _rendered_tutorial_file(tut) -> Iterator[Path]:
         yield path
     finally:
         path.unlink(missing_ok=True)
+
+
+def _browser_connector(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--connector", choices=("twinerd", "kvm", "curllm"), default="twinerd",
+                        help="curllm uses isolated Firefox with --executor twinerd and "
+                             "--tab-url. Add --cdp-port to attach to Chromium instead.")
+    parser.add_argument("--wait-for-human", metavar="STEP_ID",
+                        help="Keep the curllm browser open for a named manual step until terminal confirmation")
+    parser.add_argument("--cdp-target-id", help="Select one Chrome target when several pages match (curllm)")
+    parser.add_argument("--open-novnc", action="store_true",
+                        help="Open the selected Twinerd viewer locally on attach (curllm)")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -233,7 +245,7 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_run.add_argument("--uribus-log", default="", help="Write/append UriBus JSONL execution trace")
     p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
-    p_run.add_argument("--cdp-port", type=int, default=9222)
+    p_run.add_argument("--cdp-port", type=int, help="Attach curllm to an existing Chromium tab via this local port")
     p_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
     p_run.add_argument("--tab", dest="tab_index", type=int, default=None, help="Bind --executor twinerd to Nth recent host browser tab")
     p_run.add_argument("--tab-match", dest="tab_match", default=None, help="Bind --executor twinerd to the recent host browser tab matching this host/title/URL substring")
@@ -253,7 +265,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--twinerd", action="store_true", help="Attach Twinerd VM noVNC guide/demo execution")
     p_run.add_argument("--twinerd-mode", choices=("guide", "demo"), default="guide")
     p_run.add_argument("--vm", default="default")
-    p_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
+    _browser_connector(p_run)
     p_run.add_argument("--save-portal", action="store_true", help="Save executed run to api.cotutorial.com/v1/runs for reuse on user.cotutorial.com")
     p_run.add_argument("--api-base", default=DEFAULT_API_BASE, help="Override cotutorial API base URL")
     p_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% live DAG route, forks & active step)")
@@ -320,6 +332,15 @@ def _build_parser() -> argparse.ArgumentParser:
     tw_sub = p_tw.add_subparsers(dest="tw_command", required=True)
     p_tw_status = tw_sub.add_parser("status", help="Discover Twinerd VMs, noVNC URLs, TellMesh & KVM readiness")
     p_tw_status.add_argument("--json", action="store_true")
+
+    p_preview = tw_sub.add_parser("preview", help="Watch the layout of a Twinerd browser tab via curllm without reading field values")
+    p_preview.add_argument("--vm", default="default")
+    p_preview.add_argument("--tab-url", required=True, help="Exact origin, optionally with a page path")
+    p_preview.add_argument("--cdp-port", type=int, help="Attach curllm to an existing Chromium tab via this local port")
+    p_preview.add_argument("--cdp-target-id", help="Select one Chrome target when several pages match")
+    p_preview.add_argument("--open-novnc", action="store_true", help="Also open the local Twinerd desktop viewer")
+    p_preview.add_argument("--once", action="store_true", help="Print one terminal frame and disconnect")
+    p_preview.add_argument("--refresh", type=float, default=1.0, help="Seconds between terminal frames (0.25 to 60)")
 
     p_tw_guide = tw_sub.add_parser("guide", help="Open tutorial step guide in Twinerd VM embedded browser + OSD")
     p_tw_guide.add_argument("target")
@@ -563,8 +584,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("--share-access", dest="share_access", choices=("view", "interactive"), default="view",
                            help="Access mode for --share-twinerd (default: view)")
     p_reg_run.add_argument("--vm", default="default")
-    p_reg_run.add_argument("--connector", choices=("twinerd", "kvm"), default="twinerd")
-    p_reg_run.add_argument("--cdp-port", type=int, default=0)
+    _browser_connector(p_reg_run)
+    p_reg_run.add_argument("--cdp-port", type=int, help="Attach curllm to an existing Chromium tab via this local port")
     p_reg_run.add_argument("--save-portal", action="store_true")
     p_reg_run.add_argument("--api-base", default=DEFAULT_API_BASE)
     p_reg_run.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% live DAG route, forks & active step)")
@@ -739,10 +760,50 @@ def _collect_twinerd_live_links(
     return lines
 
 
+def _run_with_browser(args: argparse.Namespace, target: str, **kwargs: Any) -> Any:
+    if args.connector != "curllm" or args.dry_run or not args.yes:
+        return run_tutorial(target, **kwargs)
+
+    from cotutorial.curllm_bridge import browser_session, open_viewer, with_preview
+
+    port = args.cdp_port
+    with browser_session(tab_url=args.tab_url, port=port, vm=args.vm,
+                         target_id=args.cdp_target_id, novnc_url=args.novnc_url) as session:
+        kwargs.update(twinerd_session=session, transfer_session=False, cdp_port=port or 0)
+        if args.open_novnc:
+            open_viewer(session)
+        if kwargs.get("on_step_event"):
+            kwargs["on_step_event"] = with_preview(session.curllm_tab, kwargs["on_step_event"])
+        tut, run = run_tutorial(target, **kwargs)
+        gate = args.wait_for_human
+        if gate and run.overall_status == "awaiting_human":
+            pending = [key for key, result in run.step_results.items()
+                       if result.get("status") not in ("passed", "completed", "skipped")]
+            manual = any(s.id == gate and s.actor == "human" and not s.human_input for s in tut.steps)
+            if (manual and pending == [gate]
+                    and run.step_results[gate].get("status") == "awaiting_human"):
+                print(f"Complete {gate!r} in Twinerd. Never type credentials here. "
+                      "Type done to acknowledge this step, or Enter to pause.", file=sys.stderr)
+                try:
+                    confirmed = input().strip() == "done"
+                except (EOFError, KeyboardInterrupt):
+                    confirmed = False
+                if confirmed:
+                    from cotutorial.runner import load_run
+
+                    saved, previous = load_run(run.run_id)
+                    if (saved.to_dict() != tut.to_dict() or previous.run_id != run.run_id
+                            or previous.step_results != run.step_results):
+                        raise AttachError("Saved run changed while waiting for the operator")
+                    kwargs.update(resume_run_id=run.run_id, human_steps=(gate,))
+                    return run_tutorial(target, **kwargs)
+        return tut, run
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     try:
         return _main(argv)
-    except TutorialNotFoundError as exc:
+    except (TutorialNotFoundError, AttachError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -800,6 +861,32 @@ def _emit_tui_exports(
 def _main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(_normalize_dash_values(argv))
+
+    connector = getattr(args, "connector", None)
+    if getattr(args, "wait_for_human", None) and (
+            connector != "curllm" or not args.yes or args.dry_run or args.human_done
+            or args.human_step or not sys.stdin.isatty()):
+        parser.error("--wait-for-human requires interactive --connector curllm --yes without other acknowledgements")
+    if connector == "curllm" or getattr(args, "tw_command", None) == "preview":
+        if args.cdp_target_id and args.cdp_port is None:
+            parser.error("--cdp-target-id requires --cdp-port")
+        if args.cdp_port is not None and not 1 <= args.cdp_port <= 65535:
+            parser.error("--cdp-port must be between 1 and 65535")
+        browser = getattr(args, "browser", "auto")
+        if browser != "auto" and (browser == "firefox") != (args.cdp_port is None):
+            parser.error("Use --browser firefox without a port, or a Chromium browser with --cdp-port")
+    elif connector is not None and getattr(args, "cdp_port", None) is None:
+        args.cdp_port = 9222 if args.command == "run" else 0
+    if connector == "curllm":
+        if args.executor != "twinerd" or not args.tab_url or args.tab_index is not None or args.tab_match:
+            parser.error("--connector curllm requires --executor twinerd and a single --tab-url")
+        if (getattr(args, "twinerd", False) or args.share_twinerd
+                or os.environ.get("COTUTORIAL_SHARE_TWINERD") == "1"):
+            parser.error("curllm attaches locally and cannot launch a demo or share an existing session")
+    elif getattr(args, "tw_command", None) != "preview" and (
+        getattr(args, "cdp_target_id", None) or getattr(args, "open_novnc", False)
+    ):
+        parser.error("--cdp-target-id and --open-novnc require --connector curllm")
 
     if args.version:
         print(format_version_output())
@@ -1085,8 +1172,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.vars and not args.resume_run_id:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
             with _rendered_tutorial_file(rendered) as rendered_path:
-                tut, run = run_tutorial(
-                    str(rendered_path), dry_run=args.dry_run, yes=args.yes,
+                tut, run = _run_with_browser(
+                    args, str(rendered_path), dry_run=args.dry_run, yes=args.yes,
                     grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
                     human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
                     allow_shell_probes=args.allow_shell_probes,
@@ -1109,8 +1196,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     routed_plan=auto_routed_plan,
                 )
         else:
-            tut, run = run_tutorial(
-                args.target or "", dry_run=args.dry_run, yes=args.yes,
+            tut, run = _run_with_browser(
+                args, args.target or "", dry_run=args.dry_run, yes=args.yes,
                 grant_receipt=args.grant_receipt, resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
                 human_steps=tuple(args.human_step), receipt_out=args.receipt_out,
                 allow_shell_probes=args.allow_shell_probes,
@@ -1300,6 +1387,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0 if res.get("overall_status") == "healthy" else 2
 
     if args.command == "twinerd":
+        if args.tw_command == "preview":
+            from cotutorial.curllm_bridge import browser_session, open_viewer, watch_preview
+
+            if not 0.25 <= args.refresh <= 60:
+                parser.error("--refresh must be between 0.25 and 60 seconds")
+            with browser_session(tab_url=args.tab_url, port=args.cdp_port, vm=args.vm,
+                                 target_id=args.cdp_target_id) as session:
+                if args.open_novnc:
+                    open_viewer(session)
+                watch_preview(session, once=args.once, refresh=args.refresh)
+            return 0
         if args.tw_command == "status":
             st = discover_twinerd_targets()
             if args.json:
@@ -1920,8 +2018,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     for line in export_lines:
                         print(line)
                 return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
-            tut, run = run_tutorial(
-                args.target,
+            tut, run = _run_with_browser(
+                args, args.target,
                 dry_run=args.dry_run,
                 yes=args.yes,
                 grant_receipt=args.grant_receipt,
