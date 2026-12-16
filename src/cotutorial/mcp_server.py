@@ -7,6 +7,7 @@ import sys
 from typing import Any, Dict, List, Mapping, Optional, TextIO
 
 from cotutorial import __version__ as SERVER_VERSION
+from cotutorial.contracts import LOCAL_TOOLS as _LOCAL
 from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures
 from cotutorial.surface_executor import discover_surfaces
 from cotutorial.task_router import route_tutorial_step
@@ -69,14 +70,44 @@ MCP_TOOLS: List[Dict[str, Any]] = [
 ]
 
 
+def _local_tools():
+    from cotutorial.contracts import build_mcp_tools
+    tools = []
+    for tool in build_mcp_tools():
+        if tool["name"] in _LOCAL:
+            schema = tool["inputSchema"]
+            schema["additionalProperties"] = False
+            if "query" in schema["properties"]:
+                schema["properties"]["query"].update(minLength=1, maxLength=4096)
+            tool["annotations"] = {"readOnlyHint": True, "destructiveHint": False,
+                                   "openWorldHint": tool["name"] == "cotutorial_heyasa_status"}
+            tools.append(tool)
+    return tools
+
+
 def list_mcp_tools() -> List[Dict[str, Any]]:
     """Return a copy of the registered MCP tool specifications."""
-    return [dict(tool) for tool in MCP_TOOLS]
+    return [dict(tool) for tool in MCP_TOOLS] + _local_tools()
 
 
 def call_mcp_tool(name: str, arguments: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Dispatch a single read-only/planning MCP tool call fail-closed."""
     args: Dict[str, Any] = dict(arguments or {})
+    if name == "cotutorial_ask":
+        from cotutorial.ask import plan
+        if set(args) != {"query"}:
+            raise ValueError("Expected only query")
+        return plan(args["query"])
+    if name == "cotutorial_heyasa_preflight":
+        from cotutorial.heyasa_publish import preflight
+        if set(args) - {"scope"}:
+            raise ValueError("Expected only scope")
+        return preflight(protocol="mcp", scope=args.get("scope", "deployment"))
+    if name == "cotutorial_heyasa_status":
+        from cotutorial.heyasa_publish import inspect_release
+        if args:
+            raise ValueError("This operation accepts no arguments")
+        return inspect_release(protocol="mcp")
     if name == "registry_search":
         query = str(args.get("query") or "")
         procedures = list_dockuri_procedures(query=query)
@@ -114,7 +145,7 @@ def _jsonrpc_error(msg_id: Any, code: int, message: str) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
 
-def handle_jsonrpc_message(raw_message: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+def handle_jsonrpc_message(raw_message: Mapping[str, Any], *, profile: str = "standard") -> Optional[Dict[str, Any]]:
     """Handle one parsed JSON-RPC 2.0 request/notification dict."""
     if not isinstance(raw_message, Mapping) or raw_message.get("jsonrpc") != "2.0":
         return _jsonrpc_error(raw_message.get("id") if isinstance(raw_message, Mapping) else None, -32600, "Invalid JSON-RPC 2.0 request")
@@ -126,14 +157,18 @@ def handle_jsonrpc_message(raw_message: Mapping[str, Any]) -> Optional[Dict[str,
     if not isinstance(method, str) or not method:
         return _jsonrpc_error(msg_id, -32600, "Missing method")
 
-    if method == "notifications/initialized" and msg_id is None:
-        return None
-    if msg_id is None and method.startswith("notifications/"):
+    if profile not in ("local", "full", "standard"):
+        raise ValueError("Unknown stdio profile")
+    if params is not None and not isinstance(params, Mapping):
+        return _jsonrpc_error(msg_id, -32602, "Expected params object")
+    if msg_id is None:
         return None
 
     if method == "initialize":
+        requested = (params or {}).get("protocolVersion")
+        supported = ("2025-11-25", "2025-06-18", "2025-03-26", MCP_PROTOCOL_VERSION)
         result = {
-            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "protocolVersion": requested if requested in supported else MCP_PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
         }
@@ -143,7 +178,12 @@ def handle_jsonrpc_message(raw_message: Mapping[str, Any]) -> Optional[Dict[str,
         return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
 
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": list_mcp_tools()}}
+        if profile == "full":
+            from cotutorial.runner import MCP_TOOLS as full_tools
+            tools = [t for t in full_tools if t["name"] not in _LOCAL] + _local_tools()
+        else:
+            tools = _local_tools() if profile == "local" else list_mcp_tools()
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}}
 
     if method == "tools/call":
         if not isinstance(params, Mapping) or not isinstance(params.get("name"), str):
@@ -152,13 +192,25 @@ def handle_jsonrpc_message(raw_message: Mapping[str, Any]) -> Optional[Dict[str,
         tool_args = params.get("arguments")
         if tool_args is not None and not isinstance(tool_args, Mapping):
             return _jsonrpc_error(msg_id, -32602, "tools/call params.arguments must be an object")
+        if tool_name not in _LOCAL:
+            if profile == "local":
+                return _jsonrpc_error(msg_id, -32601, "Unknown local tool")
+            if profile == "full":
+                from cotutorial.runner import handle_jsonrpc
+                return handle_jsonrpc(dict(raw_message))
         try:
             payload = call_mcp_tool(tool_name, tool_args)
+            meta = {}
+            if tool_name in _LOCAL:
+                from cotutorial.contracts import COTUTORIAL_OPERATIONS
+                op = next(op for op in COTUTORIAL_OPERATIONS if op.get("mcp") == tool_name)
+                meta = {"_meta": {"operation_id": op["id"], "uri": op["uri"], "urn": op["urn"]}}
             return {
                 "jsonrpc": "2.0",
                 "id": msg_id,
                 "result": {
                     "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                    **meta,
                     "structuredContent": payload,
                     "isError": False,
                 },
@@ -168,12 +220,12 @@ def handle_jsonrpc_message(raw_message: Mapping[str, Any]) -> Optional[Dict[str,
         except ValueError as exc:
             return _jsonrpc_error(msg_id, -32602, str(exc))
         except Exception as exc:  # noqa: BLE001
-            return _jsonrpc_error(msg_id, -32603, f"Internal MCP tool error: {exc}")
+            return _jsonrpc_error(msg_id, -32603, "Internal MCP tool error")
 
     return _jsonrpc_error(msg_id, -32601, f"Method not found: {method}")
 
 
-def serve_mcp_stdio(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> int:
+def serve_mcp_stdio(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None, *, profile: str = "standard") -> int:
     """Serve line-delimited JSON-RPC 2.0 MCP requests over stdio."""
     in_stream = stdin or sys.stdin
     out_stream = stdout or sys.stdout
@@ -186,7 +238,7 @@ def serve_mcp_stdio(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = N
         except json.JSONDecodeError as exc:
             resp: Optional[Dict[str, Any]] = _jsonrpc_error(None, -32700, f"Parse error: {exc.msg}")
         else:
-            resp = handle_jsonrpc_message(msg)
+            resp = handle_jsonrpc_message(msg, profile=profile)
         if resp is not None:
             out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
             out_stream.flush()

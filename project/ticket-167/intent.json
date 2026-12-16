@@ -1,0 +1,34 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-167",
+  "summary": "Unify CoTutorial ask with local MCP and check the Heyasa2 release safely in Polish and English",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-167/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "contracts/api-registry.json",
+    "contracts/nl-dsl-llm.json",
+    "src/cotutorial/ask.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/contracts.py",
+    "src/cotutorial/data/builtin-templates.json",
+    "src/cotutorial/decision.py",
+    "src/cotutorial/heyasa_publish.py",
+    "src/cotutorial/mcp_server.py",
+    "src/cotutorial/oqllm_bridge.py",
+    "tests/test_ask_server.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

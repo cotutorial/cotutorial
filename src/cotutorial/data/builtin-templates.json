@@ -539,6 +539,79 @@
           ]
         }
       ]
+    },
+    {
+      "id": "heyasa2-release",
+      "title": "Heyasa² · weryfikacja publikacji na apk.heyasa.com",
+      "tags": [
+        "heyasa2",
+        "apk.heyasa.com",
+        "release",
+        "publikacja",
+        "health",
+        "PersonAuth"
+      ],
+      "summary": "Sprawdź HTTPS, tożsamość usługi i ochronę prywatnych kontaktów. Check public readiness without changing DNS.",
+      "steps": [
+        {
+          "id": "health",
+          "actor": "machine",
+          "kind": "read",
+          "title": "Sprawdź odpowiedź HTTPS aplikacji",
+          "description": "Wstępny test struktury odpowiedzi. Sam kod HTTP 200 nie potwierdza wdrożenia.",
+          "probe": {
+            "type": "http_json",
+            "url": "https://apk.heyasa.com/api/health",
+            "required_keys": [
+              "ok",
+              "urn",
+              "private"
+            ]
+          }
+        },
+        {
+          "id": "public-checks",
+          "actor": "human",
+          "kind": "manual",
+          "title": "Potwierdź DNS, TLS, logowanie i odmowę dostępu do kontaktów",
+          "description": "Uruchom odczyt cotutorial_heyasa_status przez MCP lub poniższe polecenie. Wymagany wynik public_checks_passed. W razie strony Pleska zweryfikuj przypisanie usługi i klienta PersonAuth.",
+          "bang_commands": [
+            "cotutorial ask 'Sprawdź publikację Heyasa2 na apk.heyasa.com' --json"
+          ],
+          "depends_on": [
+            "health"
+          ]
+        },
+        {
+          "id": "session",
+          "actor": "human",
+          "kind": "manual",
+          "title": "Potwierdź logowanie i wylogowanie w PersonAuth",
+          "description": "Tylko uprawniony operator potwierdza sesję. Nie wpisuj hasła ani kodu w CoTutorial.",
+          "depends_on": [
+            "public-checks"
+          ],
+          "bang_links": [
+            "https://apk.heyasa.com/"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "heyasa2-preflight",
+      "title": "Heyasa² · pakiet i konfiguracja wdrożenia",
+      "tags": ["heyasa2", "preflight", "package", "pakiet", "binding"],
+      "summary": "Porównaj pakiet z zatwierdzonymi sumami i sprawdź wpis produkcyjny bez połączenia z serwerem.",
+      "steps": [
+        {
+          "id": "preflight",
+          "actor": "human",
+          "kind": "manual",
+          "title": "Sprawdź pakiet i rejestr produkcyjny",
+          "description": "Użyj lokalnego cotutorial_heyasa_preflight albo polecenia poniżej. Kontroler wdrożeń potwierdza klienta PersonAuth i usługę.",
+          "bang_commands": ["cotutorial ask 'Sprawdź pakiet i powiązanie Heyasa2' --json"]
+        }
+      ]
     }
   ]
 }
