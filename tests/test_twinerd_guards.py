@@ -150,7 +150,8 @@ def test_invalid_target_stops_before_capture_or_control(method, rows):
     assert client.calls == ["targets_list"]
 
 
-def test_discovery_preserves_ids_and_uses_matching_display(monkeypatch):
+def test_discovery_preserves_ids_and_uses_matching_display(monkeypatch, tmp_path):
+    monkeypatch.setenv("TWINERD_SESSION_REGISTRY_DIR", str(tmp_path))
     monkeypatch.delenv("COTUTORIAL_NOVNC_URL", raising=False)
     monkeypatch.setattr(bridge, "_probe_loopback_novnc_ports", lambda **kw: [])
     client = Client({"data": ROWS + [{"display": ":12"}]})
@@ -203,3 +204,108 @@ def test_command_cannot_override_bound_device():
     res = execute_surface_step(action, env="twinerd", env_target="left", mcp_client=client)
     assert res["status"] == "failed"
     assert not client.calls
+
+
+class LaunchClient(Client):
+    def call_tool(self, name, arguments=None):
+        if name == "targets_list":
+            self.calls.append(name)
+            return {"data": ROWS}
+        return super().call_tool(name, arguments)
+
+
+@pytest.mark.parametrize("reply,expected", [
+    ({"launched": True, "pid": 42, "display": ":12"}, "success"),
+    ({"data": {"status": "launched"}}, "success"),
+    ({"launched": False, "ok": True}, "error"),
+    ({"launched": "true", "pid": 42, "ok": True}, "ambiguous"),
+    ({"launched": True}, "ambiguous"),
+    ({"launched": True, "pid": True}, "ambiguous"),
+    ({"launched": True, "pid": -1}, "ambiguous"),
+    ({"launched": True, "pid": 42, "isError": True}, "error"),
+    ({"data": {"launched": True, "pid": 42}, "status": "denied"}, "denied"),
+    ({"data": {"launched": True, "pid": 42}, "content": [{"type": "text", "text": "timeout"}]}, "timeout"),
+])
+def test_launch_acknowledgment_is_tool_specific(reply, expected):
+    assert bridge.mcp_outcome(reply, "app_launch") == expected
+    assert bridge.mcp_outcome({"launched": True, "pid": 42}, "desktop_click") == "ambiguous"
+
+
+def launch_run(monkeypatch, tmp_path, client, extra=None):
+    monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setattr(runner, "analyze_blocker", lambda *args: None)
+    verify = TutorialStep(id="verify", title="Verify result", actor="machine", kind="read",
+                          description="Check exit", depends_on=["launch"], probe={"type": "shell"})
+    tut = Tutorial(id="start", title="Launch", summary="Synthetic only", steps=[
+        step(("gui", "app_launch"), sid="launch"), verify,
+    ])
+    if extra:
+        tut.steps[0].bang_commands.append(extra)
+    monkeypatch.setattr(runner, "_resolve_tutorial", lambda *args, **kwargs: tut)
+    return dict(target=tut.id, executor="surface", env="twinerd", env_target="left",
+                surface_mcp_client=client, yes=True, use_llm=False, receipt_out=str(tmp_path / "receipt.json"))
+
+
+def test_launch_then_verify_separately_and_resume_only_verification(monkeypatch, tmp_path):
+    payload = {"launched": True, "pid": 12345678, "display": ":12", "detail": "private-value"}
+    client = LaunchClient({"structuredContent": {"result": payload},
+                           "content": [{"type": "text", "text": json.dumps(payload)}]})
+    options = launch_run(monkeypatch, tmp_path, client)
+    checks = iter([{"status": "failed"}, {"status": "passed"}])
+    monkeypatch.setattr(runner, "execute_read_probe", lambda *args, **kwargs: next(checks))
+    _, run = runner.run_tutorial(**options)
+    assert run.step_results["launch"]["status"] == "passed"
+    assert run.step_results["verify"]["status"] == "failed"
+    receipt = json.loads((tmp_path / "receipt.json").read_text())
+    assert receipt["overallStatus"] != "completed"
+    assert "exit unverified" in receipt["steps"][0]["message"]
+    for forbidden in ("private-value", "12345678"):
+        assert forbidden not in json.dumps([receipt, run.step_results])
+    _, resumed = runner.run_tutorial(**options, resume_run_id=run.run_id)
+    assert resumed.overall_status == "completed"
+    assert client.calls == ["targets_list", "app_launch"]
+
+
+@pytest.mark.parametrize("reply", [{}, TimeoutError(), {"status": "denied"}])
+def test_resume_cannot_repeat_unconfirmed_launch(monkeypatch, tmp_path, reply):
+    client = LaunchClient(reply)
+    options = launch_run(monkeypatch, tmp_path, client)
+    _, run = runner.run_tutorial(**options)
+    _, resumed = runner.run_tutorial(**options, resume_run_id=run.run_id)
+    assert client.calls == ["targets_list", "app_launch"]
+    assert resumed.step_results["launch"]["status"] == "failed"
+    assert "verify" not in resumed.step_results
+
+
+def test_legacy_ambiguous_launch_is_held_on_resume(monkeypatch, tmp_path):
+    client = LaunchClient({})
+    options = launch_run(monkeypatch, tmp_path, client)
+    tut, run = runner.run_tutorial(**options)
+    run.step_results["launch"]["actions"][0].pop("launch_attempted")
+    runner.save_run(run, tut)
+    _, resumed = runner.run_tutorial(**options, resume_run_id=run.run_id)
+    assert client.calls.count("app_launch") == 1
+    assert "held on resume" in resumed.step_results["launch"]["message"]
+
+
+def test_resume_after_target_lookup_failure_can_launch_once(monkeypatch, tmp_path):
+    client = LaunchClient({"launched": True, "pid": 42})
+    options = launch_run(monkeypatch, tmp_path, client)
+    options["env_target"] = "missing"
+    _, run = runner.run_tutorial(**options)
+    assert client.calls == ["targets_list"]
+    options["env_target"] = "left"
+    monkeypatch.setattr(runner, "execute_read_probe", lambda *args, **kwargs: {"status": "passed"})
+    _, resumed = runner.run_tutorial(**options, resume_run_id=run.run_id)
+    assert resumed.overall_status == "completed"
+    assert client.calls == ["targets_list", "targets_list", "app_launch"]
+
+
+def test_later_command_pause_cannot_repeat_launch(monkeypatch, tmp_path):
+    client = LaunchClient({"launched": True, "pid": 42})
+    options = launch_run(monkeypatch, tmp_path, client, extra="check-result")
+    _, run = runner.run_tutorial(**options)
+    assert run.step_results["launch"]["status"] == "awaiting_human"
+    _, resumed = runner.run_tutorial(**options, resume_run_id=run.run_id)
+    assert client.calls == ["targets_list", "app_launch"]
+    assert "held on resume" in resumed.step_results["launch"]["message"]

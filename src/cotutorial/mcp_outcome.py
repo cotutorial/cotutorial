@@ -66,6 +66,15 @@ def mcp_outcome(reply: Any, tool: str) -> str:
                     signals.add("success")
                 else:
                     signals.add("ambiguous")
+        if tool == "app_launch" and "launched" in value:
+            # Twinerd also reports a boolean and a child PID. Neither proves exit.
+            pid = value.get("pid")
+            if value["launched"] is False:
+                signals.add("error")
+            elif value["launched"] is True and type(pid) is int and pid > 0:
+                signals.add("success")
+            else:
+                signals.add("ambiguous")
         if "status" in value:
             status(value["status"])
         for key in ("structuredContent", "result", "data"):
