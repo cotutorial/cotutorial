@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-161",
+  "summary": "Align NL library plans with DNS CLI and declare typed API bindings",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-161/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "contracts/api-registry.json",
+    "contracts/nl-dsl-llm.json",
+    "src/cotutorial/decision.py",
+    "src/cotutorial/nl_plan.py",
+    "tests/test_nl_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
