@@ -1,0 +1,83 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-164",
+  "summary": "Plan the CoTutorial ApiFit and Bottlenecks rollout with verified Planfile issue bindings",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-164/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/README.md",
+    "docs/plan/APIFIT_ROLLOUT.md",
+    "docs/plan/apifit-rollout.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1c71c7cbb7e2ba7ed52355031434774c4430a88d",
+    "targetBranch": "main",
+    "outcome": "Plan the CoTutorial ApiFit and Bottlenecks rollout with verified Planfile issue bindings",
+    "nonGoals": [
+      "Do not implement the roadmap, assign agents, publish packages or deploy services."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 40,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 1
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Verify nine unique open GitHub issues, first-attempt receipts, priority and dependency order from the CoTutorial Planfile backlog. Provide a ranked refactor plan with six target repositories, acceptance checks and evidence for the next agent.",
+      "components": [
+        {
+          "name": "refactor-plan",
+          "paths": [
+            "docs/README.md",
+            "docs/plan/APIFIT_ROLLOUT.md",
+            "docs/plan/apifit-rollout.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the plan and index. Existing issue history is independent."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "planfile ticket waves --sprint backlog --format json"
+        ],
+        "evidence": "Verify nine unique open GitHub issues, first-attempt receipts, priority and dependency order from the CoTutorial Planfile backlog."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "jq empty docs/plan/apifit-rollout.json",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Provide a ranked refactor plan with six target repositories, acceptance checks and evidence for the next agent."
+      }
+    ]
+  }
+}

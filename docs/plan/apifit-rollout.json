@@ -1,0 +1,352 @@
+{
+  "date": "2026-12-16",
+  "status": "proposed",
+  "queue": "cotutorial/cotutorial",
+  "sprint": "backlog",
+  "first": "PLF-013",
+  "tasks": [
+    {
+      "rank": 1,
+      "wave": 1,
+      "id": "PLF-013",
+      "key": "R02",
+      "github": "https://github.com/cotutorial/cotutorial/issues/172",
+      "priority": "critical",
+      "repository": "cotutorial/cotutorial",
+      "sourceRevision": "1c71c7cbb7e2ba7ed52355031434774c4430a88d",
+      "inspect": [
+        "src/cotutorial/cli.py",
+        "src/cotutorial/decision.py",
+        "tests/test_ask_cutover.py"
+      ],
+      "after": [],
+      "title": "CoTutorial – wspólna decyzja dla ask, decide i podglądu MCP",
+      "acceptance": "Cel w cotutorial/cotutorial. Wykorzystaj istniejące #95 i #98 jako testy regresji. Dziś ask --plan dla „pokaż stan DNS domeny example.org” wybiera governance-standard-refresh, ocenę 0,18 i execution_allowed=true. Usuń rozjazd select_best_template i decide_action_uri. Jedna decyzja ma obejmować intencję, URI, niejednoznaczność i odmowę. Zapytanie o odczyt DNS ma wybrać dokładny odczyt albo poprosić o doprecyzowanie. Nigdy nie wybieraj migracji ani wdrożenia. Sprawdź PL/EN, negacje, nieznane polecenia i brak modelu. W podglądzie zero wywołań DNS, sejfu, sieci i procesów wykonawczych. Zweryfikuj istniejący test cutover. Nie zamykaj automatycznie #95 ani #98.",
+      "secondsToCreateReceipt": 11.89
+    },
+    {
+      "rank": 2,
+      "wave": 1,
+      "id": "PLF-012",
+      "key": "R01",
+      "github": "https://github.com/cotutorial/cotutorial/issues/171",
+      "priority": "high",
+      "repository": "cotutorial/cotutorial",
+      "sourceRevision": "1c71c7cbb7e2ba7ed52355031434774c4430a88d",
+      "inspect": [
+        "pyproject.toml",
+        "src/cotutorial/query.py"
+      ],
+      "after": [],
+      "title": "CoTutorial – odtwarzalna instalacja UriBus, ApiFit i Twinerd",
+      "acceptance": "Repozytorium cotutorial/cotutorial. Sprawdź pyproject.toml, docs/DEVELOPMENT.md i instalację z wheel. Metadane wskazują uritime-uribus z rewizji 151d9be, podczas gdy działające środowisko korzysta z uribus, uritime-urtlog 0.4.3 i opcjonalnego ApiFit 0.4.1. Uzgodnij nazwy i wersje zależności, utrzymaj minimalną instalację bez TUI. Dodaj powtarzalny test w czystym środowisku bez ścieżek do checkoutów. Kryterium odbioru obejmuje zgodny wynik cotutorial query i query_request, pięć poprawnych interwałów w Bottlenecks, graf 3000 kroków w profilu TUI i czyste pip check. Bez publikacji paczek.",
+      "secondsToCreateReceipt": 8.17
+    },
+    {
+      "rank": 3,
+      "wave": 2,
+      "id": "PLF-014",
+      "key": "R03",
+      "github": "https://github.com/cotutorial/cotutorial/issues/173",
+      "priority": "high",
+      "repository": "cotutorial/cotutorial",
+      "sourceRevision": "1c71c7cbb7e2ba7ed52355031434774c4430a88d",
+      "inspect": [
+        "src/cotutorial/mcp_server.py",
+        "src/cotutorial/nl_plan.py"
+      ],
+      "after": [
+        "PLF-012",
+        "PLF-013"
+      ],
+      "title": "CoTutorial – ograniczony profil ApiFit i wspólne testy kontraktu ask",
+      "acceptance": "Cel w cotutorial/cotutorial po R01 i R02. Podłącz apifit.ask oraz apifit.decision do zatwierdzonego katalogu operacji odczytu. Oprzyj testy na działających profilach semcod/planfile i semcod/diagit. Sprawdź tożsamość operacji, argumenty, stan executed=false i źródło decyzji. Model d1:2b może wybrać wyłącznie identyfikator z listy albo odmówić. Przetestuj brak modelu, timeout, nieznaną operację i dodatkowe pola. Bez przekazywania sekretów, swobodnego shell i efektów w podglądzie. Porównaj trafność i czasy p50/p95 na tym samym zbiorze PL/EN, z modelem i bez.",
+      "secondsToCreateReceipt": 8.04
+    },
+    {
+      "rank": 4,
+      "wave": 3,
+      "id": "PLF-015",
+      "key": "R04",
+      "github": "https://github.com/cotutorial/cotutorial/issues/174",
+      "priority": "high",
+      "repository": "twinerd/twinerd",
+      "sourceRevision": "fbf0eebe67cde739a0586114ec99942bcd1eb290",
+      "inspect": [
+        "packages/twinerd-mcp/twinerd_mcp/server.py",
+        "packages/twinerd-mcp/twinerd_mcp/session_manager.py"
+      ],
+      "after": [
+        "PLF-014"
+      ],
+      "title": "Twinerd MCP – ujednolicenie odczytu listy celów i okien",
+      "acceptance": "Cel w twinerd/twinerd po R03. Pracuj w packages/twinerd-mcp/twinerd_mcp/server.py. Porównaj targets_list i windows_list z klientem cotutorial/twinerd_bridge.py. Sprawdź efekt manager.get_target(\"default\") przy pustym rejestrze. Zapewnij tryb odczytu bez tworzenia celu i dopiero wtedy ustaw readOnlyHint. Obsłuż odpowiedzi strukturalne i starsze tekstowe. Przetestuj ApiFit na fiksturach. Odróżnij pustą listę od isError, timeoutu i błędnego ID. Zmierz powtarzalność odkrywania celów bez uruchamiania maszyny.",
+      "secondsToCreateReceipt": 8.29
+    },
+    {
+      "rank": 5,
+      "wave": 3,
+      "id": "PLF-016",
+      "key": "R05",
+      "github": "https://github.com/cotutorial/cotutorial/issues/175",
+      "priority": "high",
+      "repository": "dockuri/urirun",
+      "sourceRevision": "8919fe80cb4d38904f882da0a791cd95c68346ff",
+      "inspect": [
+        "adapters/python/urirun_runtime/cli.py"
+      ],
+      "after": [
+        "PLF-014"
+      ],
+      "title": "UriRun – dopasowanie host ask do planu ApiFit bez uruchamiania operacji",
+      "acceptance": "Cel w dockuri/urirun po R03. Zbadaj host ask w adapters/python/urirun_runtime/cli.py. Zmapuj zadeklarowane operacje i argumenty do istniejącego planu URI. Zachowaj --no-llm, podgląd domyślny i osobną decyzję o wykonaniu. Porównaj dotychczasowe i nowe plany PL/EN na lokalnych fiksturach. Odrzuć nieznany identyfikator lub sugerowane przez model flagi wykonania. Zmierz p50 i p95 tworzenia planu bez kontaktu z węzłami.",
+      "secondsToCreateReceipt": 7.99
+    },
+    {
+      "rank": 6,
+      "wave": 3,
+      "id": "PLF-017",
+      "key": "R06",
+      "github": "https://github.com/cotutorial/cotutorial/issues/176",
+      "priority": "high",
+      "repository": "semcod/koru",
+      "sourceRevision": "39f22be509834adca057b2cef70d966de49942ef",
+      "inspect": [
+        "src/koruapi/ask.py",
+        "src/koruapi/semcod_protocol.py",
+        "src/koru/semcod_slm/collect.py"
+      ],
+      "after": [
+        "PLF-014"
+      ],
+      "title": "Koru – zgodność wyboru operacji Semcod z rejestrem ApiFit",
+      "acceptance": "Cel w semcod/koru po R03. Zachowaj istniejący podgląd src/koruapi/ask.py z PR #805. Porównaj katalog semcod_protocol.py z semcod_tools.py, semcod_slm/collect.py i nlp2koru. Usuń potwierdzone rozbieżności zamiast dodawać drugi rejestr. Testy kontraktu dla Planfile, Diagit i Bottlenecks mają pokryć brak polecenia, odmowę i nieznany schemat. Porównaj liczbę procesów, czas i trafność. Podgląd nie może zapisywać zgłoszeń ani wykonywać napraw. Model maksymalnie 8B, tryb offline musi działać.",
+      "secondsToCreateReceipt": 7.88
+    },
+    {
+      "rank": 7,
+      "wave": 4,
+      "id": "PLF-018",
+      "key": "R07",
+      "github": "https://github.com/cotutorial/cotutorial/issues/177",
+      "priority": "normal",
+      "repository": "heyasa/taskand",
+      "sourceRevision": "f10478b9ffae586465846f645689056bb1359f6f",
+      "inspect": [
+        "app/shell_workflow.py"
+      ],
+      "after": [
+        "PLF-016"
+      ],
+      "title": "Taskand – zgodność planów CoTutorial z wejściem API procesu",
+      "acceptance": "Cel w heyasa/taskand po R05. Checkout paxlet-com/taskand wskazuje ten sam projekt. Porównaj tutorial_to_taskand_dag z app/shell_workflow.py i jego operacją plan. Zmapuj nazwy i typy po sprawdzeniu zgodności. W razie braku równoważności zwróć precyzyjny błąd zamiast tworzyć polecenie powłoki. Przetestuj zależności, brak kroku, cykl, decyzję człowieka i odrzucone pola. Tylko fikstury i testy tworzenia planu. Nie uruchamiaj pakietu.",
+      "secondsToCreateReceipt": 8.32
+    },
+    {
+      "rank": 8,
+      "wave": 4,
+      "id": "PLF-019",
+      "key": "R08",
+      "github": "https://github.com/cotutorial/cotutorial/issues/178",
+      "priority": "normal",
+      "repository": "urirun-connectors/urirun-connector-kvm",
+      "sourceRevision": "6a552f9bbdf4adbd3f0a942173f5f7953ff5e62d",
+      "inspect": [
+        "urirun_connector_kvm/contracts.py"
+      ],
+      "after": [
+        "PLF-015",
+        "PLF-016"
+      ],
+      "title": "Konektor KVM – jawne mapowanie efektów i wyników dla CoTutorial",
+      "acceptance": "Cel w urirun-connectors/urirun-connector-kvm po R04 i R05. Porównaj contracts.py i rzeczywiste deklaracje z interpretacją w cotutorial/twinerd_bridge.py. Wykorzystaj istniejące definicje, rozróżnij odczyt, polecenie i brak deklaracji. Wyłącz automatyczne dopasowanie poleceń zmieniających stan. Przetestuj odpowiedzi sukcesu, degraded-backend i precondition-unmet na atrapach. Nie wysyłaj zdarzeń do urządzeń. Mierz koszt walidacji na tych samych wejściach.",
+      "secondsToCreateReceipt": 9.21
+    },
+    {
+      "rank": 9,
+      "wave": 5,
+      "id": "PLF-020",
+      "key": "R09",
+      "github": "https://github.com/cotutorial/cotutorial/issues/179",
+      "priority": "normal",
+      "repository": "cotutorial/cotutorial",
+      "sourceRevision": "1c71c7cbb7e2ba7ed52355031434774c4430a88d",
+      "inspect": [
+        "src/cotutorial/execution_metrics.py",
+        "tests/test_execution_metrics.py"
+      ],
+      "after": [
+        "PLF-015",
+        "PLF-017",
+        "PLF-018",
+        "PLF-019"
+      ],
+      "title": "CoTutorial – porównanie wydajności i odbiór integracji ApiFit",
+      "acceptance": "Cel w cotutorial/cotutorial po R04, R06, R07 i R08. Przeprowadź lokalne testy zgodności wszystkich nowych adapterów w czystej instalacji. Wykorzystaj semcod/bottlenecks urtlog, odnotuj p50/p95, liczbę wywołań, odmowy i trafność na jednakowych próbach. Minimum 30 powtórzeń na wariant po rozgrzewce. Warunkiem odbioru jest brak niezamierzonych wykonań, powtórnych efektów, sekretów w logu i regresji funkcji. Wyjaśnij regresję p95 powyżej 10 procent. Zapisz wersje, wynik i sposób wycofania w docs. Bez wdrożenia.",
+      "secondsToCreateReceipt": 8.25
+    }
+  ],
+  "rules": [
+    "Pobierz aktualną bazę w repozytorium celu i sprawdź istniejące PR oraz dzierżawy. Identyfikator Planfile dotyczy kolejki CoTutorial.",
+    "Zacznij od najniższego numeru rank z zakończonymi zależnościami after. Zweryfikuj stan na GitHubie przed rozpoczęciem.",
+    "Użyj lokalnego alokatora celu i osobnego PR. Zapisz testy, wynik przed i po oraz procedurę wycofania. Po scaleniu zapisz PR w zadaniu źródłowym.",
+    "Wykorzystaj fikstury. Nie uruchamiaj usług produkcyjnych ani rzeczywistych sesji użytkowników."
+  ],
+  "verification": {
+    "planfileVersion": "0.1.129",
+    "githubCreateFirstAttempt": 9,
+    "githubOpen": 9,
+    "cliAndApiTestsPassed": 32,
+    "receiptTiming": "Od created_at w Planfile do recorded_at potwierdzenia create. Zmiany opisów w #174 i #176 miały osobne potwierdzenia update."
+  },
+  "inventory": {
+    "scope": "Lokalne katalogi Git semcod, origin/main lub HEAD, oraz wybrane zależności CoTutorial. Przeszukanie plików Python do 1 MB poza m.in. testami, build, skryptami i przykładami. Sygnały nie potwierdzają działania ani braku innych implementacji.",
+    "semcodChecked": 103,
+    "semcodWithPython": 98,
+    "semcodPythonMcpSignals": 24,
+    "semcodAskOrNlSignals": 12,
+    "semcodApiFitImports": {
+      "semcod/bottlenecks": {
+        "revision": "5d4a443a60a13a521413a1fe0b4a3d21c6802b92",
+        "location": "src/bottlenecks/ask_profile.py:18"
+      },
+      "semcod/diagit": {
+        "revision": "c086b1d0a5b277dab7137b29738f11072036ec65",
+        "location": "src/diagit/ask.py:54"
+      },
+      "semcod/find": {
+        "revision": "f9ee3d1e53190190bae6bac6b47e0c4070ab3410",
+        "location": "src/subactor_search/ask_profile.py:50"
+      },
+      "semcod/fixos": {
+        "revision": "8a0a52ecf06a307e94147485a741c976b6509af0",
+        "location": "fixos/cli/ask_profile.py:26"
+      },
+      "semcod/koru": {
+        "revision": "39f22be509834adca057b2cef70d966de49942ef",
+        "location": "src/koruapi/ask.py:13"
+      },
+      "semcod/planfile": {
+        "revision": "c559299b156ec463220562dbb73e6ded5b45e70e",
+        "location": "planfile/cli/groups/dsl/ask_read.py:123"
+      }
+    },
+    "outsideRollout": {
+      "semcod/algitex": "Zapytanie do modelu bez wyboru komendy.",
+      "semcod/gitev": "Pomocnicza funkcja modelu.",
+      "semcod/giton": "Metoda zapytań.",
+      "semcod/goal": "Klasyfikacja zmian.",
+      "semcod/taskand-gpt6": "Interaktywny formularz.",
+      "semcod/apifit": "Biblioteka dostawcy."
+    },
+    "workingAdapters": [
+      "uritime/uribus",
+      "twinerd/twinerd-tui"
+    ],
+    "semcodRevisions": {
+      "semcod/.github": "690c7dd88f1b7d0ab94610a51feee91dc7fa9be7",
+      "semcod/algitex": "9d848fc0298811a055c1ce72c7806e1d24b8de6d",
+      "semcod/algocode": "0d643acf0146ffd35c0b6235356165e200dbdbbe",
+      "semcod/apifit": "5a061c0903c808bcf8b469d65922070448f3e08e",
+      "semcod/archpat": "0e87d18c2aae8bcee8fcf4c1724792db0146e135",
+      "semcod/ats-benchmark": "9e73bdf263ae267863b39812e250a05687a83476",
+      "semcod/bottlenecks": "5d4a443a60a13a521413a1fe0b4a3d21c6802b92",
+      "semcod/clickmd": "5a6a1bdac8663ebbf137a1987459872fbca8c5ca",
+      "semcod/code2docs": "d311b7a12d51cc17bc2bd532fc2a793766aecb0f",
+      "semcod/code2flow": "0e50224d1af6839f96104df0fac95e878b24d5fb",
+      "semcod/code2graph": "9f04c804030103ea9774de12b49d0ee2cf51080b",
+      "semcod/code2llm": "1a5f70437954d729de0610f5710b32aaf2d0e3b8",
+      "semcod/code2llm-rust": "cb43d8281476c53a776c9e5082df0b4c34ef97ab",
+      "semcod/code2logic": "2100c3d9d4f7839a579a2ae52d42a9a50a43f46e",
+      "semcod/code2toon": "368281b14653e5236f167befacf2720ecacb50fc",
+      "semcod/content": "4cf83ff2204a9b9e9e2a735c6c04950cb385a625",
+      "semcod/costs": "f47071e3dbd196754c54329201edb9b669d96c1d",
+      "semcod/coterminal": "a07cc7712f9bf71164f78858bbe3c2f70868fc4e",
+      "semcod/deconnnected": "2dc28f4b65d0fea0de26397db86e7fb71cab1168",
+      "semcod/deta": "5b3355c5a6bcb12efb0e03992da3f9d071457238",
+      "semcod/diagit": "c086b1d0a5b277dab7137b29738f11072036ec65",
+      "semcod/docval": "b5e762be024e4221f3fd30928c6eadb118e9fcde",
+      "semcod/domd": "e70ac7ec06dc6d51573d00b0a6290dacf2673539",
+      "semcod/estimation": "d09f4234bfe8a50315dcbca1a5989f710aee8eed",
+      "semcod/find": "f9ee3d1e53190190bae6bac6b47e0c4070ab3410",
+      "semcod/fixell": "91fc0facfea6adea0fc1dd440f5f304759177477",
+      "semcod/fixop": "bf01e4e2c543a4596859b9e01ffae581159a8750",
+      "semcod/fixos": "8a0a52ecf06a307e94147485a741c976b6509af0",
+      "semcod/fixos-native": "c1ae2ca2198844a9fc329a499a155fb9ed673bbf",
+      "semcod/fixpi": "ae73c8e55e7faccba777f9adede66afe0f0b8eb7",
+      "semcod/fixplesk": "d047bea9155319b98f19038b69d0c205833899a2",
+      "semcod/flas": "e01303b8349779a6502f83876162a3110e99368c",
+      "semcod/flowguard": "70e2966da226eb3dd74f026d30d6572665983e0d",
+      "semcod/gitev": "0bff269df1395d5d7751db449e0fc06ef7c470ce",
+      "semcod/gitive": "ca48cd2c91aa07bab0a72c54e8720392e0528e3a",
+      "semcod/giton": "b00aa6c2c24b7accc690aa12fba84c52c563b678",
+      "semcod/glon": "292826e03b81ef71b149ccfb6f4643c261a32aeb",
+      "semcod/goal": "aece33f5e07ea9a0d77be3301d646b9d1d6b15b7",
+      "semcod/godot": "b391916fa882f5d71394902bb17d6413616687b3",
+      "semcod/grapholog": "604d5f38c88fcdae09b9aded255bebc687079d27",
+      "semcod/heal": "d181b5c807a6b5f3bdb590f8edc9492401004072",
+      "semcod/intent": "b806e853760e724456d9979f102a395b01b938dd",
+      "semcod/koru": "39f22be509834adca057b2cef70d966de49942ef",
+      "semcod/korullm": "166341c74a5478cb621005678a94384f1de7f35a",
+      "semcod/lipay": "dc6b1dc43face2bdae23fa0abdd0e2627475434c",
+      "semcod/llx": "f48837a76f8863561e25306f002d47f46ad8f302",
+      "semcod/mcp": "d3d4106fcc7a32516e750eb4bce4b6f660020149",
+      "semcod/mcp-manager": "5c1ebb855a605182e9b56702985b0e532b75a4d7",
+      "semcod/mdflow": "d8237121d04ebfeacc1b15a805183337017bd37d",
+      "semcod/metrun": "3e5c74ba6e23fd70fe422abfdc7f13977ee3f831",
+      "semcod/monag": "51c67391209162a594808e021d9d2aca9d45550b",
+      "semcod/nfo": "61eae1623410d176303710693182b6818faf7c9d",
+      "semcod/nxdo": "1315d1bd1d3dbcb11efd3a308d101f654429125f",
+      "semcod/pactfix": "aa932779dd69288a890fa57245fce8d60dcb096f",
+      "semcod/pentests": "3790f1ae31fc18cbadd0dd3cd503ecd57e48ef87",
+      "semcod/pfix": "1b2766c14e8ece926d4c9e99a6297bb4cb2091f7",
+      "semcod/planfile": "c559299b156ec463220562dbb73e6ded5b45e70e",
+      "semcod/planfile-analyzer": "d53e687aefa39c58e3e8e63104b93005e9d314a1",
+      "semcod/planfile-dsl": "a2bdf2f6a0473c7e966710a39c93088b02f36f54",
+      "semcod/planfile-graph": "059d49a530e087b206041fdf8583ab782983cf7d",
+      "semcod/planfile-io": "0dcba142634270efeab7b4f4d0adeb1c1ba3d025",
+      "semcod/planfile-journal": "b0c64525bc698e05478a39c09ec39827df156ec1",
+      "semcod/planfile-semantic": "be81ba472d6d5f082779294c5877384ef37e6207",
+      "semcod/portalhub": "c282ae2cf4a62b4ee79e3c8adffce7df428f19ba",
+      "semcod/portalmenu": "092557d50986f88e5211107e65f7d48e151099e2",
+      "semcod/prefact": "d40f538d228b0f330623d84eded329c7ca7f9ff3",
+      "semcod/prellm": "2061de66e3bfc8fe3003e42355ba2b3c2b88c6a8",
+      "semcod/projan": "ee7c21addcdec1659985265f6ea19a331bc405a0",
+      "semcod/protos": "3cad708219b75b0aaaa8fb364b43a972f95b4360",
+      "semcod/proxeen": "5e7109f69611efea1ebe331e39ff206ae3dc900d",
+      "semcod/proxym": "b6005d57c3f2558c583811ed90c358405f51aea0",
+      "semcod/pyqual": "90233e123b7d3f73ebec2a65c30fc4df2e91755c",
+      "semcod/pyqual-demo": "c4e84514125253a58b4f730192b84fe0a354fa02",
+      "semcod/qualbench": "f0e6b244cdd4abd6968deb80096234ace2b870ff",
+      "semcod/rebuild": "09a7566166922582933c2bbd4aadabb8b31d7a67",
+      "semcod/redeploy": "202ee4c7fa5afe4b1895be890a6fc0c156439366",
+      "semcod/redup": "c0e37f90126ac38592cda6c5e4120b274720dbde",
+      "semcod/regix": "ae7a55eac9c3431e823a18f7ca0bbc450034d516",
+      "semcod/regres": "cb3762caeeb856344dc1c374393e08b4bd8109bc",
+      "semcod/reko": "267706a76b5399fae5332e461a43bed82e4610dd",
+      "semcod/repatch": "9aee4bc893af785ec6a3edcfc461994bd5d1ddc8",
+      "semcod/retire": "84d4c6fbde7bf6f8da694cbd8c9794d46d119b32",
+      "semcod/semcod": "cb258d6e6002882d3ee54fb15e64590d15a98cf3",
+      "semcod/skillm": "313c33481763f595bab85d45fa46bda0e036df6a",
+      "semcod/slotkit": "a9c5bb6d952018a112febc8fca25664804bdd2bd",
+      "semcod/streamcanon": "f6df6b43598e68b267ec7d39bf7a4e05f4c0fbbe",
+      "semcod/swop": "34e3d6996b5fd93bf9ef1944a9e74b504ea5092f",
+      "semcod/tagi": "9a79c9a8bf5641c87a3e2999a785375c5f11a1bc",
+      "semcod/taskand-gpt6": "c20ec7778eacd714cb78b23aa9febaa6cbed4bf6",
+      "semcod/taskill": "deadf972063e63a6b591c0545a78ca3466b8fd24",
+      "semcod/taskinity": "8d73f227aa43c37091dfd103236032d82d848417",
+      "semcod/testless": "37a0644274193845df2db6f57a1c0d4b41243756",
+      "semcod/testwins": "0a5d167d290969f8da89cf9c751ea648724571b8",
+      "semcod/todocs": "0920456d40f09de101327e9ca9f848f8fc16ef8a",
+      "semcod/uncrash": "95cb3c5891ed12a0f8dbcb7a109df5ded679dd9f",
+      "semcod/usbc": "51d05eb8d4e84533aaf6aa05324bdb0a3b540138",
+      "semcod/vallm": "02a4957554e44f1de4d07447be794bff0188fb63",
+      "semcod/webops": "1b0975f21abbff3e623571e90117879573229418",
+      "semcod/weekly": "488de710abfd7080e5c87937b7ca55c35ab83594",
+      "semcod/willset": "f64d4681008c6c035ec45b50cf8ccd4ef9045372",
+      "semcod/wup": "360820e0b12eb13ef1ef45d2881b0fa5c78dde39",
+      "semcod/wupbro": "ecde76eae41a3e0b84d01bf00bd31a13a4507958",
+      "semcod/www": "c49fb5aff0e5a6c81d5b7b16297ea7a9fa3abeae"
+    }
+  }
+}
