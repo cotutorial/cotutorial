@@ -101,6 +101,7 @@ class BoundTabSession:
     ws_url: str
     session_transfer_meta: Dict[str, Any] = field(default_factory=dict)
     curllm_tab: Optional[Any] = field(default=None, repr=False, compare=False)
+    premium_domain: Optional[str] = None
 
     @property
     def bound_url(self) -> str:

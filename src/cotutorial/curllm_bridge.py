@@ -235,6 +235,14 @@ def execute_action(
     ):
         raise AttachError("Unbound curllm page")
     name = str(action.get("action") or "").strip().lower()
+    if name == "premium_access":
+        if set(action) != {"action"} or not session.premium_domain:
+            raise AttachError("premium_access requires a separate domain authorization")
+        domain, session.premium_domain = session.premium_domain, None
+        status = premium_access(session, domain, lockerless_leaser=lockerless_leaser)
+        if status != "verified":
+            return {"action": name, "status": "failed", "error": status}
+        return {"action": name, "status": "passed", "result": {"access": status}}
     payload = dict(action, action=_ALIASES.get(name, name))
     if "lockerless" in payload:
         spec = payload.pop("lockerless")
@@ -248,7 +256,9 @@ def execute_action(
                 "Lockerless requires a fill action and the exact HTTPS origin"
             )
         if spec.get("field") not in ("username", "email", "login"):
-            raise AttachError("Only explicit account identifiers can use Lockerless fill")
+            raise AttachError(
+                "Only explicit account identifiers can use Lockerless fill"
+            )
         tab.check_scope()
         try:
             payload["value"] = _resolve_lockerless_secret(
@@ -262,3 +272,166 @@ def execute_action(
     if result["action"] != "unknown":
         result["action"] = name
     return result
+
+
+_PREMIUM = "https://premium.pl"
+_DOMAINS = _PREMIUM + "/domain/list.html"
+_LOGIN = _PREMIUM + "/account/login.html"
+
+
+def _premium_entry():
+    """Only a single exact HTTPS origin can supply the account for this operation."""
+    from cotutorial.auth import list_lockerless_metadata
+
+    data = list_lockerless_metadata()
+    if not data.get("available"):
+        return "vault_unavailable", None
+    entries = [
+        item
+        for item in data["entries"]
+        if any(o in (_PREMIUM, _PREMIUM + "/") for o in item["origins"])
+    ]
+    if len(entries) != 1:
+        return ("account_ambiguous" if entries else "account_missing"), None
+    item = entries[0]
+    identifiers = set(item["fields"]) & {"login", "username", "email"}
+    if (
+        len(identifiers) != 1
+        or "password" not in item["fields"]
+        or not item["name"]
+        or item["name"].strip() != item["name"]
+    ):
+        return "account_incomplete", None
+    return "ready", (item["name"], identifiers.pop())
+
+
+def _challenge(page):
+    return (
+        page.locator(
+            'input[autocomplete~="one-time-code" i]:visible, input[name*="otp" i]:visible, '
+            'iframe[src*="captcha" i]:visible, input[name*="captcha" i]:visible'
+        ).count()
+        > 0
+    )
+
+
+def _premium_form(page):
+    """Pin the approved document and form before requesting a lease."""
+    if page.url != _LOGIN:
+        return None
+    forms = page.locator("form:has(input#premiumplpasswd[type=password])")
+    if forms.count() != 1 or not forms.is_visible():
+        return None
+    form = forms.element_handle(timeout=1500)
+    if not form or not form.evaluate(_FORM_OK, _LOGIN):
+        return None
+    return form
+
+
+_FORM_OK = """(f, url) => {
+    const user = f.querySelectorAll('input#premiumpllogin[name=premiumpllogin][type=text]');
+    const pass = f.querySelectorAll('input#premiumplpasswd[name=premiumplpasswd][type=password]');
+    return window === top && location.href === url && f.isConnected &&
+        f.method === 'post' && f.action === url && (!f.target || f.target === '_self') &&
+        !document.querySelector('base[target]') && user.length === 1 && pass.length === 1 &&
+        f.querySelectorAll('#premiumpllogin, #premiumplpasswd').length === 2 &&
+        [...f.elements].filter(e => ['premiumpllogin','premiumplpasswd'].includes(e.name)).length === 2 &&
+        [...user, ...pass].every(e => e.form === f && !e.disabled && !e.readOnly &&
+            e.getClientRects().length && !e.value);
+}"""
+
+
+def _verify_domain(page, domain):
+    if page.url != _DOMAINS or _challenge(page):
+        return False
+    # Match the entire cell or link. A search box, title or a substring is insufficient.
+    rows = page.locator("tr").get_by_text(domain, exact=True)
+    return rows.count() == 1 and rows.is_visible() and page.url == _DOMAINS
+
+
+def premium_access(
+    session: BoundTabSession, domain: str, *, lockerless_leaser=None
+) -> str:
+    """Check one domain, using at most one origin-bound login. Return only a fixed code."""
+    tab = session.curllm_tab
+    if (
+        not tab
+        or session.target_id != tab.target_id
+        or session.bound_url != _PREMIUM
+        or tab.origin != _PREMIUM
+        or session.bound_host != urlsplit(_PREMIUM).hostname
+        or not isinstance(domain, str)
+        or len(domain) > 253
+        or not re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain
+        )
+    ):
+        return "scope_mismatch"
+    try:
+        tab.check_scope()
+        page = tab._page
+        if _challenge(page):
+            return "challenge"
+        if page.url == _LOGIN and _premium_form(page) is None:
+            return "form_unverified"
+        page.goto(_DOMAINS, wait_until="domcontentloaded", timeout=10000)
+        tab.check_scope()
+        if _challenge(page):
+            return "challenge"
+        if page.url == _DOMAINS:
+            return "verified" if _verify_domain(page, domain) else "domain_unverified"
+        form = _premium_form(page)
+        if form is None:
+            return "form_unverified"
+        state, entry = _premium_entry()
+        if entry is None:
+            return state
+        name, identifier = entry
+        try:
+            values = [
+                _resolve_lockerless_secret(
+                    {"name": name, "origin": _PREMIUM, "field": field},
+                    bound_host=session.bound_host,
+                    lockerless_leaser=lockerless_leaser,
+                )
+                for field in (identifier, "password")
+            ]
+        except Exception:  # noqa: BLE001 - never include a vault diagnostic
+            return "lease_denied"
+        try:
+            tab.check_scope()
+            if _challenge(page):
+                return "challenge"
+            # One synchronous submission in the original document. Never replay if
+            # navigation times out. The driver receives no field values as output.
+            with page.expect_navigation(wait_until="domcontentloaded", timeout=10000):
+                form.evaluate(
+                    """(f, args) => {
+                    const [url, user, pass] = args;
+                    if (!(%s)(f, url)) throw Error('form_changed');
+                    f.querySelector('#premiumpllogin').value = user;
+                    f.querySelector('#premiumplpasswd').value = pass;
+                    try { HTMLFormElement.prototype.requestSubmit.call(f); }
+                    finally {
+                        f.querySelector('#premiumpllogin').value = '';
+                        f.querySelector('#premiumplpasswd').value = '';
+                    }
+                }"""
+                    % _FORM_OK,
+                    [_LOGIN, *values],
+                )
+        finally:
+            values.clear()
+        tab.check_scope()
+        if _challenge(page):
+            return "challenge"
+        if page.url == _LOGIN:
+            return "login_unverified"
+        if page.url != _DOMAINS:
+            page.goto(_DOMAINS, wait_until="domcontentloaded", timeout=10000)
+            tab.check_scope()
+        if _challenge(page):
+            return "challenge"
+        return "verified" if _verify_domain(page, domain) else "domain_unverified"
+    except Exception:  # noqa: BLE001 - never serialize page or driver exceptions
+        return "access_unverified"

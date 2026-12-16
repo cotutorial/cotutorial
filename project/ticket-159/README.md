@@ -93,3 +93,21 @@ step ID is `login`. Complete it in the browser, then enter `done` in the
 terminal. The same browser continues the saved run. An empty answer leaves
 the run paused. This flag acknowledges only the named, sole pending human
 step. It never satisfies missing grants or confirms other steps.
+
+## Autonomous premium.pl access
+
+A machine step with kind `write` and `"actions":[{"action":"premium_access"}]`
+can verify a domain in an authorized account. Run a trusted tutorial with
+`--executor twinerd --connector curllm --tab-url https://premium.pl --premium-access example.org --yes`.
+Optionally attach a particular already open session with `--cdp-port` and
+`--cdp-target-id`. The domain authorization is consumed by one action.
+Neither a tutorial nor a manual step can grant this permission.
+
+The action checks the domain list, then uses a unique Lockerless entry
+for the exact HTTPS origin only if needed. The entry must have one
+identifier field (username, login or email) and a password field. The
+local lease client handles the two fields in memory. A rejected login,
+challenge, ambiguous account, changed form or missing domain stops the
+action without retries. Only an exact visible domain on the list proves
+access. This operation does not edit DNS, copy sessions or acknowledge
+a manual step. A private Firefox session closes when the command ends.

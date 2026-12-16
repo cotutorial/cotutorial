@@ -111,6 +111,8 @@ def _browser_connector(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--connector", choices=("twinerd", "kvm", "curllm"), default="twinerd",
                         help="curllm uses isolated Firefox with --executor twinerd and "
                              "--tab-url. Add --cdp-port to attach to Chromium instead.")
+    parser.add_argument("--premium-access", metavar="DOMAIN",
+                        help="Allow one premium_access machine action for this domain using the bound session or Lockerless")
     parser.add_argument("--wait-for-human", metavar="STEP_ID",
                         help="Keep the curllm browser open for a named manual step until terminal confirmation")
     parser.add_argument("--cdp-target-id", help="Select one Chrome target when several pages match (curllm)")
@@ -770,6 +772,7 @@ def _run_with_browser(args: argparse.Namespace, target: str, **kwargs: Any) -> A
     with browser_session(tab_url=args.tab_url, port=port, vm=args.vm,
                          target_id=args.cdp_target_id, novnc_url=args.novnc_url) as session:
         kwargs.update(twinerd_session=session, transfer_session=False, cdp_port=port or 0)
+        session.premium_domain = args.premium_access
         if args.open_novnc:
             open_viewer(session)
         if kwargs.get("on_step_event"):
@@ -863,6 +866,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(_normalize_dash_values(argv))
 
     connector = getattr(args, "connector", None)
+    if getattr(args, "premium_access", None) is not None and (
+            connector != "curllm" or not args.yes or args.dry_run
+            or args.wait_for_human or args.human_done or args.human_step
+            or args.tab_url != "https://premium.pl"):
+        parser.error("--premium-access requires --connector curllm --yes --tab-url https://premium.pl without manual acknowledgements")
     if getattr(args, "wait_for_human", None) and (
             connector != "curllm" or not args.yes or args.dry_run or args.human_done
             or args.human_step or not sys.stdin.isatty()):
