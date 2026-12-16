@@ -7,3 +7,7 @@ Continuation 2026-12-16. The owner requires autonomous access to premium.pl
 in the bound Twinerd browser, using ecosystem libraries. Implement an opt-in
 machine action with a fixed destination and account-domain verification.
 Keep unrelated manual steps and DNS writes outside this action.
+
+Continuation 2026-12-16. The owner requests browser popup detection and
+diagnostics for the premium.pl DNS workflow. Report obstructions without
+exposing page contents, changing DNS or bulk-closing unrelated windows.

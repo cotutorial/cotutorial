@@ -100,7 +100,7 @@ def watch_preview(session: BoundTabSession, *, once: bool, refresh: float) -> No
                 active_step_id="preview",
                 gui_state=dict(frame, url=session.bound_url, display=session.display),
                 width=min(cols, 240),
-                height=min(rows - 1, 80),
+                height=min(rows - 2, 80),
                 gui_mode="semantic",
                 use_ansi=live,
             )
@@ -111,6 +111,13 @@ def watch_preview(session: BoundTabSession, *, once: bool, refresh: float) -> No
             )
             if live:
                 header += "    Ctrl+C"
+            info = frame.get("obstructions", {})
+            header += "\n " + (
+                f"Dialogi {info['dialogs']} · cookies {info['cookie_dialogs']} · "
+                f"warstwy {info['overlays']} · okna {info['popups']}"
+                if info
+                else "Brak diagnostyki okien"
+            )
             print(
                 ("\033[H\033[2J" if live else "") + "\n".join([header, *panel]),
                 end="" if live else "\n",
@@ -242,7 +249,14 @@ def execute_action(
         status = premium_access(session, domain, lockerless_leaser=lockerless_leaser)
         if status != "verified":
             return {"action": name, "status": "failed", "error": status}
-        return {"action": name, "status": "passed", "result": {"access": status}}
+        return {
+            "action": name,
+            "status": "passed",
+            "result": {
+                "access": status,
+                "obstructions": premium_obstructions(session, domain),
+            },
+        }
     payload = dict(action, action=_ALIASES.get(name, name))
     if "lockerless" in payload:
         spec = payload.pop("lockerless")
@@ -277,6 +291,49 @@ def execute_action(
 _PREMIUM = "https://premium.pl"
 _DOMAINS = _PREMIUM + "/domain/list.html"
 _LOGIN = _PREMIUM + "/account/login.html"
+
+
+def premium_obstructions(session: BoundTabSession, domain: str) -> dict:
+    """Check only the DNS view link in this tab, without interacting with the site."""
+    tab = session.curllm_tab
+    if (
+        not tab
+        or session.target_id != tab.target_id
+        or tab.origin != _PREMIUM
+        or session.bound_url != _PREMIUM
+    ):
+        return {}
+    try:
+        tab.check_scope()
+        # The list and DNS views can contain several identical navigation links.
+        # Prefer the exact account row and do not scroll an observation into view.
+        row = (
+            tab._page.locator("tr")
+            .get_by_text(domain, exact=True)
+            .locator("xpath=ancestor::tr[1]")
+        )
+        edit = row.get_by_text("Edit DNS", exact=True).or_(
+            row.get_by_text("Edytuj DNS", exact=True)
+        )
+        if edit.count() == 1:
+            element = edit.element_handle(timeout=1500)
+            try:
+                return tab.obstructions(element=element)
+            finally:
+                element.dispose()
+        return tab.obstructions('a[href*="viewtype=dns"]:text-is("DNS"):visible')
+    except Exception:  # noqa: BLE001 - optional evidence must not repeat a login
+        return {}
+
+
+def _login_blocker(tab) -> str | None:
+    for selector in ("#premiumpllogin", "#premiumplpasswd"):
+        report = tab.obstructions(selector)
+        if report["target"] == "covered":
+            return "cookie_dialog" if report["cookie_dialogs"] else "target_covered"
+        if report["target"] not in ("clear", "offscreen"):
+            return "form_unverified"
+    return None
 
 
 def _premium_entry():
@@ -383,6 +440,8 @@ def premium_access(
         form = _premium_form(page)
         if form is None:
             return "form_unverified"
+        if blocker := _login_blocker(tab):
+            return blocker
         state, entry = _premium_entry()
         if entry is None:
             return state
@@ -402,6 +461,8 @@ def premium_access(
             tab.check_scope()
             if _challenge(page):
                 return "challenge"
+            if blocker := _login_blocker(tab):
+                return blocker
             # One synchronous submission in the original document. Never replay if
             # navigation times out. The driver receives no field values as output.
             with page.expect_navigation(wait_until="domcontentloaded", timeout=10000):

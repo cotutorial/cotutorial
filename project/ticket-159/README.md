@@ -111,3 +111,13 @@ challenge, ambiguous account, changed form or missing domain stops the
 action without retries. Only an exact visible domain on the list proves
 access. This operation does not edit DNS, copy sessions or acknowledge
 a manual step. A private Firefox session closes when the command ends.
+
+## Popup diagnostics
+
+With the matching curllm build, the live preview counts dialogs, cookie
+dialogs, sampled layers and child windows. For a single read-only hit test,
+use `cotutorial twinerd preview --vm default --cdp-port 9333 --tab-url https://example.org --check-target '#save'`.
+The selector should identify a unique element. Machine steps can use the
+`detect_obstructions` action. A completed access check can still report
+a covered DNS link. Covered login fields stop the premium.pl operation
+before a lease request or form submission. No cookie preference is chosen.

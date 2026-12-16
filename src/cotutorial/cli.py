@@ -339,6 +339,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_preview.add_argument("--vm", default="default")
     p_preview.add_argument("--tab-url", required=True, help="Exact origin, optionally with a page path")
     p_preview.add_argument("--cdp-port", type=int, help="Attach curllm to an existing Chromium tab via this local port")
+    p_preview.add_argument("--check-target", metavar="SELECTOR",
+                           help="Report one read-only curllm hit test as JSON and exit")
     p_preview.add_argument("--cdp-target-id", help="Select one Chrome target when several pages match")
     p_preview.add_argument("--open-novnc", action="store_true", help="Also open the local Twinerd desktop viewer")
     p_preview.add_argument("--once", action="store_true", help="Print one terminal frame and disconnect")
@@ -1404,6 +1406,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                  target_id=args.cdp_target_id) as session:
                 if args.open_novnc:
                     open_viewer(session)
+                if args.check_target is not None:
+                    result = session.curllm_tab.run({"action": "detect_obstructions", "selector": args.check_target})
+                    print(json.dumps(result, ensure_ascii=False))
+                    return 0 if result["status"] == "passed" else 1
                 watch_preview(session, once=args.once, refresh=args.refresh)
             return 0
         if args.tw_command == "status":
