@@ -22,6 +22,7 @@ from cotutorial.browser_picker import (
     select_browser_and_tab,
     validate_open_tab_url,
 )
+from cotutorial.execution_metrics import measured
 from cotutorial.models import TutorialStep
 from cotutorial.portal_sync import _redact_obj, _ws_read_frame
 from cotutorial.secret_relay import list_recent_browser_tabs
@@ -980,8 +981,8 @@ def execute_twinerd_step(
         from cotutorial.runner import _declared_step_commands, _execute_step_commands
 
         if _declared_step_commands(step):
-            return _execute_step_commands(
-                step,
+            return measured(
+                "shell", _execute_step_commands, step,
                 global_allowed=tuple(global_allowed),
                 per_step=dict(per_step or {}),
                 command_timeout=command_timeout,
@@ -1003,18 +1004,18 @@ def execute_twinerd_step(
             if session.connector == "curllm":
                 from cotutorial.curllm_bridge import execute_action
 
-                res = execute_action(session, act, lockerless_leaser=lockerless_leaser)
+                res = measured("curllm", execute_action, session, act, lockerless_leaser=lockerless_leaser)
             elif act_name in CDP_ACTION_NAMES:
-                res = execute_cdp_tab_action(
-                    session.ws_url,
+                res = measured(
+                    "cdp", execute_cdp_tab_action, session.ws_url,
                     act,
                     bound_host=session.bound_host,
                     cdp_runner=cdp_runner,
                     lockerless_leaser=lockerless_leaser,
                 )
             elif act_name in KVM_ACTION_NAMES:
-                res = execute_kvm_tab_action(
-                    act,
+                res = measured(
+                    "kvm", execute_kvm_tab_action, act,
                     session=session,
                     mcp_client=mcp_client,
                     kvm_executor=kvm_executor,

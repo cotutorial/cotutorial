@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-163",
+  "summary": "Measure Cotutorial executor latency and prevent duplicate dispatch",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-163/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/execution_metrics.py",
+    "src/cotutorial/task_router.py",
+    "src/cotutorial/twinerd_executor.py",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_execution_metrics.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
