@@ -3,7 +3,7 @@
 - **ID**: ticket-162
 - **Owner**: unresolved:human
 - **Status**: IN_PROGRESS
-- **Workflow state**: EDIT
+- **Workflow state**: PUBLICATION
 - **Created**: 2026-12-16
 
 ## Goal and scope
@@ -20,8 +20,8 @@ The base package keeps its existing dependencies.
 
 ## Acceptance criteria
 
-- [ ] AC-01: Verify the base and optional requirements in built wheel metadata.
-- [ ] AC-02: Resolve the DNS extra and run the offline cutover tests.
+- [x] AC-01: Verify the base and optional requirements in built wheel metadata.
+- [x] AC-02: Resolve the DNS extra and run the offline cutover tests.
 
 ## Tracking boundary
 
@@ -43,3 +43,11 @@ Initial planned-scope estimate; advisory only, not execution or merge approval.
 
 Diagnostics: RADAR-ACCEPTANCE-MISSING, RADAR-BUDGET-EXCEEDED.
 <!-- ticket-radar:end -->
+
+## Verification
+
+Built the Linux CPython 3.13 wheel and installed its DNS and test extras
+offline. Isolated Python confirmed that the base still requires only
+uritime-uribus and the three adapter imports succeed. The local run passed
+14 NL decision tests and all 28 cutover tests from ticket-160 at 36efeae.
+No registrar, DNS or TLS writes were performed.
