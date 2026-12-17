@@ -1,14 +1,18 @@
 """Run receipts for governance consumption — ``cotutorial.run-receipt/v1``.
 
 A receipt records what a run actually proved: the plan digest, every step outcome and
-the probe that produced it. It is **evidence, not approval**: this module deliberately
-emits ``signature: null`` because per-identity signing is not implemented yet, and the
-field says so instead of pretending otherwise.
+the probe that produced it. It is **evidence, not approval**: when no actor identity is
+available the receipt says so (``actor.identity: null``, ``signature: null``), and when
+a PersonAuth session is stored the digest carries an HMAC-SHA256 signature keyed by that
+session token so a later verifier on the same host can tell the receipt apart from one
+somebody edited or scripted to look authorised. A signature never turns evidence into
+approval.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 from datetime import datetime, timezone
@@ -17,16 +21,55 @@ from typing import Any, Dict, Optional
 
 RECEIPT_SCHEMA = "cotutorial.run-receipt/v1"
 ACTOR_ENV = "COTUTORIAL_RECEIPT_ACTOR"
+SIGNATURE_ALG = "hmac-sha256"
 
 
 def _canonical(payload: Dict[str, Any]) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+def _personauth_session() -> Optional[Dict[str, Any]]:
+    """Return stored PersonAuth credentials without contacting the issuer.
+
+    Reading the session is deliberately offline: writing a receipt must not depend on
+    the identity provider being reachable, and an expired or revoked token simply makes
+    the signature unverifiable later rather than failing the run.
+    """
+    try:
+        from cotutorial.auth import DEFAULT_ISSUER, derive_principal, load_credentials
+    except Exception:
+        return None
+    creds = load_credentials()
+    if not creds or not str(creds.get("access_token") or "").strip():
+        return None
+    principal = str(creds.get("principal") or "").strip()
+    if not principal and creds.get("sub"):
+        principal = derive_principal(str(creds.get("issuer") or DEFAULT_ISSUER), str(creds["sub"]))
+    if not principal:
+        return None
+    return {"principal": principal, "access_token": str(creds["access_token"]), "sub": creds.get("sub")}
+
+
+def _resolve_actor(actor: Optional[str]) -> Dict[str, Any]:
+    """Return ``{"identity": ..., "source": ...}`` preferring an explicit actor."""
+    if actor:
+        return {"identity": actor, "source": ACTOR_ENV}
+    declared = os.environ.get(ACTOR_ENV, "").strip()
+    if declared:
+        return {"identity": declared, "source": ACTOR_ENV}
+    session = _personauth_session()
+    if session:
+        return {"identity": session["principal"], "source": "personauth"}
+    return {"identity": None, "source": "unset"}
+
+
 def actor_identity() -> Optional[str]:
-    """Return the declared receipt actor, or None when the run is unauthenticated."""
-    value = os.environ.get(ACTOR_ENV, "").strip()
-    return value or None
+    """Return the declared receipt actor, falling back to the PersonAuth principal."""
+    return _resolve_actor(None)["identity"]
+
+
+def _sign_digest(access_token: str, digest: str) -> str:
+    return hmac.new(access_token.encode("utf-8"), digest.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -> Dict[str, Any]:
@@ -59,6 +102,7 @@ def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -
                 "commands": executed or None,
             }
         )
+    session = _personauth_session()
     receipt = {
         "schema": RECEIPT_SCHEMA,
         "tutorialId": tutorial.id,
@@ -66,12 +110,24 @@ def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -
         "planSha256": run.plan_hash,
         "overallStatus": run.overall_status,
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "actor": {"identity": actor or actor_identity(), "source": ACTOR_ENV if (actor or actor_identity()) else "unset"},
+        "actor": _resolve_actor(actor),
         "steps": steps,
         "signature": None,
-        "signatureNote": "unsigned receipt: evidence only, never approval",
+        "signatureNote": (
+            "signed with the stored PersonAuth session: evidence only, never approval"
+            if session
+            else "unsigned receipt: evidence only, never approval"
+        ),
     }
+    # The digest covers the receipt body with ``signature`` still null, so the unsigned
+    # body is what a verifier hashes; the signature then authenticates that digest.
     receipt["digest"] = "sha256:" + hashlib.sha256(_canonical(receipt)).hexdigest()
+    if session:
+        receipt["signature"] = {
+            "alg": SIGNATURE_ALG,
+            "keyId": session["principal"],
+            "value": _sign_digest(session["access_token"], receipt["digest"]),
+        }
     return receipt
 
 
@@ -80,8 +136,9 @@ def verify_run_receipt(path: str | Path) -> Dict[str, Any]:
 
     `ok` means the body still matches its digest, the schema is the known one, and every step
     entry carries the fields a consumer needs. It never means approval: an unsigned receipt is
-    the expected case, and a receipt that *claims* a signature is reported as unverifiable here
-    rather than believed.
+    the expected case, and a well-formed hmac-sha256 signature is checked against the stored
+    PersonAuth session when one is present — with no matching session it is reported as
+    unverified rather than believed.
     """
     target = Path(path).expanduser()
     report: Dict[str, Any] = {
@@ -91,6 +148,7 @@ def verify_run_receipt(path: str | Path) -> Dict[str, Any]:
         "schemaMatches": False,
         "steps": 0,
         "actor": None,
+        "signature": {"present": False, "alg": None, "keyId": None, "verified": None},
         "errors": [],
         "note": "integrity and structure only; this is never approval",
     }
@@ -109,6 +167,10 @@ def verify_run_receipt(path: str | Path) -> Dict[str, Any]:
         return report
 
     body = {key: value for key, value in doc.items() if key != "digest"}
+    # The digest covers the unsigned body: the emitter blanks ``signature`` before hashing
+    # and the signature then authenticates that digest, so old unsigned receipts still match.
+    if "signature" in body:
+        body["signature"] = None
     declared = str(doc.get("digest") or "")
     recomputed = "sha256:" + hashlib.sha256(_canonical(body)).hexdigest()
     report["declaredDigest"] = declared
@@ -134,8 +196,30 @@ def verify_run_receipt(path: str | Path) -> Dict[str, Any]:
             missing = [key for key in ("id", "actor", "kind", "outcome") if not entry.get(key)]
             if missing:
                 errors.append(f"step {index} missing {', '.join(missing)}")
-    if doc.get("signature") is not None:
-        errors.append("receipt claims a signature; this verifier does not validate signatures")
+    signature = doc.get("signature")
+    if signature is not None:
+        sig_report = report["signature"]
+        sig_report["present"] = True
+        if (
+            not isinstance(signature, dict)
+            or signature.get("alg") != SIGNATURE_ALG
+            or not str(signature.get("value") or "")
+        ):
+            errors.append(
+                "unsupported signature: this verifier only validates hmac-sha256 PersonAuth session signatures"
+            )
+        else:
+            sig_report["alg"] = signature.get("alg")
+            sig_report["keyId"] = signature.get("keyId")
+            session = _personauth_session()
+            if session and session["principal"] == signature.get("keyId"):
+                expected = _sign_digest(session["access_token"], declared)
+                sig_report["verified"] = bool(hmac.compare_digest(expected, str(signature.get("value"))))
+                if not sig_report["verified"]:
+                    errors.append("signature does not match the receipt digest under the stored PersonAuth session")
+            else:
+                sig_report["verified"] = False
+                report["note"] += "; signature present but no matching local PersonAuth session to verify it"
 
     report["ok"] = not errors
     return report

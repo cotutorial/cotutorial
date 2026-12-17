@@ -216,9 +216,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", help="Execute hybrid machine+human tutorial (optionally inside Twinerd VM)")
     p_run.add_argument("target", nargs="?", default="")
     p_run.add_argument("--resume", dest="resume_run_id", help="Resume an existing run id")
-    p_run.add_argument("--human-done", action="store_true", help="Mark pending human boundary step completed")
+    p_run.add_argument("--human-done", action="store_true", help="Mark pending human boundary steps completed; the closed steps are listed on stderr")
     p_run.add_argument("--human-step", dest="human_step", action="append", default=[], metavar="STEP_ID",
-                       help="Acknowledge only the named human boundary step (repeatable)")
+                       help="Acknowledge only the named human boundary step (repeatable); STEP_ID is a plan step id such as step-4-owner-approves-the-adoption")
     p_run.add_argument("--receipt-out", dest="receipt_out", default=None, metavar="PATH",
                        help="Write a cotutorial.run-receipt/v1 evidence file for this run")
     p_run.add_argument("--allow-shell-probes", dest="allow_shell_probes", action="store_true",
@@ -561,9 +561,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg_run.add_argument("target")
     p_reg_run.add_argument("--yes", action="store_true")
     p_reg_run.add_argument("--dry-run", action="store_true")
-    p_reg_run.add_argument("--human-done", action="store_true")
+    p_reg_run.add_argument("--human-done", action="store_true", help="Mark pending human boundary steps completed; the closed steps are listed on stderr")
     p_reg_run.add_argument("--human-step", dest="human_step", action="append", default=[], metavar="STEP_ID",
-                           help="Acknowledge only the named human boundary step (repeatable)")
+                           help="Acknowledge only the named human boundary step (repeatable); STEP_ID is a plan step id such as step-4-owner-approves-the-adoption")
     p_reg_run.add_argument("--receipt-out", dest="receipt_out", default=None, metavar="PATH",
                            help="Write a cotutorial.run-receipt/v1 evidence file for this run")
     p_reg_run.add_argument("--allow-shell-probes", dest="allow_shell_probes", action="store_true",
