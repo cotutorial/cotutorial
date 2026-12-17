@@ -1,0 +1,423 @@
+"""Dynamic workspace repository registry and local ApiFit catalog.
+
+The registry scans configured workspace roots (default ``~/github``) for Git
+repositories, records bounded metadata and ApiFit signals, and publishes a
+local read-only URTLog/ApiFit catalog with built-in FixOS and Hostguard
+operations.  The generated catalog can be used by CoTutorial's NL preview path
+without querying a remote registry service.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+from urllib.error import HTTPError
+
+SCHEMA = "cotutorial.repo-registry/v1"
+CATALOG_SCHEMA = "urtlog.apifit-catalog/v1"
+PREVIEW_SCHEMA = "urtlog.apifit-operation-preview/v1"
+DEFAULT_TTL_SECONDS = 300
+MAX_OPERATIONS = 64
+MAX_READ_CHOICES = 8
+MAX_SCAN_FILES = 800
+MAX_SCAN_BYTES = 512 * 1024
+
+_PRUNED_DIRS = frozenset(
+    {
+        ".git",
+        ".worktrees",
+        ".venv",
+        "venv",
+        "node_modules",
+        "build",
+        "dist",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        "tests",
+        "test",
+        "examples",
+        "scripts",
+        "docs",
+        "target",
+        "vendor",
+        "htmlcov",
+    }
+)
+
+_FIXOS_OPERATIONS = (
+    ("fixos.diagnostics_quick", "proc://fixos/diagnostics/quick", "fixos:read", "Szybka diagnostyka / Quick snapshot"),
+    ("fixos.diagnostics_disk", "proc://fixos/diagnostics/disk", "fixos:read", "Pokaż miejsce na dysku / Show disk usage"),
+    ("fixos.diagnostics_storage", "proc://fixos/diagnostics/storage", "fixos:read", "Pokaż duże pliki / Show large files"),
+    ("fixos.diagnostics_anomalies", "proc://fixos/diagnostics/anomalies", "fixos:read", "Pokaż anomalie hosta / Show host anomalies"),
+)
+
+_HOSTGUARD_OPERATIONS = (
+    ("hostguard.probe_status", "proc://hostguard/probe/status/v1", "hostguard:read", "Status zasobów hosta / Hostguard resource status"),
+    ("hostguard.doctor", "proc://hostguard/doctor/inspect/v1", "hostguard:read", "Sprawdź stan hosta / Hostguard doctor"),
+    ("hostguard.storage_check", "proc://hostguard/storage/check/v1", "hostguard:read", "Pokaż presję dyskową / Hostguard storage status"),
+)
+
+_BUILTINS = (
+    ("semcod/fixos", _FIXOS_OPERATIONS),
+    ("twinerd/hostguard", _HOSTGUARD_OPERATIONS),
+)
+
+
+def default_registry_path() -> Path:
+    explicit = os.environ.get("COTUTORIAL_REPO_REGISTRY", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(cache).expanduser() if cache else Path.home() / ".cache"
+    return base / "cotutorial" / "repo-registry.json"
+
+
+def default_roots() -> list[Path]:
+    raw = os.environ.get("COTUTORIAL_REPO_ROOTS", "").strip()
+    if raw:
+        return [Path(part).expanduser() for part in raw.split(os.pathsep) if part.strip()]
+    return [Path.home() / "github"]
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _now(value: datetime | str | None) -> datetime:
+    if value is None:
+        return datetime.now(timezone.utc)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise ValueError("now requires a timezone")
+        return value.astimezone(timezone.utc)
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("now requires a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _is_git_repo(path: Path) -> bool:
+    return (path / ".git").exists()
+
+
+def _iter_children(parent: Path) -> list[Path]:
+    try:
+        entries = list(parent.iterdir())
+    except OSError:
+        return []
+    return sorted(
+        (
+            entry
+            for entry in entries
+            if entry.is_dir() and not entry.name.startswith(".") and entry.name not in _PRUNED_DIRS
+        ),
+        key=lambda item: item.name,
+    )
+
+
+def _discover_repositories(roots: Sequence[str | Path]) -> list[tuple[str, Path]]:
+    found: dict[Path, str] = {}
+    for raw_root in roots:
+        root = Path(raw_root).expanduser()
+        if not root.is_dir():
+            continue
+        if _is_git_repo(root):
+            found.setdefault(root.resolve(), root.name)
+            continue
+        for org in _iter_children(root):
+            if _is_git_repo(org):
+                name = org.name if root.name == "github" else f"{root.name}/{org.name}"
+                found.setdefault(org.resolve(), name)
+                continue
+            for repo in _iter_children(org):
+                if _is_git_repo(repo):
+                    found.setdefault(repo.resolve(), f"{org.name}/{repo.name}")
+    return sorted(((name, path) for path, name in found.items()), key=lambda item: item[0])
+
+
+def _git_revision(path: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is not None and result.returncode == 0 and result.stdout.strip():
+        return result.stdout.strip()
+    git_marker = path / ".git"
+    gitdir = git_marker
+    try:
+        if git_marker.is_file():
+            text = git_marker.read_text(encoding="utf-8", errors="replace").strip()
+            if not text.startswith("gitdir:"):
+                return None
+            candidate = Path(text.split(":", 1)[1].strip())
+            gitdir = candidate if candidate.is_absolute() else (path / candidate)
+        head = (gitdir / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not head.startswith("ref:"):
+        return head or None
+    ref = head.split(":", 1)[1].strip()
+    try:
+        value = (gitdir / ref).read_text(encoding="utf-8", errors="replace").strip()
+        if value:
+            return value
+    except OSError:
+        pass
+    try:
+        for line in (gitdir / "packed-refs").read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == ref:
+                return parts[0]
+    except OSError:
+        pass
+    return None
+
+
+def _detect_python(path: Path) -> bool:
+    return (
+        (path / "pyproject.toml").is_file()
+        or (path / "setup.py").is_file()
+        or (path / "src").is_dir()
+        or (path / "requirements.txt").is_file()
+    )
+
+
+def _detect_apifit(path: Path) -> str | None:
+    pyproject = path / "pyproject.toml"
+    try:
+        if pyproject.is_file() and pyproject.stat().st_size <= MAX_SCAN_BYTES:
+            if "apifit" in pyproject.read_text(encoding="utf-8", errors="replace").casefold():
+                return "pyproject.toml"
+    except OSError:
+        pass
+    scanned = 0
+    for current, dirs, files in os.walk(path):
+        dirs[:] = sorted(name for name in dirs if name not in _PRUNED_DIRS and not name.startswith("."))
+        for filename in sorted(files):
+            if not filename.endswith(".py"):
+                continue
+            file_path = Path(current) / filename
+            scanned += 1
+            if scanned > MAX_SCAN_FILES:
+                return None
+            try:
+                if file_path.stat().st_size > MAX_SCAN_BYTES:
+                    continue
+                if b"apifit" in file_path.read_bytes().lower():
+                    return file_path.relative_to(path).as_posix()
+            except OSError:
+                continue
+    return None
+
+
+def _operation(owner: str, uri: str, permission: str) -> dict[str, Any]:
+    return {
+        "id": f"{owner}:{uri}",
+        "uri": uri,
+        "owner": owner,
+        "version": "1.0",
+        "effects": ["read"],
+        "requiredPermissions": [permission],
+        "executorState": "available",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "outputSchema": {"type": "string"},
+    }
+
+
+def _seal_catalog(catalog: Mapping[str, Any]) -> str:
+    body = {key: value for key, value in catalog.items() if key != "catalogDigest"}
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _catalog_revision(operations: Sequence[Mapping[str, Any]]) -> str:
+    encoded = json.dumps(list(operations), sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _matches_owner(name: str, path: Path, owner: str) -> bool:
+    if name == owner or name.endswith("/" + owner):
+        return True
+    parts = path.parts
+    owner_parts = tuple(owner.split("/"))
+    return len(parts) >= len(owner_parts) and parts[-len(owner_parts):] == owner_parts
+
+
+def build_repo_registry(
+    roots: Sequence[str | Path] | None = None,
+    *,
+    now: datetime | str | None = None,
+    ttl_seconds: int = DEFAULT_TTL_SECONDS,
+) -> dict[str, Any]:
+    """Scan configured roots and build a local repository/ApiFit registry."""
+    if type(ttl_seconds) is not int or not 0 <= ttl_seconds <= 300:
+        raise ValueError("ttl_seconds must be between 0 and 300")
+    moment = _now(now)
+    selected_roots = [Path(root).expanduser() for root in (roots or default_roots())]
+    repositories: list[dict[str, Any]] = []
+    operations: list[dict[str, Any]] = []
+    labels: dict[str, str] = {}
+    discovered = _discover_repositories(selected_roots)
+    for name, path in discovered:
+        apifit = _detect_apifit(path)
+        entry = {
+            "name": name,
+            "path": str(path),
+            "revision": _git_revision(path),
+            "python": _detect_python(path),
+            "apifit": apifit,
+            "operations": [],
+        }
+        for owner, builtin_ops in _BUILTINS:
+            if not _matches_owner(name, path, owner):
+                continue
+            for _operation_id, uri, permission, label in builtin_ops:
+                operation = _operation(owner, uri, permission)
+                entry["operations"].append(operation["id"])
+                operations.append(operation)
+                labels[operation["id"]] = label
+        repositories.append(entry)
+    if len(operations) > MAX_OPERATIONS:
+        raise ValueError("too many operations for ApiFit catalog")
+    catalog: dict[str, Any] = {
+        "schema": CATALOG_SCHEMA,
+        "revision": _catalog_revision(operations),
+        "expiresAt": _iso(moment + timedelta(seconds=ttl_seconds)),
+        "ttlSeconds": ttl_seconds,
+        "operations": operations,
+        "executionAllowed": False,
+    }
+    catalog["catalogDigest"] = _seal_catalog(catalog)
+    return {
+        "schema": SCHEMA,
+        "generatedAt": _iso(moment),
+        "roots": [str(root) for root in selected_roots],
+        "repositories": repositories,
+        "operationLabels": labels,
+        "apiFitCatalog": catalog,
+    }
+
+
+def refresh_repo_registry(
+    registry: Mapping[str, Any],
+    *,
+    now: datetime | str | None = None,
+    ttl_seconds: int | None = None,
+) -> dict[str, Any]:
+    """Return a copy with refreshed ApiFit catalog expiry and digest."""
+    if not isinstance(registry, Mapping) or registry.get("schema") != SCHEMA:
+        raise ValueError("invalid repo registry schema")
+    catalog = registry.get("apiFitCatalog")
+    if not isinstance(catalog, Mapping) or catalog.get("schema") != CATALOG_SCHEMA:
+        raise ValueError("invalid ApiFit catalog")
+    ttl = catalog.get("ttlSeconds", DEFAULT_TTL_SECONDS) if ttl_seconds is None else ttl_seconds
+    if type(ttl) is not int or not 0 <= ttl <= 300:
+        raise ValueError("ttl_seconds must be between 0 and 300")
+    moment = _now(now)
+    updated = copy.deepcopy(dict(registry))
+    refreshed = updated["apiFitCatalog"]
+    refreshed.pop("catalogDigest", None)
+    refreshed["ttlSeconds"] = ttl
+    refreshed["expiresAt"] = _iso(moment + timedelta(seconds=ttl))
+    refreshed["executionAllowed"] = False
+    refreshed["catalogDigest"] = _seal_catalog(refreshed)
+    return updated
+
+
+def write_repo_registry(registry: Mapping[str, Any], output: str | Path) -> Path:
+    path = Path(output).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(registry, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def load_repo_registry(path: str | Path, *, refresh: bool = True) -> dict[str, Any]:
+    raw = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:
+        raise ValueError("invalid repo registry schema")
+    return refresh_repo_registry(raw) if refresh else raw
+
+
+class LocalCatalogReader:
+    """Serve an offline registry snapshot with ApiFit preview confirmation."""
+
+    def __init__(self, registry: Mapping[str, Any]):
+        if not isinstance(registry, Mapping) or registry.get("schema") != SCHEMA:
+            raise ValueError("invalid repo registry schema")
+        snapshot = registry.get("apiFitCatalog")
+        if not isinstance(snapshot, Mapping) or snapshot.get("schema") != CATALOG_SCHEMA:
+            raise ValueError("invalid ApiFit catalog")
+        self._snapshot = copy.deepcopy(dict(snapshot))
+
+    def __call__(self, endpoint: str, query: Mapping[str, str]) -> dict[str, Any]:
+        if endpoint == "/v1/poa/registry":
+            if query.get("view") != "apifit":
+                raise ValueError("invalid_view")
+            return copy.deepcopy(self._snapshot)
+        if endpoint == "/v1/poa/preview":
+            if query.get("catalog_digest") != self._snapshot.get("catalogDigest"):
+                raise HTTPError(endpoint, 409, "catalog_changed", None, None)
+            operation_id = query.get("operation_id")
+            uri = query.get("uri")
+            operation = next(
+                (
+                    row
+                    for row in self._snapshot.get("operations", [])
+                    if row.get("id") == operation_id and row.get("uri") == uri
+                ),
+                None,
+            )
+            if operation is None:
+                raise HTTPError(endpoint, 409, "catalog_changed", None, None)
+            return {
+                "schema": PREVIEW_SCHEMA,
+                "catalogDigest": self._snapshot["catalogDigest"],
+                "revision": self._snapshot["revision"],
+                "expiresAt": self._snapshot["expiresAt"],
+                "operation": copy.deepcopy(operation),
+                "executed": False,
+                "executionAllowed": False,
+            }
+        raise ValueError("unknown_endpoint")
+
+
+def build_diagnostic_catalog(registry: Mapping[str, Any], arguments: Mapping[str, Any] | None = None):
+    """Build a CoTutorial DiagnosticCatalog backed by one local registry."""
+    from cotutorial.diagnostic_catalog import DiagnosticCatalog
+
+    reader = LocalCatalogReader(registry)
+    snapshot = registry["apiFitCatalog"]
+    labels = registry.get("operationLabels")
+    labels = labels if isinstance(labels, Mapping) else {}
+    operations: dict[str, str] = {}
+    for operation in snapshot.get("operations", []):
+        operation_id = str(operation.get("id") or "")
+        if not operation_id or operation_id in operations:
+            continue
+        if len(operations) >= MAX_READ_CHOICES:
+            break
+        label = str(labels.get(operation_id) or operation.get("uri") or "").strip()
+        if not label:
+            label = operation_id
+        operations[operation_id] = label[:256]
+    if not operations:
+        raise ValueError("empty_catalog")
+    return DiagnosticCatalog(
+        read=reader,
+        operations=operations,
+        arguments=dict(arguments or {}),
+    )

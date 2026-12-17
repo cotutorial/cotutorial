@@ -1,0 +1,258 @@
+"""Dynamic workspace registry and FixOS/Hostguard NL catalog integration."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError
+
+import pytest
+
+from cotutorial.ask import plan
+from cotutorial.repo_registry import (
+    CATALOG_SCHEMA,
+    SCHEMA,
+    LocalCatalogReader,
+    build_diagnostic_catalog,
+    build_repo_registry,
+    load_repo_registry,
+    refresh_repo_registry,
+    write_repo_registry,
+)
+
+FIXOS_DISK_ID = "semcod/fixos:proc://fixos/diagnostics/disk"
+FIXOS_DISK_URI = "proc://fixos/diagnostics/disk"
+HOSTGUARD_STATUS_ID = "twinerd/hostguard:proc://hostguard/probe/status/v1"
+HOSTGUARD_STATUS_URI = "proc://hostguard/probe/status/v1"
+
+
+def _repo(root, relative: str, *, revision: str, pyproject: bool = False, apifit: str | None = None):
+    path = root / relative
+    (path / ".git").mkdir(parents=True)
+    (path / ".git" / "HEAD").write_text(revision + "\n", encoding="utf-8")
+    if pyproject:
+        (path / "pyproject.toml").write_text("[project]\nname = 'demo'\n", encoding="utf-8")
+    if apifit is not None:
+        target = path / apifit
+        target.parent.mkdir(parents=True)
+        target.write_text("from apifit import ask\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    root = tmp_path / "workspace"
+    _repo(
+        root,
+        "semcod/fixos",
+        revision="1" * 40,
+        pyproject=True,
+        apifit="fixos/cli/ask_profile.py",
+    )
+    _repo(
+        root,
+        "semcod/diagit",
+        revision="2" * 40,
+        pyproject=True,
+        apifit="src/diagit/ask.py",
+    )
+    _repo(root, "twinerd/hostguard", revision="3" * 40, pyproject=True)
+    _repo(root, "uritime/urtlog", revision="4" * 40)
+    return root
+
+
+def _model_reply(req, chosen: str, model: str = "d1:2b"):
+    criteria = req["questions"]["operation"]["criteria"]
+    others = [key for key in criteria if key not in {chosen, "reject"}]
+    share = 0.05 / len(others) if others else 0.0
+    scores = {key: (0.9 if key == chosen else 0.05 if key == "reject" else share) for key in criteria}
+    return {
+        "model": model,
+        "answers": {
+            "operation": {
+                "type": "choice",
+                "choice": chosen,
+                "confidence": scores[chosen],
+                "probabilities": scores,
+            }
+        },
+    }
+
+
+def test_registry_discovers_repositories_and_seals_valid_apifit_catalog(workspace):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    registry = build_repo_registry([workspace], now=now, ttl_seconds=60)
+    assert registry["schema"] == SCHEMA
+    assert registry["roots"] == [str(workspace)]
+    by_name = {entry["name"]: entry for entry in registry["repositories"]}
+    assert set(by_name) == {
+        "semcod/diagit",
+        "semcod/fixos",
+        "twinerd/hostguard",
+        "uritime/urtlog",
+    }
+    assert by_name["semcod/fixos"]["revision"] == "1" * 40
+    assert by_name["semcod/fixos"]["python"] is True
+    assert by_name["semcod/fixos"]["apifit"] == "fixos/cli/ask_profile.py"
+    assert by_name["semcod/diagit"]["apifit"] == "src/diagit/ask.py"
+    assert by_name["twinerd/hostguard"]["apifit"] is None
+    assert by_name["uritime/urtlog"]["python"] is False
+    assert len(by_name["semcod/fixos"]["operations"]) == 4
+    assert len(by_name["twinerd/hostguard"]["operations"]) == 3
+
+    catalog = registry["apiFitCatalog"]
+    assert catalog["schema"] == CATALOG_SCHEMA
+    assert catalog["ttlSeconds"] == 60
+    assert catalog["expiresAt"].endswith("+00:00")
+    assert catalog["executionAllowed"] is False
+    assert catalog["revision"].startswith("sha256:")
+    assert len(catalog["operations"]) == 7
+    assert all(row["effects"] == ["read"] for row in catalog["operations"])
+    assert FIXOS_DISK_ID in registry["operationLabels"]
+    assert HOSTGUARD_STATUS_ID in registry["operationLabels"]
+    assert apifit_uribus.catalog_snapshot(catalog) == catalog
+
+
+def test_local_reader_refresh_and_digest_binding(workspace):
+    old_now = datetime.now(timezone.utc) - timedelta(hours=1)
+    registry = build_repo_registry([workspace], now=old_now, ttl_seconds=60)
+    reader = LocalCatalogReader(registry)
+    snapshot = reader("/v1/poa/registry", {"view": "apifit"})
+    assert snapshot == registry["apiFitCatalog"]
+    operation = next(
+        row for row in snapshot["operations"] if row["id"] == FIXOS_DISK_ID
+    )
+    preview = reader(
+        "/v1/poa/preview",
+        {
+            "uri": FIXOS_DISK_URI,
+            "operation_id": FIXOS_DISK_ID,
+            "catalog_digest": snapshot["catalogDigest"],
+        },
+    )
+    assert preview["schema"] == "urtlog.apifit-operation-preview/v1"
+    assert preview["operation"] == operation
+    assert preview["executed"] is False
+    assert preview["executionAllowed"] is False
+    with pytest.raises(HTTPError) as refused:
+        reader(
+            "/v1/poa/preview",
+            {
+                "uri": FIXOS_DISK_URI,
+                "operation_id": FIXOS_DISK_ID,
+                "catalog_digest": "sha256:" + "0" * 64,
+            },
+        )
+    assert refused.value.code == 409
+    with pytest.raises(ValueError):
+        reader("/v1/poa/registry", {"view": "wrong"})
+
+    refreshed = refresh_repo_registry(registry)
+    assert refreshed["apiFitCatalog"]["catalogDigest"] != registry["apiFitCatalog"]["catalogDigest"]
+    pytest.importorskip("apifit.uribus").catalog_snapshot(refreshed["apiFitCatalog"])
+
+
+def test_write_load_roundtrip_refreshes_expired_snapshot(workspace, tmp_path):
+    old_now = datetime.now(timezone.utc) - timedelta(hours=1)
+    registry = build_repo_registry([workspace], now=old_now, ttl_seconds=60)
+    path = write_repo_registry(registry, tmp_path / "registry.json")
+    stored = load_repo_registry(path, refresh=False)
+    assert stored["repositories"] == registry["repositories"]
+    refreshed = load_repo_registry(path, refresh=True)
+    assert refreshed["apiFitCatalog"]["expiresAt"] != stored["apiFitCatalog"]["expiresAt"]
+    pytest.importorskip("apifit.uribus").catalog_snapshot(refreshed["apiFitCatalog"])
+
+
+@pytest.mark.parametrize(
+    ("query", "operation_id", "uri"),
+    [
+        ("pokaż miejsce na dysku", FIXOS_DISK_ID, FIXOS_DISK_URI),
+        ("Sprawdź stan hosta", HOSTGUARD_STATUS_ID, HOSTGUARD_STATUS_URI),
+    ],
+)
+def test_ask_routes_fixos_and_hostguard_through_dynamic_catalog(
+    workspace, monkeypatch, query, operation_id, uri
+):
+    chooser = pytest.importorskip("apifit.read_choice")
+    registry = build_repo_registry([workspace])
+    catalog = build_diagnostic_catalog(registry)
+    monkeypatch.setattr(
+        chooser, "_request", lambda req: _model_reply(req, operation_id)
+    )
+    result = plan(query, catalog=catalog)
+    assert result["state"] == "plan"
+    assert result["selected_uri"] == uri
+    assert result["decision_source"] == "diagnostic-catalog"
+    assert result["execution_allowed"] is False
+    assert result["catalog_preview"]["request"]["uri"] == uri
+    assert result["catalog_preview"]["executed"] is False
+    assert result["catalog_preview"]["executionAllowed"] is False
+
+
+def test_cli_repo_registry_and_ask_registry(workspace, tmp_path, monkeypatch, capsys):
+    chooser = pytest.importorskip("apifit.read_choice")
+    from cotutorial.cli import main
+
+    output = tmp_path / "registry.json"
+    assert (
+        main(
+            [
+                "repo-registry",
+                "--root",
+                str(workspace),
+                "--output",
+                str(output),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["schema"] == "cotutorial.repo-registry-result/v1"
+    assert summary["repositories"] == 4
+    assert summary["operations"] == 7
+    assert output.is_file()
+
+    monkeypatch.setattr(
+        chooser, "_request", lambda req: _model_reply(req, HOSTGUARD_STATUS_ID)
+    )
+    assert (
+        main(
+            [
+                "ask",
+                "Sprawdź stan hosta",
+                "--registry",
+                str(output),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["state"] == "plan"
+    assert payload["selected_uri"] == HOSTGUARD_STATUS_URI
+    assert payload["execution_allowed"] is False
+    assert payload["catalog_preview"]["request"]["plan_only"] is True
+
+    monkeypatch.setattr(
+        chooser, "_request", lambda req: _model_reply(req, FIXOS_DISK_ID)
+    )
+    assert (
+        main(
+            [
+                "decide",
+                "pokaż miejsce na dysku",
+                "--offline",
+                "--registry",
+                str(output),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    decided = json.loads(capsys.readouterr().out)
+    assert decided["decision_source"] == "diagnostic-catalog"
+    assert decided["selected_uri"] == FIXOS_DISK_URI
+    assert decided["executed"] is False
+    assert decided["execution_allowed"] is False

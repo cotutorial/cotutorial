@@ -35,8 +35,8 @@ def plan(query: str, *, catalog: DiagnosticCatalog | None = None) -> dict:
     }
 
 
-def run_cli(query: str, *, plan_only: bool) -> dict:
-    result = plan(query)
+def run_cli(query: str, *, plan_only: bool, catalog: DiagnosticCatalog | None = None) -> dict:
+    result = plan(query, catalog=catalog)
     if (plan_only or result["state"] != "plan" or result.get("template_id") not in (TEMPLATE, LOCAL_TEMPLATE)
             or result.get("slots", {}).get("host") != HOST):
         return result
