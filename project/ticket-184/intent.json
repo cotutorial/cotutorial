@@ -1,0 +1,95 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-184",
+  "summary": "feat(registry): generate dynamic workspace ApiFit registry and wire fixos/hostguard NL",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-184/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/ask.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "6c6d9c56a74a40e524c0095bef0e755c713ee74a",
+    "targetBranch": "main",
+    "outcome": "CoTutorial can scan configured workspace roots (default ~/github) into a dynamic repository registry with a local ApiFit catalog that includes FixOS and Hostguard read operations, then route cotutorial ask/decide NL previews through that catalog via --registry without executing operations.",
+    "nonGoals": [
+      "Executing discovered operations or changing operation execution permissions.",
+      "Replacing the remote URTLog catalog reader or changing existing legacy ask behavior when --registry is absent.",
+      "Scanning the full contents of every repository beyond bounded metadata and ApiFit signal discovery."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 45,
+    "budgets": {
+      "maxImplementationFiles": 4,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 2,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add a stdlib repo_registry module that discovers Git repositories under configured roots, detects bounded Python/ApiFit signals, emits deterministic read-only FixOS and Hostguard operations in a sealed urtlog.apifit-catalog/v1 snapshot with labels, provides a local /v1/poa registry/preview reader for DiagnosticCatalog, and expose repo-registry plus ask/decide --registry in the CLI.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "src/cotutorial/ask.py",
+            "src/cotutorial/cli.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "CLI repo-registry and ask/decide --registry options."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; remove repo_registry module, CLI options and tests, restoring existing legacy ask/decide behavior."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "Generated registry discovers all configured Git repositories, records revisions and ApiFit signals, and seals a valid urtlog.apifit-catalog/v1 snapshot with FixOS and Hostguard read operations."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "The local catalog reader serves registry/preview responses, refreshes expired snapshots, and rejects changed catalog digests."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "CLI repo-registry writes the registry and ask/decide --registry selects a FixOS or Hostguard read operation through ApiFit with execution_allowed=false."
+      }
+    ]
+  }
+}

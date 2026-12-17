@@ -523,13 +523,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ask = sub.add_parser("ask", help="Match a PL/EN request to a tutorial template or API operation")
     p_ask.add_argument("query")
     p_ask.add_argument("--plan", action="store_true", help="Preview only. Skip package inspection, DNS, HTTP and vault calls.")
+    p_ask.add_argument("--registry", metavar="PATH", help="Local repo/ApiFit registry JSON for catalog-routed NL preview.")
     p_ask.add_argument("--json", action="store_true")
 
     p_dec = sub.add_parser("decide", help="Run System One single-pass URI decision with Policy-DSL constraints (NUL-019/020)")
     p_dec.add_argument("query")
     p_dec.add_argument("--autonomy", choices=("suggest", "confirm", "auto"), default="confirm")
     p_dec.add_argument("--offline", action="store_true")
+    p_dec.add_argument("--registry", metavar="PATH", help="Local repo/ApiFit registry JSON for catalog-routed NL preview.")
     p_dec.add_argument("--json", action="store_true")
+
+    p_repo_reg = sub.add_parser("repo-registry", help="Generate a dynamic workspace ApiFit registry from Git repositories")
+    p_repo_reg.add_argument("--root", action="append", default=None, metavar="DIR", help="Workspace root to scan (repeatable; default ~/github)")
+    p_repo_reg.add_argument("--output", default=None, metavar="PATH", help="Registry JSON output path (default XDG cache)")
+    p_repo_reg.add_argument("--ttl-seconds", type=int, default=300, help="ApiFit catalog TTL in seconds (0-300)")
+    p_repo_reg.add_argument("--json", action="store_true")
 
     p_receipt = sub.add_parser("receipt", help="Inspect a cotutorial.run-receipt/v1 evidence file")
     receipt_sub = p_receipt.add_subparsers(dest="receipt_command", required=True)
@@ -814,6 +822,8 @@ def _run_with_browser(args: argparse.Namespace, target: str, **kwargs: Any) -> A
 def _ask_cutover(args: argparse.Namespace) -> int | None:
     """Keep ambiguous registrar prompts out of generic URI ranking."""
 
+    if getattr(args, "registry", None):
+        return None
     from cotutorial.curllm_bridge import cutover_request, run_cutover
 
     request = cutover_request(args.query)
@@ -1913,7 +1923,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.command == "ask":
         from cotutorial.ask import run_cli
 
-        out = run_cli(args.query, plan_only=args.plan)
+        catalog = None
+        if args.registry:
+            try:
+                from cotutorial.repo_registry import build_diagnostic_catalog, load_repo_registry
+
+                catalog = build_diagnostic_catalog(load_repo_registry(args.registry))
+            except (OSError, ValueError, KeyError) as exc:
+                if args.json:
+                    print(json.dumps({"error": "invalid_registry", "detail": str(exc)}, ensure_ascii=False))
+                else:
+                    print(f"Nie można wczytać rejestru: {exc}")
+                return 2
+        out = run_cli(args.query, plan_only=args.plan, catalog=catalog)
         if args.json:
             print(json.dumps(out, indent=2, ensure_ascii=False))
         elif "observation" in out:
@@ -1943,7 +1965,24 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.command == "decide":
         from cotutorial.decision import decide_action_uri
 
-        decision = decide_action_uri(args.query, autonomy_mode=args.autonomy, use_remote=not args.offline)
+        catalog = None
+        if args.registry:
+            try:
+                from cotutorial.repo_registry import build_diagnostic_catalog, load_repo_registry
+
+                catalog = build_diagnostic_catalog(load_repo_registry(args.registry))
+            except (OSError, ValueError, KeyError) as exc:
+                if args.json:
+                    print(json.dumps({"error": "invalid_registry", "detail": str(exc)}, ensure_ascii=False))
+                else:
+                    print(f"Nie można wczytać rejestru: {exc}")
+                return 2
+        decision = decide_action_uri(
+            args.query,
+            autonomy_mode=args.autonomy,
+            use_remote=not args.offline,
+            catalog=catalog,
+        )
         if args.json:
             print(json.dumps(decision, indent=2, ensure_ascii=False))
         else:
@@ -1952,7 +1991,40 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 f"risk={decision['risk_score']} allowed={decision['execution_allowed']} "
                 f"constraint={decision['blocked_by_constraint'] or 'none'}"
             )
-        return 0 if decision["execution_allowed"] else 2
+        return 0 if (
+            decision["execution_allowed"]
+            or (decision.get("decision_source") == "diagnostic-catalog" and decision.get("state") == "plan")
+        ) else 2
+
+    if args.command == "repo-registry":
+        from cotutorial.repo_registry import build_repo_registry, default_registry_path, write_repo_registry
+
+        output = Path(args.output) if args.output else default_registry_path()
+        try:
+            registry = build_repo_registry(roots=args.root, ttl_seconds=args.ttl_seconds)
+            path = write_repo_registry(registry, output)
+        except (OSError, ValueError) as exc:
+            if args.json:
+                print(json.dumps({"error": "registry_failed", "detail": str(exc)}, ensure_ascii=False))
+            else:
+                print(f"Nie można wygenerować rejestru: {exc}")
+            return 2
+        summary = {
+            "schema": "cotutorial.repo-registry-result/v1",
+            "path": str(path),
+            "generatedAt": registry["generatedAt"],
+            "repositories": len(registry["repositories"]),
+            "operations": len(registry["apiFitCatalog"]["operations"]),
+            "ttlSeconds": registry["apiFitCatalog"]["ttlSeconds"],
+        }
+        if args.json:
+            print(json.dumps(summary, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Repo registry: {summary['repositories']} repositories, "
+                f"{summary['operations']} ApiFit operations -> {path}"
+            )
+        return 0
 
     if args.command == "from-oql":
         src_path = Path(args.oql_file)
