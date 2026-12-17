@@ -426,6 +426,92 @@ def _discover_poa_operations(path: Path, owner: str) -> list[tuple[dict[str, Any
     return discovered
 
 
+def _discover_json_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
+    service = _service_name(owner)
+    discovered: list[tuple[dict[str, Any], str]] = []
+    seen: set[str] = set()
+    seen_files = 0
+    for current, dirs, files in os.walk(path):
+        dirs[:] = sorted(name for name in dirs if name not in _PRUNED_DIRS and not name.startswith("."))
+        for filename in sorted(files):
+            if filename != "api-registry.json" and not filename.endswith(".api-registry.json"):
+                continue
+            seen_files += 1
+            if seen_files > MAX_SCAN_FILES:
+                return discovered
+            file_path = Path(current) / filename
+            try:
+                if file_path.stat().st_size > MAX_SCAN_BYTES:
+                    continue
+                data = json.loads(file_path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, Mapping) or data.get("schema") != "wellmanifest.api-registry/v1":
+                continue
+            endpoints = data.get("endpoints")
+            if not isinstance(endpoints, list):
+                continue
+            for endpoint in endpoints:
+                if not isinstance(endpoint, Mapping) or endpoint.get("readOnly") is not True:
+                    continue
+                if endpoint.get("requiresConfirmation") is True:
+                    continue
+                effects = endpoint.get("effects")
+                if effects is not None and (
+                    not isinstance(effects, list)
+                    or any(effect not in {"read", "pure"} for effect in effects)
+                ):
+                    continue
+                uri = _normalize_process_uri(
+                    str(
+                        endpoint.get("uri")
+                        or endpoint.get("process_uri")
+                        or endpoint.get("urn")
+                        or ""
+                    )
+                )
+                if not (uri.startswith("proc://") or uri.startswith("urn:")) or uri in seen:
+                    continue
+                pl = ""
+                en = ""
+                for intent in endpoint.get("nlIntents") or []:
+                    if not isinstance(intent, Mapping):
+                        continue
+                    phrases = intent.get("phrases")
+                    if not (isinstance(phrases, list) and phrases and isinstance(phrases[0], str)):
+                        continue
+                    if intent.get("lang") == "pl" and not pl:
+                        pl = phrases[0]
+                    elif intent.get("lang") == "en" and not en:
+                        en = phrases[0]
+                record: dict[str, Any] = {
+                    "title": endpoint.get("title") or endpoint.get("id") or uri,
+                }
+                if pl:
+                    record["pl"] = pl
+                if en:
+                    record["en"] = en
+                seen.add(uri)
+                operation = _operation(owner, uri, f"{service}:read")
+                discovered.append((operation, _manifest_label(owner, record, uri)))
+    return discovered
+
+
+def _discover_repo_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
+    discovered: list[tuple[dict[str, Any], str]] = []
+    seen: set[str] = set()
+    for operation, label in (
+        *_discover_poa_operations(path, owner),
+        *_discover_json_operations(path, owner),
+    ):
+        uri = str(operation.get("uri") or "")
+        if uri in seen:
+            continue
+        seen.add(uri)
+        discovered.append((operation, label))
+    return discovered
+
+
 def build_repo_registry(
     roots: Sequence[str | Path] | None = None,
     *,
@@ -456,7 +542,7 @@ def build_repo_registry(
             None,
         )
         if builtin_owner is not None:
-            rows = _discover_poa_operations(path, builtin_owner)
+            rows = _discover_repo_operations(path, builtin_owner)
             if not rows:
                 builtin_ops = next(ops for owner, ops in _BUILTINS if owner == builtin_owner)
                 rows = [
@@ -467,7 +553,7 @@ def build_repo_registry(
                     for _operation_id, uri, permission, label in builtin_ops
                 ]
         else:
-            rows = _discover_poa_operations(path, name)
+            rows = _discover_repo_operations(path, name)
         for operation, label in rows:
             entry["operations"].append(operation["id"])
             operations.append(operation)
