@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-196",
+  "summary": "feat(ask): use COTUTORIAL_REPO_REGISTRY for CLI ask when no registry flag",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-196/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/ask.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "994381700e637db3c2176190366a0e03a9af2b9b",
+    "targetBranch": "main",
+    "outcome": "cotutorial ask CLI uses the local registry named by COTUTORIAL_REPO_REGISTRY when no explicit catalog is supplied, and returns a blocked invalid_repo_registry result with exit code 2 for an invalid registry instead of falling back to legacy routing.",
+    "nonGoals": [
+      "Changing ask behavior when COTUTORIAL_REPO_REGISTRY is unset.",
+      "Changing the --registry explicit option or decide CLI behavior.",
+      "Adding mutation or execution authority to the catalog preview."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Resolve diagnostic_catalog_from_env in ask.run_cli when catalog is None, mapping invalid registry errors to a blocked result with invalid_repo_registry, and test both valid CLI routing and invalid fail-closed behavior.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/ask.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; ask.run_cli again ignores COTUTORIAL_REPO_REGISTRY and uses only an explicit catalog."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "cotutorial ask without --registry routes through COTUTORIAL_REPO_REGISTRY and selects Hostguard with execution disabled."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "An invalid environment registry returns exit code 2 and blocked_by_constraint invalid_repo_registry."
+      }
+    ]
+  }
+}

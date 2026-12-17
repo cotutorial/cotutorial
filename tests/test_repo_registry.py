@@ -345,6 +345,39 @@ def test_mcp_stdio_loads_registry_from_environment(
     assert payload["catalog_preview"]["request"]["plan_only"] is True
 
 
+def test_cli_ask_uses_environment_registry_without_flag(
+    workspace, tmp_path, monkeypatch, capsys
+):
+    chooser = pytest.importorskip("apifit.read_choice")
+    from cotutorial.cli import main
+
+    registry = build_repo_registry([workspace])
+    path = write_repo_registry(registry, tmp_path / "registry.json")
+    monkeypatch.setenv("COTUTORIAL_REPO_REGISTRY", str(path))
+    monkeypatch.setattr(
+        chooser, "_request", lambda req: _model_reply(req, HOSTGUARD_STATUS_ID)
+    )
+    assert main(["ask", "Sprawdź stan hosta", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["state"] == "plan"
+    assert payload["selected_uri"] == HOSTGUARD_STATUS_URI
+    assert payload["decision_source"] == "diagnostic-catalog"
+    assert payload["execution_allowed"] is False
+
+
+def test_cli_ask_fails_closed_on_invalid_environment_registry(
+    tmp_path, monkeypatch, capsys
+):
+    from cotutorial.cli import main
+
+    monkeypatch.setenv("COTUTORIAL_REPO_REGISTRY", str(tmp_path / "missing.json"))
+    assert main(["ask", "pokaż miejsce na dysku", "--json"]) == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["state"] == "blocked"
+    assert payload["blocked_by_constraint"] == "invalid_repo_registry"
+    assert payload["execution_allowed"] is False
+
+
 def test_mcp_stdio_rejects_invalid_registry_environment(tmp_path, monkeypatch):
     from cotutorial.mcp_server import serve_mcp_stdio
 
