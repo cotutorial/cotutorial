@@ -1,0 +1,89 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-206",
+  "summary": "Use monitor records in the diagnostic flow acceptance",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-206/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+    "docs/README.md",
+    "docs/benchmarks/diagnostic_flow.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "b4ad2bf6091cb32061c9608ca517b0a5f5175296",
+    "targetBranch": "main",
+    "outcome": "Accept the diagnostic path with records from the real monitors",
+    "nonGoals": [
+      "Deployment."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "The script detects whether the monitors emit records and builds them only for older revisions.",
+      "components": [
+        {
+          "name": "flow-acceptance",
+          "paths": [
+            "docs/benchmarks/diagnostic_flow.py",
+            "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+            "docs/README.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report candidate.jsonl"
+        ],
+        "evidence": "The seven signals run 30 times each with incident records written by the monitors."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report candidate.jsonl"
+        ],
+        "evidence": "The script still measures revisions without such records."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report candidate.jsonl"
+        ],
+        "evidence": "The report shows that the gap from #241 is closed and names the revisions."
+      }
+    ]
+  }
+}

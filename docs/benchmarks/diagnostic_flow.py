@@ -5,7 +5,8 @@ Docker and the decision model are doubles. An audit hook refuses every process,
 connection and write outside the temporary home, except a read of a test commit.
 ``report`` takes the percentiles from semcod/bottlenecks.
 
-Sources are exported per variant to ROOT/{urtlog,observability,planfile,diagit,reflex,heyasa,uritask}.
+Sources are exported per variant to ROOT/{urtlog,observability,planfile,diagit,monag,reflex,heyasa,uritask}.
+The monitors provide the incident records; for revisions that emit none, the script builds them.
 """
 from __future__ import annotations
 
@@ -28,8 +29,8 @@ from urllib.error import HTTPError
 
 REPO = "demo/shop"
 EFFECTS: Counter = Counter()
-SOURCES = ("urtlog/src", "planfile", "diagit/src", "reflex/src", "heyasa", "uritask", "uritask/scripts", "uritask/tests",
-           "observability/services/diagnostic-archive")
+SOURCES = ("urtlog/src", "planfile", "diagit/src", "monag/src", "reflex/src", "heyasa", "uritask", "uritask/scripts",
+           "uritask/tests", "observability/services/diagnostic-archive")
 SKEW = [0.0]
 REAL_TIME, REAL_NS = time.time, time.time_ns
 
@@ -65,7 +66,7 @@ def optional(name: str):
     try:
         return importlib.import_module(name)
     except ModuleNotFoundError as error:
-        if error.name != name:
+        if error.name not in (name, name.split(".")[0]):
             raise
         return None
 
@@ -181,6 +182,35 @@ class Run:
                 "expected": ni(f"healthy/{resource}"), "observed": ni(f"{cause}/{resource}"),
                 "observed_at": stamp(now - timedelta(seconds=1)), "valid_until": stamp(now + timedelta(minutes=5)), **changes}
 
+    def recorded(self, source: str) -> list[dict]:
+        """Incident records that a monitor wrote to URTLog."""
+        rows = self.store.conn.execute("SELECT record_json FROM events WHERE source=? AND status='failed' ORDER BY seq", (source,))
+        found = [json.loads(row[0]).get("metadata", {}).get("diagnostic_finding") for row in rows]
+        return [finding for finding in found if finding]
+
+    def drift(self, lock: str = "1.2.0") -> dict | None:
+        """The record of ``monag drift`` for a lock file behind its package version."""
+        tool = self.bench.drift
+        (self.root / "version.env").write_text("version=1.2.3\n")
+        (self.root / "lock.env").write_text(f"version={lock}\n")
+        (self.root / "drift.json").write_text(json.dumps({"schema": tool.SCHEMA, "name": "demo", "facts": [{
+            "id": "demo.version", "owner": {"env": "version.env", "key": "version"},
+            "copies": [{"name": "lock", "env": "lock.env", "key": "version"}],
+            "incident": {"repository": REPO, "resource": "lock-file", "cause": "pin-drift"}}]}))
+        return tool.check(tool.load_spec(self.root / "drift.json"))["facts"][0]["copies"][0].get("diagnostic_finding")
+
+    def audit(self, code: str, head: str) -> list[dict]:
+        """The records Diagit writes for one finding about commit ``head``."""
+        from diagit.domain import finding as diagit_finding
+        from diagit.v1 import audit_pb2
+
+        snapshot = audit_pb2.RepositorySnapshot(repository_id=REPO, path=str(self.bench.commits[0]), head_sha=head)
+        snapshot.findings.append(diagit_finding(code))
+        self.store.close()
+        self.written = self.bench.diagit.record_diagit_snapshots([snapshot], state_dir=self.root / "urtlog")
+        self.store = self.bench.store.UrtLogStore(self.root / "urtlog")
+        return self.recorded("diagit")
+
     def event(self, finding: dict) -> dict:
         """The record a monitor could hand over before the shared finding format existed."""
         if self.bench.evidence_format:
@@ -255,7 +285,8 @@ class Run:
         return self.tickets
 
     def policy(self):
-        return self.bench.intake.build_policy(allowed_sources=["monag", "diagit", "diagnostic-archive"], allowed_repositories=[REPO])
+        return self.bench.intake.build_policy(
+            allowed_sources=["monag", "diagit", "diagnostic-archive", "oqllm-fact-attempt"], allowed_repositories=[REPO])
 
     def stages(self) -> list[str]:
         if self.bench.intake is None or not (self.heyasa / "incident_intake.json").exists():
@@ -342,15 +373,25 @@ def http_410(run: Run) -> None:
     run.checks["one series"] = [(r["state"], r["attempts"]) for r in reports] == [("series", 18)]
     if not reports:
         return
-    finding = run.finding("monag", "advice-" + reports[0]["id"][:12], reports[0]["cause"])
+    findings = run.recorded("oqllm-fact-attempt") or [
+        run.finding("monag", "advice-" + reports[0]["id"][:12], reports[0]["cause"])]
+    if run.bench.emits:
+        run.checks["a record for every failure"] = len(findings) == 18
     if run.bench.intake:
         doubtful = {"fingerprint": "f" * 64, "repository": REPO, "source": "monag", "reason": "model opinion", "confirmed": False}
         result = run.bench.intake.intake_incident(run.heyasa, doubtful, run.policy(), publish=lambda *_: run.github.create_issue("x", "x"))
         run.refusals["unconfirmed incident"] = result["status"] == "verification_required"
-    run.checks["confirmed"] = run.confirm(run.submit(finding)[0])
+    run.submit(*findings)
+    run.refusals["second ticket"] = len(run.tickets) == 1
+    if run.bench.emits:
+        run.checks["same fingerprint in Reflex"] = reports[0]["shared_fingerprint"] == run.fingerprint
+    run.checks["confirmed"] = run.confirm(run.tickets[0])
     os.environ["URTLOG_OQLLM_URL"] = "http://127.0.0.1:11438"
     answered = facts.retry_facts(run.store, principal="ops", limit=20, post_json=healthy)
-    run.prove(finding, len(answered) == 18 and all(row.get("advice") == "received" for row in answered))
+    healthy = len(answered) == 18 and all(row.get("advice") == "received" for row in answered)
+    if run.bench.emits:
+        healthy = healthy and [row["state"] for row in run.reports()] == ["recovered"]
+    run.prove(findings[0], healthy)
 
 
 def docker_source(run: Run) -> None:
@@ -374,8 +415,7 @@ def docker_source(run: Run) -> None:
     run.refusals["second report of the same gap"] = len(reports) == 1 and reports[0]["unique_events"] == 1
     if not reports:
         return
-    row = run.store.conn.execute("SELECT record_json FROM events WHERE source='diagnostic-archive'").fetchone()
-    finding = json.loads(row[0])["metadata"]["diagnostic_finding"]
+    finding = run.recorded("diagnostic-archive")[0]
     run.submit(finding)
     run.checks["same fingerprint in Reflex"] = reports[0]["shared_fingerprint"] == run.fingerprint
     run.checks["confirmed"] = run.confirm(run.tickets[0])
@@ -386,27 +426,25 @@ def docker_source(run: Run) -> None:
 
 def version_conflict(run: Run) -> None:
     """Two monitors report one version conflict at the same time."""
-    findings = [run.finding(producer, "lock-file", "pin-drift") for producer in ("monag", "diagit")]
+    if run.bench.emits:
+        findings = [run.drift(), *run.audit("PYTHON_UV_LOCK_VERSION_DRIFT", run.bench.commits[2])]
+        run.checks["each monitor emits its record"] = [f["producer"] for f in findings] == ["monag", "diagit"]
+    else:
+        findings = [run.finding(producer, "lock-file", "pin-drift") for producer in ("monag", "diagit")]
     run.submit(*findings)
     incidents = run.node()["incidents"]
     run.checks["both reports kept"] = len(incidents) == 1 and incidents[0]["occurrence_count"] == 2
     run.refusals["second ticket"] = len(run.tickets) == 1 and run.post(run.fingerprint, findings[1]) == run.tickets[0]
     run.checks["confirmed"] = run.confirm(run.tickets[0])
-    run.prove(findings[0], True)
+    run.prove(findings[0], not run.bench.emits or run.drift("1.2.3") is None)
 
 
 def audit_report(run: Run, moved: bool) -> None:
     """A repository report is delivered after its commit changed, or while it is still current."""
-    from diagit.domain import finding as diagit_finding
-    from diagit.v1 import audit_pb2
-
-    path, old, current = run.bench.commits
-    snapshot = audit_pb2.RepositorySnapshot(repository_id=REPO, path=str(path), head_sha=old if moved else current)
-    snapshot.findings.append(diagit_finding("PROBE_FAILED"))
-    run.store.close()
-    recorded = run.bench.diagit.record_diagit_snapshots([snapshot], state_dir=run.root / "urtlog")
-    run.store = run.bench.store.UrtLogStore(run.root / "urtlog")
-    finding = run.finding("diagit", "repository", "probe-failed")
+    _path, old, current = run.bench.commits
+    found = run.audit("PROBE_FAILED", old if moved else current)
+    recorded = run.written
+    finding = found[0] if found else run.finding("diagit", "repository", "probe-failed")
     if moved:
         run.expected = 0
         run.refusals["report about an old commit"] = recorded == 0
@@ -415,6 +453,8 @@ def audit_report(run: Run, moved: bool) -> None:
             expired = {**finding, "observed_at": stamp(past), "valid_until": stamp(past + timedelta(minutes=5))}
             run.refusals["expired finding"] = raises(ValueError, run.submit, expired)
     if recorded:
+        if run.bench.emits:
+            run.checks["the monitor emits its record"] = bool(found)
         run.submit(finding)
     if not moved:
         run.checks["confirmed"] = bool(run.tickets) and run.confirm(run.tickets[0])
@@ -423,7 +463,7 @@ def audit_report(run: Run, moved: bool) -> None:
 
 def sdk_without_confirmation(run: Run) -> None:
     """A tool creates the ticket through the local SDK, which does not publish it."""
-    finding = run.finding("monag", "archive", "sdk-unconfirmed")
+    finding = run.drift() if run.bench.emits else run.finding("monag", "archive", "sdk-unconfirmed")
 
     def create(key, finding, envelope=None):
         return run.planfile.create_ticket(
@@ -442,7 +482,7 @@ def sdk_without_confirmation(run: Run) -> None:
 
 def github_reply_lost(run: Run) -> None:
     """GitHub stores the issue but the answer never arrives; the retry is due 30 seconds later."""
-    finding = run.finding("monag", "login", "http-500")
+    finding = run.drift() if run.bench.emits else run.finding("monag", "login", "http-500")
     run.github.lose_reply = True
     ticket = run.submit(finding)[0]
     status = run.publication(ticket)
@@ -487,8 +527,10 @@ def load(root: Path, home: Path):
                store=importlib.import_module("urtlog.store"), archive=importlib.import_module("cli"),
                collectors=importlib.import_module("collectors"), delivery=optional("coverage_delivery"),
                triage=importlib.import_module("reflex.autonomy_triage"), diagit=importlib.import_module("diagit.urtlog_bridge"),
-               intake=optional("heyasa.incident_intake"), carrier=optional("incident_carrier"),
+               drift=optional("monag.drift"), intake=optional("heyasa.incident_intake"), carrier=optional("incident_carrier"),
                carrier_tests=optional("test_incident_carrier"), evidence_format=(source / "incident-evidence.mjs").exists())
+    bench.emits = all(hasattr(module, name) for module, name in (
+        (bench.facts, "profile_gone_finding"), (bench.diagit, "diagnostic_finding"), (bench.drift, "diagnostic_finding")))
     # An optional external program adds an estimate to the description.
     radar = optional("planfile.core.ticket_radar")
     if radar is not None:
@@ -504,7 +546,8 @@ def measure(args) -> None:
     home = Path(tempfile.mkdtemp(prefix="diagnostic-flow-")).resolve()
     tempfile.tempdir = str(home)
     os.environ.update(HOME=str(home), TMPDIR=str(home), XDG_CONFIG_HOME=str(home), XDG_STATE_HOME=str(home),
-                      GITHUB_TOKEN="benchmark", PLANFILE_DISABLE_INDEX_MAINTENANCE="1", PYTHONDONTWRITEBYTECODE="1")
+                      GITHUB_TOKEN="benchmark", URTLOG_INCIDENT_OWNER="demo", URTLOG_INCIDENT_ENVIRONMENT="bench",
+                      PLANFILE_DISABLE_INDEX_MAINTENANCE="1", PYTHONDONTWRITEBYTECODE="1")
     for name in ("GH_TOKEN", "URTLOG_STATE_DIR", "PLANFILE_URL"):
         os.environ.pop(name, None)
     sys.dont_write_bytecode = True
