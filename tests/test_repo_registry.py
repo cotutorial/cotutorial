@@ -111,6 +111,14 @@ def test_registry_discovers_repositories_and_seals_valid_apifit_catalog(workspac
     assert all(row["effects"] == ["read"] for row in catalog["operations"])
     assert FIXOS_DISK_ID in registry["operationLabels"]
     assert HOSTGUARD_STATUS_ID in registry["operationLabels"]
+    assert registry["operationLabels"][FIXOS_DISK_ID].startswith("FixOS: ")
+    assert registry["operationLabels"][HOSTGUARD_STATUS_ID].startswith("Hostguard: ")
+    assert all(
+        label.startswith("FixOS: ") for key, label in registry["operationLabels"].items() if key.startswith("semcod/fixos:")
+    )
+    assert all(
+        label.startswith("Hostguard: ") for key, label in registry["operationLabels"].items() if key.startswith("twinerd/hostguard:")
+    )
     assert apifit_uribus.catalog_snapshot(catalog) == catalog
 
 
