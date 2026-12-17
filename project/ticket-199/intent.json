@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-199",
+  "summary": "feat(mcp): add --registry option to cotutorial mcp CLI",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-199/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "8c6e399d9c5a43d92dd05ab4d2153c096a1bff63",
+    "targetBranch": "main",
+    "outcome": "cotutorial mcp accepts --registry PATH to build a DiagnosticCatalog from a local repo/ApiFit registry JSON and passes it to serve_mcp_stdio, returning exit code 2 with invalid_repo_registry for an invalid file.",
+    "nonGoals": [
+      "Changing MCP tool schemas or stdio protocol behavior.",
+      "Changing the COTUTORIAL_REPO_REGISTRY environment fallback.",
+      "Adding mutation or execution authority."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add --registry to the mcp subparser, load and build the catalog before serve_mcp_stdio, and test valid catalog injection and invalid path fail-closed handling.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "cotutorial mcp --registry PATH."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; cotutorial mcp again has no explicit --registry option and relies only on environment or injected catalog."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "cotutorial mcp --registry passes a catalog containing FixOS and Hostguard operations to serve_mcp_stdio."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "An invalid --registry path returns exit code 2."
+      }
+    ]
+  }
+}

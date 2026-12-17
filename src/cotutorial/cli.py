@@ -637,6 +637,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_mcp = sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server")
     p_mcp.add_argument("--local", action="store_true", help="Expose planning, local package checks and the public Heyasa² status check")
+    p_mcp.add_argument("--registry", metavar="PATH", help="Local repo/ApiFit registry JSON used as the MCP ask catalog.")
 
     p_eco = sub.add_parser("ecosystem", help="Inspect dockuri, taskand, paxlet, and subactor integration readiness")
     eco_sub = p_eco.add_subparsers(dest="eco_command", required=True)
@@ -2359,7 +2360,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "mcp":
         from cotutorial.mcp_server import serve_mcp_stdio
-        return serve_mcp_stdio(profile="local" if args.local else "full")
+
+        catalog = None
+        if args.registry:
+            try:
+                from cotutorial.repo_registry import build_diagnostic_catalog, load_repo_registry
+
+                catalog = build_diagnostic_catalog(load_repo_registry(args.registry))
+            except (OSError, ValueError, KeyError) as exc:
+                print(f"invalid_repo_registry: {exc}", file=sys.stderr)
+                return 2
+        return serve_mcp_stdio(profile="local" if args.local else "full", catalog=catalog)
 
     if args.command == "ecosystem":
         ws = Path(args.workspace) if getattr(args, "workspace", "") else None
