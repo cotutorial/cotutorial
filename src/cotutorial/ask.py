@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from cotutorial import redact_secrets
+from cotutorial.diagnostic_catalog import DiagnosticCatalog
 from cotutorial.heyasa_publish import (
     HOST,
     LOCAL_TEMPLATE,
@@ -13,12 +14,12 @@ from cotutorial.heyasa_publish import (
 )
 
 
-def plan(query: str) -> dict:
+def plan(query: str, *, catalog: DiagnosticCatalog | None = None) -> dict:
     if not isinstance(query, str) or not query.strip() or len(query) > 4096:
         raise ValueError("Expected 1–4096 characters in query")
     from cotutorial.decision import decide_action_uri
 
-    result = decide_action_uri(query, use_remote=False)
+    result = decide_action_uri(query, use_remote=False, catalog=catalog)
     if "state" in result:
         return result
     vote = result["decision"]

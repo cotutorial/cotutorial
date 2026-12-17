@@ -11,7 +11,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from cotutorial import detect_negation, extract_slots, match_intent, redact_secrets
+from cotutorial.catalog_preview import CatalogPreviewError
 from cotutorial.contracts import COTUTORIAL_OPERATIONS, load_lockerless_contract
+from cotutorial.diagnostic_catalog import DiagnosticCatalog, preview_diagnostic
 from cotutorial.models import Tutorial
 from cotutorial.nl_plan import benchmark_fallback, dns_plan, recommendation
 
@@ -188,6 +190,50 @@ def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[
     return best_uri, probs
 
 
+
+def _decide_catalog(query: str, context: DiagnosticCatalog, candidates: list[str] | None) -> dict[str, Any]:
+    safe_query = redact_secrets(query or "")
+    negated = detect_negation(safe_query)
+    reason = ""
+    if not safe_query.strip() or len(safe_query) > 256 or not safe_query.isprintable():
+        reason = "invalid_diagnostic_query"
+    elif negated:
+        reason = "negated"
+    elif candidates is not None:
+        reason = "conflicting_catalog_constraints"
+
+    plan = None
+    if not reason:
+        try:
+            plan = preview_diagnostic(context, safe_query)
+        except CatalogPreviewError as exc:
+            reason = str(exc).split(":", 1)[0]
+
+    uri = plan["request"]["uri"] if plan else ""
+    status = "proposed" if plan else "blocked"
+    result = {
+        "schema": SYSTEM_ONE_DECISION_SCHEMA,
+        "query": safe_query,
+        "state": "plan" if plan else status,
+        "title": "Diagnostic preview" if plan else "",
+        "negated": negated,
+        "selected_uri": uri,
+        "decision": recommendation(uri=uri, risk=1 if plan else 3, status=status, reason=reason),
+        "risk_score": 1 if plan else 3,
+        "execution_allowed": False,
+        "executed": False,
+        "blocked_by_constraint": reason or None,
+        "decision_source": "diagnostic-catalog",
+        "slots": {},
+    }
+    if plan:
+        from apifit.decision import MODEL
+
+        result["catalog_preview"] = plan
+        result["decision_model"] = MODEL
+    return result
+
+
 def decide_action_uri(
     query: str,
     *,
@@ -197,8 +243,12 @@ def decide_action_uri(
     auth_key: str | None = None,
     use_remote: bool = True,
     timeout: float = 30.0,
+    catalog: DiagnosticCatalog | None = None,
 ) -> dict[str, Any]:
-    """Run System One single-pass typed URI decision (`choice`, `score`, `noul`) with Policy-DSL enforcement."""
+    """Decide through the existing policy or an explicitly admitted diagnostic catalog."""
+    if catalog is not None:
+        return _decide_catalog(query, catalog, candidates)
+
     from cotutorial.oqllm_bridge import (
         DEFAULT_LOCAL_OQLLM,
         resolve_oqllm_base,
