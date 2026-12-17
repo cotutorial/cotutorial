@@ -53,16 +53,16 @@ _PRUNED_DIRS = frozenset(
 )
 
 _FIXOS_OPERATIONS = (
-    ("fixos.diagnostics_quick", "proc://fixos/diagnostics/quick", "fixos:read", "Szybka diagnostyka / Quick snapshot"),
-    ("fixos.diagnostics_disk", "proc://fixos/diagnostics/disk", "fixos:read", "Pokaż miejsce na dysku / Show disk usage"),
-    ("fixos.diagnostics_storage", "proc://fixos/diagnostics/storage", "fixos:read", "Pokaż duże pliki / Show large files"),
-    ("fixos.diagnostics_anomalies", "proc://fixos/diagnostics/anomalies", "fixos:read", "Pokaż anomalie hosta / Show host anomalies"),
+    ("fixos.diagnostics_quick", "proc://fixos/diagnostics/quick", "fixos:read", "FixOS: szybka diagnostyka / quick snapshot"),
+    ("fixos.diagnostics_disk", "proc://fixos/diagnostics/disk", "fixos:read", "FixOS: pokaż miejsce na dysku / show disk usage"),
+    ("fixos.diagnostics_storage", "proc://fixos/diagnostics/storage", "fixos:read", "FixOS: pokaż duże pliki / show large files"),
+    ("fixos.diagnostics_anomalies", "proc://fixos/diagnostics/anomalies", "fixos:read", "FixOS: pokaż anomalie hosta / show host anomalies"),
 )
 
 _HOSTGUARD_OPERATIONS = (
-    ("hostguard.probe_status", "proc://hostguard/probe/status/v1", "hostguard:read", "Status zasobów hosta / Hostguard resource status"),
-    ("hostguard.doctor", "proc://hostguard/doctor/inspect/v1", "hostguard:read", "Sprawdź stan hosta / Hostguard doctor"),
-    ("hostguard.storage_check", "proc://hostguard/storage/check/v1", "hostguard:read", "Pokaż presję dyskową / Hostguard storage status"),
+    ("hostguard.probe_status", "proc://hostguard/probe/status/v1", "hostguard:read", "Hostguard: status zasobów hosta / hostguard resource status"),
+    ("hostguard.doctor", "proc://hostguard/doctor/inspect/v1", "hostguard:read", "Hostguard: sprawdź stan hosta / hostguard doctor"),
+    ("hostguard.storage_check", "proc://hostguard/storage/check/v1", "hostguard:read", "Hostguard: pokaż presję dyskową / hostguard storage status"),
 )
 
 _BUILTINS = (

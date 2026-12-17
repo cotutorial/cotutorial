@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-186",
+  "summary": "fix(registry): disambiguate FixOS and Hostguard NL labels",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-186/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a63363df0b972197c70df904ca29d14e8520f1c6",
+    "targetBranch": "main",
+    "outcome": "FixOS and Hostguard ApiFit operation labels are prefixed with their owning service name so small local models can distinguish similarly worded host/storage read requests.",
+    "nonGoals": [
+      "Changing operation IDs, URIs, schemas or catalog selection limits.",
+      "Changing hostguard or fixos command projections.",
+      "Adding new operations or execution permissions."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Prefix each built-in FixOS and Hostguard operation label with the service name and cover it with registry label assertions.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; operation labels return to unprefixed descriptions."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "Generated labels are service-prefixed and remain valid for the sealed ApiFit catalog and local NL selection tests."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_nl_catalog_integration.py tests/test_catalog_preview.py"
+        ],
+        "evidence": "Existing catalog preview and NL integration tests stay green."
+      }
+    ]
+  }
+}
