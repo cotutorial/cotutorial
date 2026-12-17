@@ -196,9 +196,10 @@ class Run:
         body = {"name": f"{finding['cause']} in {finding['resource']}", "description": f"Cause {finding['cause']}",
                 "dedupe_key": key, "labels": [f"repository:{REPO}"], "integration": ["github"]}
         if envelope:
-            reply = self.bench.client.post("/tickets", json={**body, "inputs": {"process_manifest": envelope}})
-            self.gaps["Planfile accepts the Heyasa envelope"] = reply.status_code in (200, 201)
-            body["inputs"] = complete(envelope)
+            build = getattr(self.bench.intake, "build_ticket_inputs", lambda row: {"process_manifest": row})
+            reply = self.bench.client.post("/tickets", json={**body, "inputs": build(envelope)})
+            accepted = self.gaps["Planfile accepts the Heyasa envelope"] = reply.status_code in (200, 201)
+            body["inputs"] = build(envelope) if accepted else complete(envelope)
         reply = self.bench.client.post("/tickets", json=body)
         if reply.status_code not in (200, 201):
             raise ValueError(f"ticket refused: {reply.status_code}")
@@ -214,7 +215,11 @@ class Run:
         if done and self.confirmed_us is None:
             self.confirmed_us = REAL_NS() // 1000
             if self.bench.intake and "github_synced" not in self.stages():
-                self.bench.intake.intake_incident(self.heyasa, {**self.incident, "issueNumber": 1}, self.policy())
+                late = getattr(self.bench.intake, "record_publication", None)
+                if late:
+                    late(self.heyasa, self.fingerprint, issue_number=1)
+                else:
+                    self.bench.intake.intake_incident(self.heyasa, {**self.incident, "issueNumber": 1}, self.policy())
                 self.gaps["Heyasa shows a later GitHub confirmation"] = "github_synced" in self.stages()
         return done
 
