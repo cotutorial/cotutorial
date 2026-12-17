@@ -30,7 +30,7 @@
       "Change run statuses, the receipt or non-dry-run exit codes."
     ],
     "complexity": "XS",
-    "estimatedMinutes": 30,
+    "estimatedMinutes": 10,
     "budgets": {
       "maxAffectedComponents": 1,
       "maxImplementationFiles": 2,
