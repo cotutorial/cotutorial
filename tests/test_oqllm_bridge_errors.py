@@ -121,3 +121,20 @@ def test_json_object_mode_omits_schema():
         with __import__("unittest.mock", fromlist=["patch"]).patch.dict(os.environ, {"OQLLM_JSON_SCHEMA": "0"}):
             _chat_completion_json("sys", "usr", base_url=base, auth_key="key", json_schema={"type": "object"})
         assert requests[0]["response_format"] == {"type": "json_object"}
+
+
+def test_generate_refuses_low_confidence_template_match():
+    problem = (
+        "provision a GitHub credential from the Lockerless vault into a systemd service "
+        "(write GH_TOKEN into the service credentials file, restart, verify)"
+    )
+    tutorial = generate_tutorial(problem, use_llm=False)
+    assert tutorial.generator == "deterministic-fallback"
+    assert tutorial.id == "custom-operational-triage"
+    assert "No built-in template matched" in tutorial.summary
+
+
+def test_generate_keeps_confident_template_match():
+    tutorial = generate_tutorial("clone browser chrome --vm dev-onboarding", use_llm=False)
+    assert tutorial.generator.startswith("template-matched(")
+    assert tutorial.id != "custom-operational-triage"

@@ -190,3 +190,40 @@ def test_cli_from_oql_to_oql_and_config_nl(tmp_path, capsys):
     assert cfg_payload["uribus"]["event_count"] > 0
     parsed = parse_oql_config_layer(cfg_payload["proposed_oql"])
     assert any(s["key"] == "runtime.stacknet.pump.max_power_pct" and s["value"] == "60" for s in parsed["settings"])
+
+
+def test_nl_to_oql_scenario_names_the_failing_stage_without_oqllm() -> None:
+    with pytest.raises(ValueError) as error:
+        nl_to_oql_scenario("Sprawdź wersję systemu poleceniem uname -a i zapisz wynik.")
+    message = str(error.value)
+    assert "reguły deterministyczne nie dopasowały opisu" in message
+    assert "--use-oqllm" in message
+
+
+def test_nl_to_oql_scenario_reports_missing_oqllm_credentials(monkeypatch) -> None:
+    monkeypatch.setattr("cotutorial.oql_config_bridge.resolve_oqllm_token", lambda: None)
+    with pytest.raises(ValueError) as error:
+        nl_to_oql_scenario(
+            "Sprawdź wersję systemu poleceniem uname -a i zapisz wynik.",
+            use_oqllm=True,
+        )
+    message = str(error.value)
+    assert "reguły deterministyczne nie dopasowały opisu" in message
+    assert "fallback OQLLM niedostępny" in message
+    assert "OQLLM_API_KEY" in message
+
+
+def test_nl_to_oql_scenario_reports_oqllm_provider_failure(monkeypatch) -> None:
+    def _failing_llm(*_args, **_kwargs):
+        raise RuntimeError("provider responded 502")
+
+    monkeypatch.setattr("cotutorial.oql_config_bridge._chat_completion_json", _failing_llm)
+    with pytest.raises(ValueError) as error:
+        nl_to_oql_scenario(
+            "Sprawdź wersję systemu poleceniem uname -a i zapisz wynik.",
+            use_oqllm=True,
+            oqllm_api_key="test-key",
+        )
+    message = str(error.value)
+    assert "reguły deterministyczne nie dopasowały opisu" in message
+    assert "fallback OQLLM nie powiódł się: provider responded 502" in message
