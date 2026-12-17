@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-203",
+  "summary": "feat(registry): discover read-only operations from static api-registry.json manifests",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-203/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "4f632142e209bb5cd3b2404016dc2230cf172971",
+    "targetBranch": "main",
+    "outcome": "The dynamic registry discovers read-only operations from repository-local api-registry.json / *.api-registry.json wellmanifest.api-registry/v1 manifests, merges them with poa_registry operations, filters non-read or confirmation-gated endpoints, and labels them from PL/EN phrases.",
+    "nonGoals": [
+      "Executing repository code or invoking CLIs during registry scan.",
+      "Changing operation schemas, permissions or execution authority.",
+      "Discovering imperative registry() functions that are not static JSON manifests."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Scan bounded api-registry JSON files, admit only readOnly endpoints with read/pure effects and no confirmation requirement, normalize URIs, build service-prefixed PL/EN labels, and deduplicate with AST-discovered poa_registry operations.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; static JSON api-registry manifests are ignored and discovery falls back to Python poa_registry manifests and built-ins."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "A static api-registry.json read endpoint is admitted and labeled while readOnly=false and mutating-effect endpoints are excluded."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "Existing poa_registry, FixOS, Hostguard, CLI and MCP registry tests remain green."
+      }
+    ]
+  }
+}

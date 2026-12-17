@@ -151,6 +151,56 @@ def test_poa_registry_manifest_discovers_operations_for_any_repo(tmp_path):
     assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
 
 
+def test_static_api_registry_json_manifest_discovers_only_read_operations(tmp_path):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    root = tmp_path / "workspace"
+    _repo(root, "semcod/diagit", revision="a" * 40, pyproject=True)
+    manifest = root / "semcod/diagit/contracts/api-registry.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.api-registry/v1",
+                "endpoints": [
+                    {
+                        "id": "diagit.query.summary",
+                        "uri": "proc://diagit/query/summary",
+                        "title": "Summary",
+                        "readOnly": True,
+                        "effects": ["read"],
+                        "nlIntents": [
+                            {"lang": "pl", "phrases": ["pokaż podsumowanie"]},
+                            {"lang": "en", "phrases": ["show summary"]},
+                        ],
+                    },
+                    {
+                        "id": "diagit.query.write",
+                        "uri": "proc://diagit/query/write",
+                        "title": "Write",
+                        "readOnly": False,
+                        "effects": ["mutate"],
+                    },
+                    {
+                        "id": "diagit.query.execute",
+                        "uri": "proc://diagit/query/execute",
+                        "title": "Execute",
+                        "readOnly": True,
+                        "effects": ["mutate"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    registry = build_repo_registry([root], ttl_seconds=60)
+    entry = next(row for row in registry["repositories"] if row["name"] == "semcod/diagit")
+    assert entry["operations"] == ["semcod/diagit:proc://diagit/query/summary"]
+    assert registry["operationLabels"]["semcod/diagit:proc://diagit/query/summary"] == (
+        "Diagit: pokaż podsumowanie / show summary"
+    )
+    assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
+
+
 def test_fixos_canonical_operations_discover_read_ops_and_filter_mutating(tmp_path):
     apifit_uribus = pytest.importorskip("apifit.uribus")
     root = tmp_path / "workspace"
