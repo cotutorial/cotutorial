@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-192",
+  "summary": "Judge KVM connector routes by their declared outcome",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-192/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/twinerd_bridge.py",
+    "src/cotutorial/twinerd_executor.py",
+    "tests/test_kvm_connector_outcome.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

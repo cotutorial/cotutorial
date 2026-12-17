@@ -482,6 +482,23 @@ def _default_guide_dir() -> Path:
     return out
 
 
+def kvm_reply(result: Any) -> Dict[str, Any]:
+    """Derive isError from the connector's declared outcome.
+
+    The KVM connector never sets isError; it names the meaning of a result in
+    ``outcome`` (success, degraded-backend, precondition-unmet, failed or
+    contract-violation). Only ``success`` counts as success. Results without an
+    ``outcome`` keep their MCP-style isError, and non-dict results are errors.
+    """
+    if not isinstance(result, dict):
+        return {"isError": True, "outcome": "contract-violation", "texts": ["contract-violation"]}
+    if "outcome" not in result:
+        return result
+    failed = result["outcome"] != "success"
+    texts = result.get("texts") or ([str(result["outcome"])] if failed else [])
+    return {**result, "isError": failed, "texts": texts}
+
+
 def execute_kvm_route(
     action: KvmDemoAction,
     *,
@@ -496,10 +513,19 @@ def execute_kvm_route(
 
     if connector == "kvm":
         if kvm_executor is not None:
-            return kvm_executor(action.kvm_uri, action.parameters)
+            return kvm_reply(kvm_executor(action.kvm_uri, action.parameters))
         if kvm_connector_available():
-            from urirun_connector_kvm import execute_uri  # type: ignore
-            return execute_uri(action.kvm_uri, action.parameters)
+            try:
+                from urirun_connector_kvm import RouteRefused, execute_uri  # type: ignore
+            except ImportError:
+                pass  # a checkout without its runtime: fall back to Twinerd
+            else:
+                # The connector runs declared reads only; commands and undeclared
+                # routes are refused before dispatch (allow_command stays False).
+                try:
+                    return kvm_reply(execute_uri(action.kvm_uri, action.parameters))
+                except RouteRefused as exc:
+                    return {"isError": True, "outcome": "refused", "code": exc.code, "texts": [exc.code]}
         connector = "twinerd"
 
     if mcp_client is None:
@@ -672,6 +698,8 @@ def run_twinerd_demo(
                 res = execute_kvm_route(act, connector=connector, target_id=target_id, mcp_client=client, kvm_executor=kvm_executor)
                 if connector == "twinerd":
                     _check_result(res, act.mcp_tool)
+                elif res.get("isError"):
+                    raise RuntimeError(f"KVM route {act.kvm_uri} returned {res.get('outcome') or 'error'}")
                 executed.append({"step_id": act.step_id, "kvm_uri": act.kvm_uri, "mcp_tool": act.mcp_tool, "ok": not res.get("isError", False)})
             _confirmed_call(client, "desktop_observe", {"target_id": target_id})
             status = "awaiting_human" if paused_step else "completed"

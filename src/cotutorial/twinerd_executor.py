@@ -944,8 +944,14 @@ def execute_kvm_tab_action(
             if pact.human_only:
                 return {"action": "kvm_plan", "status": "failed", "error": "human_boundary_encountered", "description": redact_text_or_empty(pact.description)}
             r = execute_kvm_route(pact, connector=session.connector, target_id=session.vm, mcp_client=client, kvm_executor=kvm_executor)
-            sub_outcomes.append({"tool": pact.mcp_tool, "ok": not r.get("isError", False)})
-        return {"action": "kvm_plan", "status": "passed", "result": {"planned_count": len(planned), "executed": sub_outcomes}}
+            sub_outcomes.append({"tool": pact.mcp_tool, "ok": not r.get("isError", False),
+                                 **({"outcome": r["outcome"]} if "outcome" in r else {})})
+            if not sub_outcomes[-1]["ok"]:
+                break  # never run later planned routes after a failed one
+        failed = any(not sub["ok"] for sub in sub_outcomes)
+        return {"action": "kvm_plan", "status": "failed" if failed else "passed",
+                "result": {"planned_count": len(planned), "executed": sub_outcomes},
+                **({"error": "kvm_route_failed"} if failed else {})}
     finally:
         if control_held:
             try:
