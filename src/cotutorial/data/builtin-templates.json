@@ -612,6 +612,87 @@
           "bang_commands": ["cotutorial ask 'Sprawdź pakiet i powiązanie Heyasa2' --json"]
         }
       ]
+    },
+    {
+      "id": "twinerd-lockerless-site-login",
+      "title": "Log in to a website in Twinerd scoped tab with Lockerless credentials",
+      "tags": [
+        "twinerd",
+        "lockerless",
+        "login",
+        "zaloguj",
+        "logowanie",
+        "strona",
+        "panel",
+        "password",
+        "cdp",
+        "scoped-tab"
+      ],
+      "summary": "Navigates a domain-bound Twinerd browser tab to {{origin}}, fills username and password from Lockerless entry {{lockerless_entry}} in memory without echoing secrets, submits the form, and verifies the signed-in URL and text. If the site asks for 2FA or CAPTCHA, stop and complete it through the human noVNC/secret-relay boundary.",
+      "steps": [
+        {
+          "id": "step-1-probe-twinerd-vm",
+          "actor": "machine",
+          "kind": "read",
+          "title": "Discover Twinerd VM, noVNC endpoint, and KVM connector readiness",
+          "description": "Confirms twinerd-mcp and the scoped-tab executor are available before opening the login page.",
+          "probe": {
+            "type": "twinerd_vm_probe"
+          },
+          "bang_commands": [
+            "cotutorial twinerd status"
+          ]
+        },
+        {
+          "id": "step-2-open-login-page",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-1-probe-twinerd-vm"
+          ],
+          "title": "Open the login page inside a domain-bound Twinerd tab",
+          "description": "Navigates to {{origin}} and waits for the username field. The tab remains bound to the origin host; no off-domain navigation is allowed.",
+          "bang_commands": [
+            "twinerd-action {\"action\":\"navigate\",\"url\":\"{{origin}}\",\"wait_seconds\":1.0}",
+            "twinerd-action {\"action\":\"wait_selector\",\"selector\":\"{{username_selector}}\",\"timeout_seconds\":10}"
+          ]
+        },
+        {
+          "id": "step-3-fill-lockerless-credentials",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-2-open-login-page"
+          ],
+          "title": "Fill username and password from Lockerless in memory",
+          "description": "Leases field {{username_field}} and {{password_field}} from Lockerless entry {{lockerless_entry}} for {{origin}} and fills the configured selectors. Values are never printed or stored in results.",
+          "bang_commands": [
+            "twinerd-action {\"action\":\"fill\",\"selector\":\"{{username_selector}}\",\"lockerless\":{\"name\":\"{{lockerless_entry}}\",\"origin\":\"{{origin}}\",\"field\":\"{{username_field}}\"}}",
+            "twinerd-action {\"action\":\"fill\",\"selector\":\"{{password_selector}}\",\"lockerless\":{\"name\":\"{{lockerless_entry}}\",\"origin\":\"{{origin}}\",\"field\":\"{{password_field}}\"}}"
+          ],
+          "sensors": [
+            {
+              "uri": "sensor://lockerless/login/{{lockerless_entry}}",
+              "description": "Origin-bound credential lease used only for the scoped browser tab"
+            }
+          ]
+        },
+        {
+          "id": "step-4-submit-and-verify",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-3-fill-lockerless-credentials"
+          ],
+          "title": "Submit the form and verify the signed-in page",
+          "description": "Clicks {{submit_selector}}, waits for the post-login URL fragment {{expected_url_contains}}, and asserts {{expected_text_contains}} is visible. If 2FA or CAPTCHA appears, the assertion fails closed; complete it manually in noVNC or via cotutorial twinerd secret-relay.",
+          "bang_commands": [
+            "twinerd-action {\"action\":\"click\",\"selector\":\"{{submit_selector}}\",\"wait_seconds\":1.0}",
+            "twinerd-action {\"action\":\"assert_url\",\"contains\":\"{{expected_url_contains}}\"}",
+            "twinerd-action {\"action\":\"assert_text\",\"contains\":\"{{expected_text_contains}}\"}"
+          ]
+        }
+      ]
     }
   ]
 }
