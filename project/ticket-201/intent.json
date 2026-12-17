@@ -23,7 +23,7 @@
   "conflictsWith": [],
   "integrationTicket": null,
   "delivery": {
-    "acceptedBaseSha": "eaf09190678711c36c76392f0474a10716739985",
+    "acceptedBaseSha": "ece42c77604f9a0fcf1dd495faaa6edae82adb54",
     "targetBranch": "main",
     "outcome": "`cotutorial run` / `registry run` with --dry-run exit 0 when the preflight is ready, so `install.sh --run ID --dry-run` no longer reports a successful preflight as an install failure.",
     "nonGoals": [
