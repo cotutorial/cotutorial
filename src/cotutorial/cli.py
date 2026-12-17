@@ -204,6 +204,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("target")
     p_verify.add_argument("--var", dest="vars", action="append", default=[], metavar="KEY=VALUE",
                           help="Substitute {{KEY}} template variable (repeatable)")
+    p_verify.add_argument("--allow-shell-probes", dest="allow_shell_probes", action="store_true",
+                          help="Run the declared PROBE shell commands; mutating steps still do not run")
     p_verify.add_argument("-g", "--graph", action="store_true", help="Show split-screen view (60%% logs | 40%% DAG route & branches)")
     p_verify.add_argument("--theme", choices=("auto", "full-color", "256-color", "ansi16", "high-contrast", "bw"), default="auto",
                           help="Terminal color theme for -g / TUI output")
@@ -1063,9 +1065,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.vars:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
             with _rendered_tutorial_file(rendered) as rendered_path:
-                tut, run = verify_tutorial(str(rendered_path))
+                tut, run = verify_tutorial(str(rendered_path), allow_shell_probes=args.allow_shell_probes)
         else:
-            tut, run = verify_tutorial(args.target)
+            tut, run = verify_tutorial(args.target, allow_shell_probes=args.allow_shell_probes)
         if args.json:
             print(json.dumps({"tutorial": tut.to_dict(), "run": run.to_dict()}, indent=2, ensure_ascii=False))
         elif getattr(args, "graph", False):

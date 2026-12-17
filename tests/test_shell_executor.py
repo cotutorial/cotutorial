@@ -122,8 +122,9 @@ def test_standard_executor_still_only_plans(monkeypatch, tmp_path: Path) -> None
     _, run = _run(monkeypatch, _tutorial(f"touch {marker}"), yes=True)
 
     result = run.step_results["apply"]
-    assert result["status"] == "passed"
-    assert result["message"] == "Authorized mutating step plan ready."
+    assert result["status"] == "awaiting_human"
+    assert result["executed"] is False
+    assert "not executed" in result["message"]
     assert not marker.exists()
 
 

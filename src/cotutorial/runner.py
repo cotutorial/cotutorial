@@ -330,6 +330,22 @@ def _probe_expectation_failures(
     return failures
 
 
+def _timed_out_probe(command: str, timeout: int, exc: subprocess.TimeoutExpired) -> Dict[str, Any]:
+    """Report a probe that ran out of time apart from one that never started."""
+    # POSIX attaches the partial output as bytes even when text mode was requested.
+    raw = exc.stdout or b""
+    stdout = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+    result: Dict[str, Any] = {
+        "status": "failed",
+        "probe": "shell",
+        "timed_out": True,
+        "message": f"shell probe timed out after {timeout}s: {redact_secrets(command)[:200]}",
+    }
+    if stdout:
+        result["stdout"] = stdout[:2000]
+    return result
+
+
 def _probe_shell(probe: Dict[str, Any], *, allow_shell: bool = False) -> Dict[str, Any]:
     """Run one declared verification command and judge it against its EXPECT clauses.
 
@@ -355,6 +371,8 @@ def _probe_shell(probe: Dict[str, Any], *, allow_shell: bool = False) -> Dict[st
         timeout = 20
     try:
         res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        return _timed_out_probe(command, timeout, exc)
     except (OSError, subprocess.SubprocessError) as exc:
         return {"status": "failed", "probe": "shell", "message": f"shell probe did not run: {type(exc).__name__}"}
     stdout, stderr = res.stdout or "", res.stderr or ""
@@ -662,8 +680,16 @@ def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tu
     return tut, tut.validate()
 
 
-def verify_tutorial(target: str, *, template_id: Optional[str] = None, use_llm: bool = False) -> tuple[Tutorial, TutorialRun]:
-    return run_tutorial(target, template_id=template_id, dry_run=True, yes=False, use_llm=use_llm)
+def verify_tutorial(
+    target: str,
+    *,
+    template_id: Optional[str] = None,
+    use_llm: bool = False,
+    allow_shell_probes: bool = False,
+) -> tuple[Tutorial, TutorialRun]:
+    return run_tutorial(
+        target, template_id=template_id, dry_run=True, yes=False, use_llm=use_llm, allow_shell_probes=allow_shell_probes,
+    )
 
 
 def _parse_command_allowlist(entries: tuple[str, ...]) -> tuple[List[str], Dict[str, List[str]]]:
@@ -689,6 +715,22 @@ def _parse_command_allowlist(entries: tuple[str, ...]) -> tuple[List[str], Dict[
 
 
 DEFAULT_SHELL_COMMAND_TIMEOUT = 30
+
+
+def _unexecuted_step(step: TutorialStep) -> Dict[str, Any]:
+    """The standard executor only plans, so an authorized step is still not done."""
+    from cotutorial.surface_executor import redact_surface_action
+
+    return {
+        "status": "awaiting_human",
+        "executed": False,
+        "message": (
+            "Authorized, but not executed: the standard executor only plans mutating steps. "
+            "Use --executor shell and allow each command with --cmd."
+        ),
+        "bang_links": list(step.bang_links),
+        "bang_commands": [redact_surface_action(c) for c in step.bang_commands],
+    }
 
 
 def _parse_command_timeout(value: Any, *, default: int = DEFAULT_SHELL_COMMAND_TIMEOUT) -> int:
@@ -1264,7 +1306,7 @@ def run_tutorial(
                 ),
                 route_decision,
             )
-        return _annotate_route({"status": "passed", "message": "Authorized mutating step plan ready."}, route_decision)
+        return _annotate_route(_unexecuted_step(step), route_decision)
 
     if not resume_run_id:
         _emit_step_event("run_start")
@@ -1400,6 +1442,10 @@ def run_tutorial(
             for sid in ready_ids
         ):
             overall_status = "awaiting_human"
+    if overall_status == "ready" and not reduced["failed_steps"] and any(
+        (step_results.get(sid) or {}).get("executed") is False for sid in reduced.get("ready_machine") or []
+    ):
+        overall_status = "awaiting_human"
     analysis = analyze_blocker(tut, reduced["failed_steps"][0], step_results.get(reduced["failed_steps"][0]) or {}) if reduced["failed_steps"] else None
     run = TutorialRun(
         run_id=run_id, tutorial_id=tut.id, plan_hash=tut.plan_hash, overall_status=overall_status,
@@ -1457,7 +1503,13 @@ def format_run_report(tut: Tutorial, run: TutorialRun) -> str:
     text = render_terminal_view(sanitize_tutorial_dict_for_display(tut.to_dict()), run.step_results)
     lines = [text, *_observed_output_lines(tut, run),
              f"Run ID: {run.run_id} | Plan SHA-256: {run.plan_hash}"]
-    if run.overall_status == "awaiting_human":
+    planned = [sid for sid, result in run.step_results.items() if isinstance(result, dict) and result.get("executed") is False]
+    if planned:
+        lines.append(
+            f"Not executed: {', '.join(planned)}. "
+            f"Run them with: cotutorial run --resume {run.run_id} --yes --executor shell --cmd 'STEP_ID=COMMAND'"
+        )
+    elif run.overall_status == "awaiting_human":
         lines.append(f"Resume after human step: !cotutorial run --resume {run.run_id} --human-done")
     if run.oqllm_analysis:
         lines.append(f"OQLLM Blocker Analysis ({run.oqllm_analysis.get('source')}): {run.oqllm_analysis.get('root_cause')}")
