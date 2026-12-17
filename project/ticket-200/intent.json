@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-200",
+  "summary": "Regenerate the dockuri projection and catch source drift without the compiler",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-200/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/registry/generated/dockuri.projection.json",
+    "src/registry/generated/dockuri.projection.json.meta.json",
+    "tests/test_dockuri_registry_dsl.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "src/registry/dockuri.registry.policy"
 SOURCE = ROOT / "dockuri.json"
@@ -49,10 +51,20 @@ def test_registry_projection_parity_and_sidecar() -> None:
     assert meta["extraArtifacts"][0]["artifactSha256"] == _sha256(TOON)
 
 
+def test_projection_pins_the_current_dockuri_source() -> None:
+    """Catch a dockuri.json edit (e.g. a release bump) without the registry compiler.
+
+    Rebuild with: wellmanifest_registry.cli build src/registry/dockuri.registry.policy --root .
+    """
+    proj = json.loads(PROJECTION.read_text(encoding="utf-8"))
+    pins = {entry["content_sha256"] for entry in proj["entries"] if entry["source_path"] == "dockuri.json"}
+    assert pins == {_sha256(SOURCE)}, "dockuri.json changed: regenerate src/registry/generated"
+
+
 def test_registry_policy_dsl_check_when_compiler_available() -> None:
     registry_src = _find_registry_src()
     if registry_src is None:
-        return
+        pytest.skip("wellmanifest/registry checkout not found next to this repository")
     env = dict(os.environ)
     env["PYTHONPATH"] = str(registry_src)
     res = subprocess.run(
