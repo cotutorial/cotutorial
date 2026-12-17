@@ -246,6 +246,27 @@ def decide_action_uri(
     catalog: DiagnosticCatalog | None = None,
 ) -> dict[str, Any]:
     """Decide through the existing policy or an explicitly admitted diagnostic catalog."""
+    if catalog is None:
+        from cotutorial.repo_registry import diagnostic_catalog_from_env
+
+        try:
+            catalog = diagnostic_catalog_from_env()
+        except (OSError, ValueError, KeyError):
+            return {
+                "schema": SYSTEM_ONE_DECISION_SCHEMA,
+                "query": redact_secrets(query or ""),
+                "state": "blocked",
+                "title": "",
+                "negated": False,
+                "selected_uri": "",
+                "decision": recommendation(status="blocked", reason="invalid_repo_registry"),
+                "risk_score": 3,
+                "execution_allowed": False,
+                "executed": False,
+                "blocked_by_constraint": "invalid_repo_registry",
+                "decision_source": "diagnostic-catalog",
+                "slots": {},
+            }
     if catalog is not None:
         return _decide_catalog(query, catalog, candidates)
 

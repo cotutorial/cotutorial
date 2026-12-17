@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-198",
+  "summary": "feat(decide): use COTUTORIAL_REPO_REGISTRY when no catalog is supplied",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-198/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/decision.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "7bfa580ec0a597ce54f11050361cab0537dca734",
+    "targetBranch": "main",
+    "outcome": "decide_action_uri uses the local registry selected by COTUTORIAL_REPO_REGISTRY when no explicit catalog is supplied, and returns a blocked invalid_repo_registry decision without fallback when that registry is unreadable or invalid.",
+    "nonGoals": [
+      "Changing decide behavior when COTUTORIAL_REPO_REGISTRY is unset.",
+      "Changing explicit catalog injection or catalog preview semantics.",
+      "Adding execution authority."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Resolve diagnostic_catalog_from_env at the start of decide_action_uri when catalog is None and return a blocked SYSTEM_ONE_DECISION result on invalid registry, then test CLI decide env routing and fail-closed behavior.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/decision.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; decide_action_uri again ignores COTUTORIAL_REPO_REGISTRY unless a catalog is passed explicitly."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "CLI decide without --registry uses COTUTORIAL_REPO_REGISTRY and selects a read operation with execution disabled."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "Invalid environment registry yields blocked invalid_repo_registry and exit code 2."
+      }
+    ]
+  }
+}
