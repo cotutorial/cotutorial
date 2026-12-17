@@ -1,0 +1,94 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-181",
+  "summary": "Report unexecuted steps and probe timeouts honestly in the runner",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-181/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/runner.py",
+    "tests/test_runner_honesty.py",
+    "tests/test_shell_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "d635f3320d3015361c1803839f573f6426e318b4",
+    "targetBranch": "main",
+    "outcome": "Runs never report work that did not happen",
+    "nonGoals": [
+      "Receipt identity and --human-done semantics from #74.",
+      "Changes to the shell, twinerd, surface or uribus executors."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 4,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Use the existing awaiting_human status with executed=false, because skipped satisfies dependencies and would let dependants run.",
+      "components": [
+        {
+          "name": "runner",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "src/cotutorial/runner.py",
+            "tests/test_runner_honesty.py",
+            "tests/test_shell_executor.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "cotutorial verify --allow-shell-probes; run exits 2 instead of 0 when the standard executor only planned a mutation."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_runner_honesty.py tests/test_shell_executor.py"
+        ],
+        "evidence": "An authorized mutating step the standard executor did not run is awaiting_human, its dependants do not start and the run is not completed (#98)."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_runner_honesty.py tests/test_shell_executor.py"
+        ],
+        "evidence": "A probe that exceeds its budget reports the time, the redacted command and partial output; a missing command still reports did not run (#97)."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_runner_honesty.py tests/test_shell_executor.py"
+        ],
+        "evidence": "verify accepts --allow-shell-probes and still runs no mutating step (first part of #74)."
+      }
+    ]
+  }
+}
