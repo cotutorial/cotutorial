@@ -1526,6 +1526,173 @@
           "description": "The importer did not touch the file, so every imported value is now in two places. Only the owner decides when the env file is removed, which processes read it until then, and which values must be rotated because they already reached a shell history, a log or a conversation. Name the values you will rotate, or say that the file stays and why."
         }
       ]
+    },
+    {
+      "id": "plesk-site-deploy-plan",
+      "title": "Deploy a Plesk site via urirun-connector-plesk: plan and dry-run",
+      "summary": "Checks connector readiness, observes the live Plesk docroot and authorized deployment transports, and runs the connector's dry-run tree sync to produce a plan_hash. Never uploads files; the owner reviews the plan and the apply template uses an explicit signed grant.",
+      "tags": [
+        "plesk",
+        "deploy",
+        "deployment",
+        "wdroz",
+        "wdrozenie",
+        "site",
+        "www",
+        "publikuj",
+        "application",
+        "aplikacja",
+        "urirun",
+        "connector",
+        "dry-run"
+      ],
+      "steps": [
+        {
+          "id": "step-1-connector-readiness",
+          "title": "Check urirun-connector-plesk readiness for {{plesk_host}}",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Queries connector doctor for {{plesk_host}} before touching any subscription or file tree.",
+          "actions": [
+            {
+              "uri": "plesk://{{plesk_host}}/doctor/query/report",
+              "payload": {}
+            }
+          ]
+        },
+        {
+          "id": "step-2-observe-docroot",
+          "title": "Observe live docroot for {{domain}}",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-connector-readiness"
+          ],
+          "description": "Reads the live www_root/docroot for {{domain}} and records twin facts without changing files.",
+          "actions": [
+            {
+              "uri": "plesk://{{plesk_host}}/site/query/docroot",
+              "payload": {
+                "domain": "{{domain}}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "step-3-probe-transports",
+          "title": "Probe authorized deployment transports for {{domain}}",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-observe-docroot"
+          ],
+          "description": "Confirms whether SFTP or FTP deployment is authorized for {{domain}}.",
+          "actions": [
+            {
+              "uri": "plesk://{{plesk_host}}/site/query/methods",
+              "payload": {
+                "domain": "{{domain}}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "step-4-plan-tree-sync",
+          "title": "Dry-run tree sync from {{source_dir}} to {{domain}} /httpdocs",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-probe-transports"
+          ],
+          "description": "Runs the connector dry-run (apply=false). Record plan_hash and diff from the result; no file is uploaded in this step.",
+          "actions": [
+            {
+              "uri": "plesk://{{plesk_host}}/site/command/sync",
+              "payload": {
+                "source_dir": "{{source_dir}}",
+                "host": "{{domain}}",
+                "domain": "{{domain}}",
+                "apply": false
+              }
+            }
+          ]
+        },
+        {
+          "id": "step-5-owner-reviews-deployment-plan",
+          "title": "Owner reviews the dry-run plan and authorizes one exact apply grant",
+          "actor": "human",
+          "kind": "manual",
+          "depends_on": [
+            "step-4-plan-tree-sync"
+          ],
+          "boundary_code": "plesk_deploy_apply_approval",
+          "description": "Review plan_hash, the file diff and the target httpdocs. Only the owner mints the signed apply_grant bound to that plan_hash. Then run plesk-site-deploy-apply with --var plan_hash=... --var apply_grant=...; do not paste grants into chat."
+        }
+      ]
+    },
+    {
+      "id": "plesk-site-deploy-apply",
+      "title": "Apply an approved Plesk site deploy with the exact plan_hash and signed grant",
+      "summary": "Applies the reviewed tree sync from {{source_dir}} to {{domain}} /httpdocs using an explicit owner-supplied plan_hash and signed apply_grant, then re-reads the docroot. Requires connector environment gates and fails closed when the grant or plan hash does not match.",
+      "tags": [
+        "plesk",
+        "apply",
+        "plan_hash",
+        "urirun",
+        "connector",
+        "grant"
+      ],
+      "steps": [
+        {
+          "id": "step-1-owner-confirms-parameters",
+          "title": "Owner confirms plan_hash, grant and target for {{domain}}",
+          "actor": "human",
+          "kind": "manual",
+          "boundary_code": "plesk_deploy_apply_confirmation",
+          "description": "Confirm that plan_hash and apply_grant belong to the dry-run reviewed for {{domain}} and that the target is {{plesk_host}}. Never type credentials here; the connector leases them from the vault."
+        },
+        {
+          "id": "step-2-apply-tree-sync",
+          "title": "Apply the approved tree sync to {{domain}} /httpdocs",
+          "actor": "machine",
+          "kind": "write",
+          "depends_on": [
+            "step-1-owner-confirms-parameters"
+          ],
+          "description": "Runs site/command/sync with apply=true, the exact plan_hash, signed apply_grant and connector environment gates. A mismatched or replayed grant fails closed.",
+          "actions": [
+            {
+              "uri": "plesk://{{plesk_host}}/site/command/sync",
+              "payload": {
+                "source_dir": "{{source_dir}}",
+                "host": "{{domain}}",
+                "domain": "{{domain}}",
+                "apply": true,
+                "plan_hash": "{{plan_hash}}",
+                "apply_grant": "{{apply_grant}}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "step-3-verify-docroot",
+          "title": "Re-read the docroot after deployment",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-apply-tree-sync"
+          ],
+          "description": "Observes the live docroot again to verify the connector reports the intended path after the applied sync.",
+          "actions": [
+            {
+              "uri": "plesk://{{plesk_host}}/site/query/docroot",
+              "payload": {
+                "domain": "{{domain}}"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
