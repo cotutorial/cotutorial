@@ -1,0 +1,90 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-193",
+  "summary": "Compare the ApiFit adapters with their baselines in a clean install",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-193/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/APIFIT_ROLLOUT.md",
+    "docs/README.md",
+    "docs/benchmarks/**"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "4f632142e209bb5cd3b2404016dc2230cf172971",
+    "targetBranch": "main",
+    "outcome": "Report how the ApiFit adapters compare with the revisions they replaced",
+    "nonGoals": [
+      "Deployment.",
+      "Changes to any adapter."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "One script measures a variant inside its own environment under an audit hook; semcod/bottlenecks computes the percentiles from URTLog records.",
+      "components": [
+        {
+          "name": "rollout-report",
+          "paths": [
+            "docs/benchmarks/apifit_rollout.py",
+            "docs/ANALYSIS/APIFIT_ROLLOUT.md",
+            "docs/README.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python docs/benchmarks/apifit_rollout.py report baseline.jsonl candidate.jsonl"
+        ],
+        "evidence": "Both variants answer identical prompts in separate clean installs, with at least 30 rounds after warm-up."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python docs/benchmarks/apifit_rollout.py report baseline.jsonl candidate.jsonl"
+        ],
+        "evidence": "The new adapters start no process, device event or foreign connection, and no key reaches a log."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python docs/benchmarks/apifit_rollout.py report baseline.jsonl candidate.jsonl"
+        ],
+        "evidence": "The report gives versions, p50/p95, calls, refusals, accuracy, the reason for each p95 rise above 10 percent, and the rollback."
+      }
+    ]
+  }
+}
