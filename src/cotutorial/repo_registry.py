@@ -10,6 +10,7 @@ without querying a remote registry service.
 from __future__ import annotations
 
 import copy
+import ast
 import hashlib
 import json
 import os
@@ -257,6 +258,78 @@ def _matches_owner(name: str, path: Path, owner: str) -> bool:
     return len(parts) >= len(owner_parts) and parts[-len(owner_parts):] == owner_parts
 
 
+def _service_name(owner: str) -> str:
+    return owner.rsplit("/", 1)[-1].strip() or "repo"
+
+
+def _service_label(owner: str) -> str:
+    service = _service_name(owner)
+    return service[:1].upper() + service[1:]
+
+
+def _manifest_label(owner: str, record: Mapping[str, Any], uri: str) -> str:
+    pl = str(record.get("pl") or "").strip()
+    en = str(record.get("en") or "").strip()
+    title = str(record.get("title") or record.get("label") or "").strip()
+    if pl and en:
+        body = f"{pl} / {en}"
+    else:
+        body = pl or en or title or uri
+    prefix = _service_label(owner) + ": "
+    if not body.startswith(prefix):
+        body = prefix + body
+    return body[:256]
+
+
+def _read_poa_manifest(path: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    seen_files = 0
+    for current, dirs, files in os.walk(path):
+        dirs[:] = sorted(name for name in dirs if name not in _PRUNED_DIRS and not name.startswith("."))
+        for filename in sorted(files):
+            if filename != "poa_registry.py":
+                continue
+            seen_files += 1
+            if seen_files > MAX_SCAN_FILES:
+                return records
+            file_path = Path(current) / filename
+            try:
+                if file_path.stat().st_size > MAX_SCAN_BYTES:
+                    continue
+                tree = ast.parse(file_path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, SyntaxError, ValueError):
+                continue
+            for node in tree.body:
+                target = None
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    target = node.targets[0].id
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    target = node.target.id
+                if target != "OPERATIONS" or node.value is None:
+                    continue
+                try:
+                    value = ast.literal_eval(node.value)
+                except (SyntaxError, ValueError):
+                    continue
+                if isinstance(value, (list, tuple)):
+                    records.extend(item for item in value if isinstance(item, Mapping))
+    return records
+
+
+def _discover_poa_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
+    service = _service_name(owner)
+    discovered: list[tuple[dict[str, Any], str]] = []
+    seen: set[str] = set()
+    for record in _read_poa_manifest(path):
+        uri = str(record.get("uri") or "").strip()
+        if not uri.startswith("proc://") or uri in seen:
+            continue
+        seen.add(uri)
+        operation = _operation(owner, uri, f"{service}:read")
+        discovered.append((operation, _manifest_label(owner, record, uri)))
+    return discovered
+
+
 def build_repo_registry(
     roots: Sequence[str | Path] | None = None,
     *,
@@ -282,14 +355,27 @@ def build_repo_registry(
             "apifit": apifit,
             "operations": [],
         }
-        for owner, builtin_ops in _BUILTINS:
-            if not _matches_owner(name, path, owner):
-                continue
-            for _operation_id, uri, permission, label in builtin_ops:
-                operation = _operation(owner, uri, permission)
-                entry["operations"].append(operation["id"])
-                operations.append(operation)
-                labels[operation["id"]] = label
+        builtin_owner = next(
+            (owner for owner, _ in _BUILTINS if _matches_owner(name, path, owner)),
+            None,
+        )
+        if builtin_owner is not None:
+            rows = _discover_poa_operations(path, builtin_owner)
+            if not rows:
+                builtin_ops = next(ops for owner, ops in _BUILTINS if owner == builtin_owner)
+                rows = [
+                    (
+                        _operation(builtin_owner, uri, permission),
+                        label,
+                    )
+                    for _operation_id, uri, permission, label in builtin_ops
+                ]
+        else:
+            rows = _discover_poa_operations(path, name)
+        for operation, label in rows:
+            entry["operations"].append(operation["id"])
+            operations.append(operation)
+            labels[operation["id"]] = label
         repositories.append(entry)
     if len(operations) > MAX_OPERATIONS:
         raise ValueError("too many operations for ApiFit catalog")
