@@ -1,0 +1,80 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-188",
+  "summary": "fix(templates): mark Plesk connector read steps as needs_probe",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-188/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/data/uribus-scenarios.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a63363df0b972197c70df904ca29d14e8520f1c6",
+    "targetBranch": "main",
+    "outcome": "Five Plesk site deploy connector read steps declare an explicit needs_probe reason so they fail closed with operator instructions instead of pretending to verify without a probe.",
+    "nonGoals": [
+      "Changing template flow, steps, actions or parameters.",
+      "Adding executable probes that contact Plesk or operator infrastructure.",
+      "Changing runner probe execution semantics."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add needs_probe objects with concrete operator-parameter reasons to the five machine read steps in the Plesk deploy templates.",
+      "components": [
+        {
+          "name": "builtin-templates",
+          "paths": [
+            "src/cotutorial/data/uribus-scenarios.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; the five steps again lack probe declarations and test_needs_probe fails."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_needs_probe.py"
+        ],
+        "evidence": "No machine read step in uribus-scenarios.json lacks a probe."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_needs_probe.py tests/test_builtin_scenario_probes.py tests/test_plesk_deploy_template.py tests/test_uribus_scenarios.py"
+        ],
+        "evidence": "Probe and template regression tests remain green."
+      }
+    ]
+  }
+}

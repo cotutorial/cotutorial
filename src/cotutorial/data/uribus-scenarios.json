@@ -1552,6 +1552,10 @@
           "title": "Check urirun-connector-plesk readiness for {{plesk_host}}",
           "actor": "machine",
           "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "connector readiness depends on operator-supplied plesk_host and connector credentials"
+          },
           "description": "Queries connector doctor for {{plesk_host}} before touching any subscription or file tree.",
           "actions": [
             {
@@ -1565,6 +1569,10 @@
           "title": "Observe live docroot for {{domain}}",
           "actor": "machine",
           "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "live Plesk docroot requires operator-supplied plesk_host and domain"
+          },
           "depends_on": [
             "step-1-connector-readiness"
           ],
@@ -1583,6 +1591,10 @@
           "title": "Probe authorized deployment transports for {{domain}}",
           "actor": "machine",
           "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "authorized Plesk transports require operator-supplied plesk_host and domain"
+          },
           "depends_on": [
             "step-2-observe-docroot"
           ],
@@ -1601,6 +1613,10 @@
           "title": "Dry-run tree sync from {{source_dir}} to {{domain}} /httpdocs",
           "actor": "machine",
           "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "Plesk dry-run plan depends on operator-supplied plesk_host, domain and source_dir"
+          },
           "depends_on": [
             "step-3-probe-transports"
           ],
@@ -1679,6 +1695,10 @@
           "title": "Re-read the docroot after deployment",
           "actor": "machine",
           "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "post-deploy Plesk docroot verification requires operator-supplied plesk_host and domain"
+          },
           "depends_on": [
             "step-2-apply-tree-sync"
           ],
