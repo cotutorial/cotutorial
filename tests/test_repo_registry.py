@@ -318,6 +318,39 @@ def test_cli_repo_registry_and_ask_registry(workspace, tmp_path, monkeypatch, ca
     assert decided["execution_allowed"] is False
 
 
+def test_cli_decide_uses_environment_registry_without_flag(
+    workspace, tmp_path, monkeypatch, capsys
+):
+    chooser = pytest.importorskip("apifit.read_choice")
+    from cotutorial.cli import main
+
+    registry = build_repo_registry([workspace])
+    path = write_repo_registry(registry, tmp_path / "registry.json")
+    monkeypatch.setenv("COTUTORIAL_REPO_REGISTRY", str(path))
+    monkeypatch.setattr(
+        chooser, "_request", lambda req: _model_reply(req, FIXOS_DISK_ID)
+    )
+    assert main(["decide", "pokaż miejsce na dysku", "--offline", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["decision_source"] == "diagnostic-catalog"
+    assert payload["selected_uri"] == FIXOS_DISK_URI
+    assert payload["execution_allowed"] is False
+    assert payload["executed"] is False
+
+
+def test_cli_decide_fails_closed_on_invalid_environment_registry(
+    tmp_path, monkeypatch, capsys
+):
+    from cotutorial.cli import main
+
+    monkeypatch.setenv("COTUTORIAL_REPO_REGISTRY", str(tmp_path / "missing.json"))
+    assert main(["decide", "pokaż miejsce na dysku", "--offline", "--json"]) == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["state"] == "blocked"
+    assert payload["blocked_by_constraint"] == "invalid_repo_registry"
+    assert payload["execution_allowed"] is False
+
+
 def test_mcp_stdio_loads_registry_from_environment(
     workspace, tmp_path, monkeypatch
 ):
