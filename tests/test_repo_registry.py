@@ -151,6 +151,65 @@ def test_poa_registry_manifest_discovers_operations_for_any_repo(tmp_path):
     assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
 
 
+def test_fixos_canonical_operations_discover_read_ops_and_filter_mutating(tmp_path):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    root = tmp_path / "workspace"
+    _repo(root, "semcod/fixos", revision="7" * 40, pyproject=True)
+    registry_file = root / "semcod/fixos/fixos/poa_registry.py"
+    registry_file.parent.mkdir(parents=True)
+    registry_file.write_text(
+        "CANONICAL_OPERATIONS = (\n"
+        "    OperationSpec(operation_id='diagnostics_quick', process_uri='fixos://diagnostics/quick', "
+        "title='Quick snapshot', effect='read'),\n"
+        "    OperationSpec(operation_id='diagnostics_disk', process_uri='fixos://diagnostics/disk', "
+        "title='Disk usage', effect='read'),\n"
+        "    OperationSpec(operation_id='cleanup_auto', process_uri='fixos://cleanup/auto', "
+        "title='Cleanup', effect='mutating'),\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    ask_profile = root / "semcod/fixos/fixos/cli/ask_profile.py"
+    ask_profile.parent.mkdir(parents=True)
+    ask_profile.write_text(
+        "_PHRASES = {\n"
+        "    'diagnostics_quick': ('szybka diagnostyka', 'quick snapshot'),\n"
+        "    'diagnostics_disk': ('pokaż miejsce na dysku', 'show disk usage'),\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    registry = build_repo_registry([root], ttl_seconds=60)
+    entry = next(row for row in registry["repositories"] if row["name"] == "semcod/fixos")
+    assert entry["operations"] == [
+        "semcod/fixos:proc://fixos/diagnostics/quick",
+        "semcod/fixos:proc://fixos/diagnostics/disk",
+    ]
+    assert registry["operationLabels"]["semcod/fixos:proc://fixos/diagnostics/quick"] == (
+        "FixOS: szybka diagnostyka / quick snapshot"
+    )
+    assert len(registry["apiFitCatalog"]["operations"]) == 2
+    assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
+
+
+def test_diagnostic_catalog_round_robins_services_when_over_limit(tmp_path):
+    pytest.importorskip("apifit.read_choice")
+    root = tmp_path / "workspace"
+    _repo(root, "semcod/fixos", revision="8" * 40, pyproject=True)
+    _repo(root, "twinerd/hostguard", revision="9" * 40, pyproject=True)
+    registry_file = root / "semcod/fixos/fixos/poa_registry.py"
+    registry_file.parent.mkdir(parents=True)
+    specs = ",\n".join(
+        f"    OperationSpec(operation_id='op_{i}', process_uri='fixos://diagnostics/op-{i}', "
+        "title='Op', effect='read')"
+        for i in range(8)
+    )
+    registry_file.write_text(f"CANONICAL_OPERATIONS = (\n{specs},\n)\n", encoding="utf-8")
+    registry = build_repo_registry([root], ttl_seconds=60)
+    catalog = build_diagnostic_catalog(registry)
+    assert len(catalog.operations) == 8
+    assert HOSTGUARD_STATUS_ID in catalog.operations
+    assert "semcod/fixos:proc://fixos/diagnostics/op-0" in catalog.operations
+
+
 def test_poa_registry_manifest_overrides_hostguard_builtin(tmp_path):
     apifit_uribus = pytest.importorskip("apifit.uribus")
     root = tmp_path / "workspace"
