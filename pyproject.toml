@@ -13,10 +13,11 @@ license-files = ["LICENSE"]
 authors = [{ name = "Tom Sapletta / Softreck", email = "info@prototypowanie.pl" }]
 keywords = ["cotutorial", "oqllm", "tellmesh", "personauth", "heyasa", "sorust", "mcp", "twinerd", "novnc", "kvm"]
 classifiers = ["Private :: Do Not Upload"]
-dependencies = ["uritime-uribus @ git+https://github.com/uritime/uribus.git@151d9be2073329a3ed44e758b58e55360234abab"]
+dependencies = ["uribus>=0.1.0", "uritime-urtlog>=0.4.3"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "dnspython>=2"]
+apifit = ["apifit>=0.4.1"]
 dns = ["dnspython>=2", "requests>=2", "playwright>=1.40"]
 tui = ["twinerd-tui>=0.1.0"]
 

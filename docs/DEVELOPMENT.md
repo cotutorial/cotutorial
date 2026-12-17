@@ -3,6 +3,34 @@
 This page covers local source development, built-in template changes and the
 native/wheel artifacts that a stale installation can hide.
 
+## Dependencies
+
+`pyproject.toml` declares the required runtime dependencies by the published
+distribution names:
+
+- `uribus>=0.1.0` — record builder, query parser and TUI model;
+- `uritime-urtlog>=0.4.3` — the governed UriBus runtime imported directly by
+  the runner and gate modules.
+
+The minimal install keeps the TUI out. Optional functionality is selected with
+extras:
+
+```bash
+pip install .              # minimal: uribus + uritime-urtlog
+pip install ".[tui]"       # adds twinerd-tui>=0.1.0
+pip install ".[apifit]"    # adds apifit>=0.4.1 for the catalog preview
+pip install ".[test]"      # pytest and dnspython
+```
+
+To prove a clean environment does not lean on a checkout path, install the wheel
+into an empty virtualenv (with `COTUTORIAL_URIBUS_SRC` unset) and check:
+
+```bash
+python -m pip check
+cotutorial query "select kind, count(*) as n from records group by kind" --format json
+python -c "from uribus.query_api import query_request; print('uribus', 'urtlog ok')"
+```
+
 ## Generate and verify the same artifact
 
 `cotutorial generate` defaults to Markdown because it is the human-readable
