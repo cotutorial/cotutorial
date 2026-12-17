@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import urllib.error
@@ -31,7 +32,15 @@ from cotutorial.models import Tutorial
 _VAR_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 _PLACEHOLDER_RE = re.compile(r"\{\{([^{}]+)\}\}")
 _SENSITIVE_KEY_PARTS = ("token", "secret", "receipt", "password", "api_key", "private_key")
-_FORBIDDEN_ECOSYSTEM_PREFIXES = ("proc://personauth/", "proc://lockerless/", "proc://tellmesh/", "proc://heyasa/", "proc://governance/")
+_FORBIDDEN_ECOSYSTEM_PREFIXES = (
+    "proc://personauth/",
+    "proc://lockerless/",
+    "proc://tellmesh/",
+    "proc://heyasa/",
+    "proc://governance/",
+    "plesk://",
+)
+_PLESK_SECRET_KEY_PARTS = ("password", "passwd", "secret", "token", "api_key", "private_key", "passphrase", "totp", "otp")
 
 
 def parse_var_entries(entries: Sequence[str]) -> Dict[str, str]:
@@ -437,6 +446,95 @@ def execute_tellmesh_verified_owner_handoff(
     }
 
 
+def _plesk_payload_secret_key(value: Any, path: str = "") -> Optional[str]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            lowered = str(key).strip().lower()
+            child = f"{path}.{key}" if path else str(key)
+            if any(part in lowered for part in _PLESK_SECRET_KEY_PARTS):
+                return child
+            nested = _plesk_payload_secret_key(item, child)
+            if nested:
+                return nested
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            nested = _plesk_payload_secret_key(item, f"{path}[{index}]")
+            if nested:
+                return nested
+    return None
+
+
+def _redact_plesk_result(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(k): _redact_plesk_result(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_plesk_result(item) for item in value]
+    if isinstance(value, str):
+        return redact_secrets(value)
+    return value
+
+
+def _handle_plesk_uri(
+    uri_raw: str,
+    payload: Dict[str, Any],
+    *,
+    dry_run: bool,
+    yes: bool,
+    timeout: float = 120.0,
+) -> Dict[str, Any]:
+    bad_key = _plesk_payload_secret_key(payload)
+    if bad_key:
+        return {
+            "status": "failed",
+            "uri": uri_raw,
+            "message": f"Plesk URI payload must not contain credential field {bad_key!r}; lease credentials through the connector vault.",
+        }
+    encoded_payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    if dry_run or not yes:
+        return {
+            "status": "planned",
+            "uri": uri_raw,
+            "result": {"executor": "urirun", "payload_fields": sorted(payload.keys()), "execute": False},
+            "message": f"Planned Plesk connector dispatch via urirun for {uri_raw} (pass --yes to execute).",
+        }
+    binary = shutil.which("urirun")
+    if not binary:
+        return {"status": "failed", "uri": uri_raw, "message": "urirun binary not found on PATH"}
+    command = [binary, "run", uri_raw, "--payload", encoded_payload, "--entry-points", "--execute", "--confirm"]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return {"status": "failed", "uri": uri_raw, "message": f"urirun Plesk dispatch timed out after {timeout:g}s"}
+    except Exception as exc:
+        return {"status": "failed", "uri": uri_raw, "message": f"urirun Plesk dispatch failed to start: {redact_secrets(str(exc))}"}
+    stdout = redact_secrets(proc.stdout[-8000:])
+    stderr = redact_secrets(proc.stderr[-1000:])
+    parsed: Any = None
+    try:
+        parsed = json.loads(stdout)
+    except ValueError:
+        parsed = None
+    ok = proc.returncode == 0
+    if isinstance(parsed, dict) and parsed.get("ok") is False:
+        ok = False
+    result: Dict[str, Any] = {
+        "executor": "urirun",
+        "returncode": int(proc.returncode),
+    }
+    if parsed is not None:
+        result["data"] = _redact_plesk_result(parsed)
+    elif stdout.strip():
+        result["stdout"] = stdout
+    if stderr.strip():
+        result["stderr"] = stderr
+    return {
+        "status": "passed" if ok else "failed",
+        "uri": uri_raw,
+        "result": result,
+        "message": f"urirun Plesk connector {'succeeded' if ok else 'failed'} (rc={proc.returncode}).",
+    }
+
+
 def dispatch_ecosystem_uri(
     uri_raw: str,
     payload: Dict[str, Any],
@@ -444,13 +542,15 @@ def dispatch_ecosystem_uri(
     dry_run: bool = False,
     yes: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Dispatch `proc://personauth|lockerless|tellmesh|heyasa|governance/...` actions; returns None if unhandled."""
+    """Dispatch `proc://personauth|lockerless|tellmesh|heyasa|governance/...` and `plesk://` via urirun; returns None if unhandled."""
     if not any(uri_raw.startswith(prefix) for prefix in _FORBIDDEN_ECOSYSTEM_PREFIXES):
         return None
     parsed = urllib.parse.urlsplit(uri_raw)
     host = parsed.netloc.lower()
     path = parsed.path.rstrip("/")
 
+    if uri_raw.startswith("plesk://"):
+        return _handle_plesk_uri(uri_raw, payload, dry_run=dry_run, yes=yes)
     if host == "personauth" and path == "/whoami":
         return _handle_personauth_whoami(uri_raw, payload)
     if host == "lockerless":
