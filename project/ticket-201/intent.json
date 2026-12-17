@@ -1,0 +1,74 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-201",
+  "summary": "Exit 0 when a registry/run dry-run preflight is ready",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-201/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "tests/test_dry_run_exit_code.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "ece42c77604f9a0fcf1dd495faaa6edae82adb54",
+    "targetBranch": "main",
+    "outcome": "`cotutorial run` / `registry run` with --dry-run exit 0 when the preflight is ready, so `install.sh --run ID --dry-run` no longer reports a successful preflight as an install failure.",
+    "nonGoals": [
+      "Change run statuses, the receipt or non-dry-run exit codes."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "One helper maps the run status to the exit code; only a ready dry run changes from 1 to 0.",
+      "components": [
+        {
+          "name": "cli-exit-code",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "tests/test_dry_run_exit_code.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "625 passed; test_registry_policy_dsl_check_when_compiler_available fails identically on main."
+      }
+    ]
+  }
+}

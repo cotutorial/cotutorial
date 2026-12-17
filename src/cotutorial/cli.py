@@ -56,6 +56,18 @@ from cotutorial.portal_sync import (
 )
 
 
+def _run_exit_code(overall_status: str, *, dry_run: bool = False) -> int:
+    """Exit code for a run: 0 completed, 2 awaiting a human, 1 otherwise.
+
+    A dry run never executes steps, so it cannot complete. A dry run whose
+    preflight is ``ready`` (machine steps could run) succeeded and exits 0;
+    ``blocked`` still exits 1 so scripts and the installer see the failure.
+    """
+    if overall_status == "completed" or (dry_run and overall_status == "ready"):
+        return 0
+    return 2 if overall_status == "awaiting_human" else 1
+
+
 def _graph_view() -> Any:
     """Lazy-import optional `twinerd-tui`-backed graph/GUI views only when graph/export flags run."""
     from cotutorial import graph_view
@@ -1089,7 +1101,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             ))
         else:
             print(format_run_report(tut, run))
-        return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+        return _run_exit_code(run.overall_status, dry_run=bool(getattr(args, "dry_run", False)))
 
     if args.command == "run":
         if not args.target and not args.resume_run_id:
@@ -1214,7 +1226,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm
                     )
                     print(f"!{ps['run']['reuse_url']}")
-            return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+            return _run_exit_code(run.overall_status, dry_run=bool(getattr(args, "dry_run", False)))
         eff_executor = str(args.executor or "standard")
         auto_uses_twinerd = False
         auto_routed_plan: Optional[Dict[str, Any]] = None
@@ -1362,7 +1374,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(f"!{portal_sync_res['run']['reuse_url']}")
             if tw_res:
                 print(f"Twinerd VM noVNC: !{tw_res.get('novnc_url') or tw_res.get('tellmesh_connect_url')}")
-        return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+        return _run_exit_code(run.overall_status, dry_run=bool(getattr(args, "dry_run", False)))
 
     if args.command == "runs":
         if args.revalidate:
@@ -2193,7 +2205,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(format_run_report(tut, run))
                     for line in export_lines:
                         print(line)
-                return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+                return _run_exit_code(run.overall_status, dry_run=bool(getattr(args, "dry_run", False)))
             tut, run = _run_with_browser(
                 args, args.target,
                 dry_run=args.dry_run,
@@ -2267,7 +2279,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(_registry_invocation_hint(args.target, tut, args))
                 for entry in _unused_allowlist_entries(tut, args.cmd):
                     print(f'note: --cmd entry matched no step and ran nothing: "{entry}"')
-            return 0 if run.overall_status == "completed" else (2 if run.overall_status == "awaiting_human" else 1)
+            return _run_exit_code(run.overall_status, dry_run=bool(getattr(args, "dry_run", False)))
         if args.reg_command == "save":
             from cotutorial.twinerd_executor import encode_twinerd_action_command, parse_cli_action_json
 
