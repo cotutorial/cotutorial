@@ -3,13 +3,13 @@
   "schema": "wellmanifest.docs/document/v2",
   "id": "diagnostic-flow",
   "kind": "analysis",
-  "version": 3,
+  "version": 4,
   "title": "Odbiór drogi od sygnału diagnostycznego do sprawdzonej naprawy",
   "status": "proposed",
   "owner": "cotutorial/cotutorial",
   "scope": "repository",
   "updated": "2026-12-17",
-  "source_revision": "b4ad2bf6091cb32061c9608ca517b0a5f5175296",
+  "source_revision": "ae7fd10c1b98840a66918d46ea502987367b83a5",
   "priority": "P2",
   "evidence": [
     "https://github.com/cotutorial/cotutorial/issues/192",
@@ -61,7 +61,7 @@ Dla HTTP 410 liczba zapytań do wycofanego modelu spadła z 54 do 18.
 |Ponowienie po zgubionej odpowiedzi GitHub tworzyło drugie zgłoszenie (30 z 30)|naprawione, [Planfile #609](https://github.com/semcod/planfile/pull/609)|
 |Planfile odrzucał zgłoszenie z Heyasa (HTTP 422)|naprawione, [Heyasa #1502](https://github.com/heyasa/heyasa/pull/1502)|
 |Heyasa nie zapisywała późniejszego potwierdzenia GitHub|naprawione, Heyasa #1502|
-|Modułu przyjęcia nie wywoływał żaden kod poza testami|jest proces, domyślnie wyłączony|
+|Modułu przyjęcia nie wywoływał żaden kod poza testami|jest proces, domyślnie wyłączony; rekordy z URTLog nie są mu jeszcze przekazywane, [#248](https://github.com/cotutorial/cotutorial/issues/248)|
 |Rekord incydentu tworzyło tylko archiwum diagnostyczne|naprawione: [URTLog #280](https://github.com/uritime/urtlog/pull/280), [Diagit #131](https://github.com/semcod/diagit/pull/131), [Monag #213](https://github.com/semcod/monag/pull/213) i [#214](https://github.com/semcod/monag/pull/214)|
 
 **Co dają prawdziwe rekordy:** 18 błędów HTTP 410 trafia do jednego zgłoszenia, a Reflex podaje ten sam
@@ -95,10 +95,11 @@ python docs/benchmarks/diagnostic_flow.py report przed.jsonl po.jsonl
 <!-- docs:section risks -->
 ## Ryzyka i następny krok
 
-Niczego nie wdrożono. Wycofanie: Planfile #609 i Heyasa #1502 cofa się niezależnie, a proces w Heyasa
+Część zmian działa na stacji roboczej od aktualizacji głównych katalogów; stan i dalsze kroki opisuje
+[plan wdrożenia](DIAGNOSTIC_ROLLOUT.md). Wycofanie: Planfile #609 i Heyasa #1502 cofa się niezależnie, a proces w Heyasa
 wyłącza brak zmiennej `HEYASA_INCIDENT_INTAKE`.
 
 Monitory wydają rekordy tylko po ustawieniu `URTLOG_INCIDENT_OWNER` i `URTLOG_INCIDENT_ENVIRONMENT`.
 Przed włączeniem trzeba wdrożyć Planfile z #609. Wersja 0.1.123 nie obsługuje klucza deduplikacji
-i Heyasa odmawia wtedy utworzenia zgłoszenia. Test wywołuje moduł przyjęcia wprost. Sam proces sprawdzają
-testy w Heyasa. Wybór operacji przez model zmierzono osobno w [odbiorze ApiFit](APIFIT_ROLLOUT.md).
+i Heyasa odmawia wtedy utworzenia zgłoszenia. Test sam przekazuje rekordy i wywołuje moduł przyjęcia wprost.
+Sam proces sprawdzają testy w Heyasa. Wybór operacji przez model zmierzono osobno w [odbiorze ApiFit](APIFIT_ROLLOUT.md).
