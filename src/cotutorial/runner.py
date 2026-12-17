@@ -1034,6 +1034,7 @@ def run_tutorial(
                 raise ValueError(
                     "--human-step refers to unknown or non-human step(s): " + ", ".join(unknown)
                 )
+        closed: List[str] = []
         for s in tut.steps:
             if s.actor != "human":
                 continue
@@ -1042,6 +1043,16 @@ def run_tutorial(
             deps_ok = all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in s.depends_on)
             if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
                 step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
+                closed.append(s.id)
+        if closed and mark_human_done:
+            # --human-done is a bulk acknowledgement: name the boundaries it closes so the
+            # operator sees the scope instead of discovering it in the saved run state.
+            print(
+                "note: --human-done marked human step(s) completed: "
+                + ", ".join(closed)
+                + " (use --human-step STEP_ID to acknowledge one boundary)",
+                file=sys.stderr,
+            )
 
     twinerd_share: Optional[Dict[str, Any]] = None
     twinerd_share_error: str = ""
@@ -1369,6 +1380,7 @@ def run_tutorial(
         # bounded by the number of human boundaries because every pass acknowledges at least one.
         wanted = None if mark_human_done else set(human_steps)
         acked = False
+        acked_ids: List[str] = []
         for s in tut.steps:
             if s.actor != "human":
                 continue
@@ -1378,6 +1390,14 @@ def run_tutorial(
             if deps_ok and (step_results.get(s.id) or {}).get("status") not in ("passed", "completed"):
                 step_results[s.id] = {"status": "completed", "message": "Marked completed by operator."}
                 acked = True
+                acked_ids.append(s.id)
+        if acked_ids and mark_human_done:
+            print(
+                "note: --human-done marked human step(s) completed: "
+                + ", ".join(acked_ids)
+                + " (use --human-step STEP_ID to acknowledge one boundary)",
+                file=sys.stderr,
+            )
         if acked:
             save_run(
                 TutorialRun(
@@ -1455,7 +1475,14 @@ def run_tutorial(
     if receipt_out:
         from cotutorial.run_receipt import build_run_receipt, write_run_receipt
 
-        write_run_receipt(receipt_out, build_run_receipt(tut, run))
+        receipt = build_run_receipt(tut, run)
+        write_run_receipt(receipt_out, receipt)
+        if receipt["actor"]["identity"] is None:
+            print(
+                "warning: receipt written without an actor identity; run 'cotutorial login' "
+                "for PersonAuth or set COTUTORIAL_RECEIPT_ACTOR",
+                file=sys.stderr,
+            )
     _emit_step_event("run_finish", run=run)
     return tut, run
 
