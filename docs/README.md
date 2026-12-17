@@ -12,4 +12,6 @@
 
 - [Odbiór adapterów ApiFit](ANALYSIS/APIFIT_ROLLOUT.md) — pomiar sześciu repozytoriów przed PLF-013…019 i po nich (2026-12-17): trafność, odmowy, p50/p95, wycofanie. Skrypt: [benchmarks/apifit_rollout.py](benchmarks/apifit_rollout.py)
 
+- [Odbiór drogi od sygnału do naprawy](ANALYSIS/DIAGNOSTIC_FLOW.md) — siedem wariantów przed zmianami D01…D11 i po nich (2026-12-17): duplikaty, utraty, odmowy, czas oraz cztery luki do zamknięcia przed wdrożeniem. Skrypt: [benchmarks/diagnostic_flow.py](benchmarks/diagnostic_flow.py)
+
 - [Diagnostyka i ponowne użycie operacji w CoTutorial](plan/diagnostic-flow.json) — przyczyny alarmów, próby NL i 12 zadań uzupełniających. [D01](https://github.com/cotutorial/cotutorial/issues/181), [D02](https://github.com/cotutorial/cotutorial/issues/182) i [D03](https://github.com/cotutorial/cotutorial/issues/183) można rozpocząć równolegle. Oba plany obejmują 21 zadań w 6 etapach.

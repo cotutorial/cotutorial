@@ -1,0 +1,92 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-204",
+  "summary": "Diagnostic flow acceptance",
+  "workstream": "integration",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-204/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+    "docs/README.md",
+    "docs/benchmarks/diagnostic_flow.py",
+    "docs/benchmarks/incident_identity.mjs"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "ba75d6dabdb84e750f60396c864ec670ccff36f1",
+    "targetBranch": "main",
+    "outcome": "Show whether a diagnostic signal reaches one ticket, one issue and an independent proof of repair",
+    "nonGoals": [
+      "Deployment.",
+      "Fixing the gaps found in other repositories."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 60,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 4,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "One script loads exported sources of a variant, drives the real functions and replaces only the network, Docker and the model. A small Node helper runs the incident claim of subactor/observability.",
+      "components": [
+        {
+          "name": "flow-acceptance",
+          "paths": [
+            "docs/benchmarks/diagnostic_flow.py",
+            "docs/benchmarks/incident_identity.mjs",
+            "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+            "docs/README.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report baseline.jsonl candidate.jsonl"
+        ],
+        "evidence": "Seven signals, at least 30 measured runs each, go through the code of the seven repositories before and after the plan, with doubles for GitHub, Docker and the model."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report baseline.jsonl candidate.jsonl"
+        ],
+        "evidence": "The report gives p50 and p95, wrong choices, duplicates, losses, time to confirmation and the share of correct refusals."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report baseline.jsonl candidate.jsonl"
+        ],
+        "evidence": "An audit hook finds no unintended process, connection or write, and each gap found has its own follow-up task."
+      }
+    ]
+  }
+}
