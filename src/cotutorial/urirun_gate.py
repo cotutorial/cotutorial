@@ -16,7 +16,7 @@ from cotutorial.models import Tutorial
 
 DECISION_LOOP_SCHEMA = "urirun.decision-loop.v1"
 ALLOWED_ACTION_SCHEMES = frozenset(
-    {"vm", "browser", "kvm", "shell", "proc", "subactor", "org", "secret", "human", "sensor", "trigger"}
+    {"vm", "browser", "kvm", "shell", "proc", "subactor", "org", "plesk", "secret", "human", "sensor", "trigger"}
 )
 _SECRET_VALUE_KEYS = frozenset({"password", "otp", "totp", "secret_value", "api_key", "private_key", "passphrase", "raw_secret", "token_value"})
 _SECRET_PATTERN = re.compile(r"(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|oqllm_live_[A-Za-z0-9]{8,}|BEGIN [A-Z ]*PRIVATE KEY)")
