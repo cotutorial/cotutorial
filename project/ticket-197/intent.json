@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-197",
+  "summary": "Recognize a direct prohibition of a read request",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-197/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "crates/cotutorial-kernel/src/lib.rs",
+    "src/cotutorial/__init__.py",
+    "tests/test_algorithmic_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "994381700e637db3c2176190366a0e03a9af2b9b",
+    "targetBranch": "main",
+    "outcome": "Recognize a direct prohibition of a read request",
+    "nonGoals": [
+      "General negation parsing or other languages."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Match read verbs only right after an imperative prohibition, in the kernel and the Python fallback. Adding them to the action list would turn 'has no sudo, list secrets' into a negation.",
+      "components": [
+        {
+          "name": "negation",
+          "paths": [
+            "crates/cotutorial-kernel/src/lib.rs",
+            "src/cotutorial/__init__.py",
+            "tests/test_algorithmic_decision.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit and rebuild the kernel."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_algorithmic_decision.py"
+        ],
+        "evidence": "An English or Polish prohibition directly before a read verb is a negation and gives no plan."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_algorithmic_decision.py"
+        ],
+        "evidence": "A missing privilege, a failed read or a statement about a person is still not a negation, and the kernel and its Python fallback agree."
+      }
+    ]
+  }
+}
