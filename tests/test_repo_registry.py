@@ -123,6 +123,57 @@ def test_registry_discovers_repositories_and_seals_valid_apifit_catalog(workspac
     assert apifit_uribus.catalog_snapshot(catalog) == catalog
 
 
+def test_poa_registry_manifest_discovers_operations_for_any_repo(tmp_path):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    root = tmp_path / "workspace"
+    _repo(root, "semcod/diagit", revision="5" * 40, pyproject=True)
+    manifest = root / "semcod/diagit/src/diagit/poa_registry.py"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(
+        "OPERATIONS = (\n"
+        "    {'id': 'diagit.query.summary', 'uri': 'proc://diagit/query/summary', "
+        "'pl': 'pokaż podsumowanie', 'en': 'show summary'},\n"
+        "    {'id': 'diagit.query.findings', 'uri': 'proc://diagit/query/findings', "
+        "'pl': 'pokaż problemy', 'en': 'show findings'},\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    registry = build_repo_registry([root], ttl_seconds=60)
+    entry = next(row for row in registry["repositories"] if row["name"] == "semcod/diagit")
+    assert entry["operations"] == [
+        "semcod/diagit:proc://diagit/query/summary",
+        "semcod/diagit:proc://diagit/query/findings",
+    ]
+    assert registry["operationLabels"]["semcod/diagit:proc://diagit/query/summary"] == (
+        "Diagit: pokaż podsumowanie / show summary"
+    )
+    assert len(registry["apiFitCatalog"]["operations"]) == 2
+    assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
+
+
+def test_poa_registry_manifest_overrides_hostguard_builtin(tmp_path):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    root = tmp_path / "workspace"
+    _repo(root, "twinerd/hostguard", revision="6" * 40, pyproject=True)
+    manifest = root / "twinerd/hostguard/hostguard/poa_registry.py"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(
+        "OPERATIONS: tuple[dict, ...] = (\n"
+        "    {'id': 'hostguard.custom', 'uri': 'proc://hostguard/custom/v1', "
+        "'title': 'Custom doctor', 'pl': 'sprawdź hosta', 'en': 'hostguard custom', "
+        "'args': ('doctor', '--format', 'json')},\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    registry = build_repo_registry([root], ttl_seconds=60)
+    entry = next(row for row in registry["repositories"] if row["name"] == "twinerd/hostguard")
+    assert entry["operations"] == ["twinerd/hostguard:proc://hostguard/custom/v1"]
+    assert registry["operationLabels"]["twinerd/hostguard:proc://hostguard/custom/v1"] == (
+        "Hostguard: sprawdź hosta / hostguard custom"
+    )
+    assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
+
+
 def test_local_reader_refresh_and_digest_binding(workspace):
     old_now = datetime.now(timezone.utc) - timedelta(hours=1)
     registry = build_repo_registry([workspace], now=old_now, ttl_seconds=60)

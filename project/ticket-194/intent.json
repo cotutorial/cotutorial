@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-194",
+  "summary": "feat(registry): discover read-only operations from repo poa_registry manifests",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-194/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "6808a38db2d566becaf9dd332b32488d96eb29a0",
+    "targetBranch": "main",
+    "outcome": "The dynamic registry discovers read-only operations from repository-local poa_registry.py OPERATIONS literals for any scanned repository, uses them for Hostguard instead of the hardcoded fallback, and keeps built-in fallbacks when no manifest exists.",
+    "nonGoals": [
+      "Importing or executing arbitrary repository Python code.",
+      "Changing operation schemas, URIs or execution permissions.",
+      "Discovering operations written only as imperative code or comprehensions."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Use ast.literal_eval on module-level OPERATIONS tuple/list literals in bounded poa_registry.py files, derive service-prefixed labels from pl/en/title, and fall back to built-in FixOS/Hostguard operations when none are discovered.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; dynamic repo manifests are ignored and only hardcoded FixOS/Hostguard operations are emitted."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "A repository poa_registry.py OPERATIONS literal contributes operations and service-prefixed labels to a sealed valid ApiFit catalog."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "Hostguard's repo manifest overrides the built-in fallback while repositories without a manifest still use built-ins."
+      }
+    ]
+  }
+}
