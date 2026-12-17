@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-202",
+  "summary": "feat(registry): discover FixOS canonical read operations from ask profiles",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-202/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "ece42c77604f9a0fcf1dd495faaa6edae82adb54",
+    "targetBranch": "main",
+    "outcome": "The dynamic registry discovers FixOS read-only CANONICAL_OPERATIONS from its poa_registry manifest, normalizes fixos:// URIs to proc://, labels them from ask_profile _PHRASES, filters mutating operations, and balances the eight ApiFit read choices across services.",
+    "nonGoals": [
+      "Executing repository Python code or importing fixos modules.",
+      "Changing operation schemas, permissions or execution authority.",
+      "Discovering operations expressed only as runtime/comprehension values."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Parse OperationSpec call literals in CANONICAL_OPERATIONS and _PHRASES literal dicts with ast.literal_eval, normalize fixos:// to proc://, filter non-read operations, and select up to eight DiagnosticCatalog operations round-robin by owner.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; FixOS falls back to the four built-in operations and DiagnosticCatalog resumes first-eight insertion order."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "FixOS read operations are discovered with proc:// URIs and service-prefixed labels, while mutating OperationSpec entries are excluded."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "When more than eight operations exist, DiagnosticCatalog round-robins owners and retains all Hostguard choices."
+      }
+    ]
+  }
+}

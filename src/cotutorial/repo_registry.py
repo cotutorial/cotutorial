@@ -264,7 +264,20 @@ def _service_name(owner: str) -> str:
 
 def _service_label(owner: str) -> str:
     service = _service_name(owner)
+    if service.casefold() == "fixos":
+        return "FixOS"
     return service[:1].upper() + service[1:]
+
+
+def _normalize_process_uri(raw: str) -> str:
+    uri = raw.strip()
+    if uri.startswith("proc://"):
+        return uri
+    if "://" in uri:
+        scheme, rest = uri.split("://", 1)
+        if scheme and rest:
+            return f"proc://{scheme}/{rest.lstrip('/')}"
+    return uri
 
 
 def _manifest_label(owner: str, record: Mapping[str, Any], uri: str) -> str:
@@ -305,28 +318,111 @@ def _read_poa_manifest(path: Path) -> list[dict[str, Any]]:
                     target = node.targets[0].id
                 elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                     target = node.target.id
-                if target != "OPERATIONS" or node.value is None:
+                if target == "OPERATIONS" and node.value is not None:
+                    try:
+                        value = ast.literal_eval(node.value)
+                    except (SyntaxError, ValueError):
+                        continue
+                    if isinstance(value, (list, tuple)):
+                        records.extend(item for item in value if isinstance(item, Mapping))
+                elif target == "CANONICAL_OPERATIONS" and node.value is not None:
+                    if not isinstance(node.value, (ast.Tuple, ast.List)):
+                        continue
+                    for element in node.value.elts:
+                        if not isinstance(element, ast.Call):
+                            continue
+                        func = element.func
+                        name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+                        if name != "OperationSpec":
+                            continue
+                        values: dict[str, Any] = {}
+                        for keyword in element.keywords:
+                            if keyword.arg is None:
+                                continue
+                            try:
+                                values[keyword.arg] = ast.literal_eval(keyword.value)
+                            except (SyntaxError, ValueError):
+                                continue
+                        if isinstance(values.get("operation_id"), str) and isinstance(values.get("process_uri"), str):
+                            records.append(
+                                {
+                                    "operation_id": values["operation_id"],
+                                    "uri": values["process_uri"],
+                                    "effect": values.get("effect"),
+                                    "destructive_hint": values.get("destructive_hint", False),
+                                    "available": values.get("available", True),
+                                    "title": values.get("title", ""),
+                                }
+                            )
+    return records
+
+
+def _read_phrases(path: Path) -> dict[str, tuple[str, str]]:
+    phrases: dict[str, tuple[str, str]] = {}
+    seen_files = 0
+    for current, dirs, files in os.walk(path):
+        dirs[:] = sorted(name for name in dirs if name not in _PRUNED_DIRS and not name.startswith("."))
+        for filename in sorted(files):
+            if filename != "ask_profile.py":
+                continue
+            seen_files += 1
+            if seen_files > MAX_SCAN_FILES:
+                return phrases
+            file_path = Path(current) / filename
+            try:
+                if file_path.stat().st_size > MAX_SCAN_BYTES:
+                    continue
+                tree = ast.parse(file_path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, SyntaxError, ValueError):
+                continue
+            for node in tree.body:
+                target = None
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    target = node.targets[0].id
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    target = node.target.id
+                if target != "_PHRASES" or node.value is None:
                     continue
                 try:
                     value = ast.literal_eval(node.value)
                 except (SyntaxError, ValueError):
                     continue
-                if isinstance(value, (list, tuple)):
-                    records.extend(item for item in value if isinstance(item, Mapping))
-    return records
+                if not isinstance(value, Mapping):
+                    continue
+                for key, pair in value.items():
+                    if (
+                        isinstance(key, str)
+                        and isinstance(pair, (list, tuple))
+                        and len(pair) >= 2
+                        and isinstance(pair[0], str)
+                        and isinstance(pair[1], str)
+                    ):
+                        phrases[key] = (pair[0], pair[1])
+    return phrases
 
 
 def _discover_poa_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
     service = _service_name(owner)
     discovered: list[tuple[dict[str, Any], str]] = []
     seen: set[str] = set()
+    phrases = _read_phrases(path)
     for record in _read_poa_manifest(path):
-        uri = str(record.get("uri") or "").strip()
+        if record.get("effect") not in (None, "read", "pure"):
+            continue
+        if record.get("destructive_hint"):
+            continue
+        if record.get("available") is False:
+            continue
+        uri = _normalize_process_uri(str(record.get("uri") or ""))
         if not uri.startswith("proc://") or uri in seen:
             continue
+        key = str(record.get("operation_id") or record.get("id") or "")
+        enriched = dict(record)
+        if key in phrases:
+            enriched["pl"], enriched["en"] = phrases[key]
         seen.add(uri)
         operation = _operation(owner, uri, f"{service}:read")
-        discovered.append((operation, _manifest_label(owner, record, uri)))
+        discovered.append((operation, _manifest_label(owner, enriched, uri)))
     return discovered
 
 
@@ -489,17 +585,36 @@ def build_diagnostic_catalog(registry: Mapping[str, Any], arguments: Mapping[str
     snapshot = registry["apiFitCatalog"]
     labels = registry.get("operationLabels")
     labels = labels if isinstance(labels, Mapping) else {}
-    operations: dict[str, str] = {}
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    order: list[str] = []
     for operation in snapshot.get("operations", []):
         operation_id = str(operation.get("id") or "")
-        if not operation_id or operation_id in operations:
+        if not operation_id:
             continue
-        if len(operations) >= MAX_READ_CHOICES:
-            break
+        owner = str(operation.get("owner") or "")
+        if owner not in grouped:
+            grouped[owner] = []
+            order.append(owner)
         label = str(labels.get(operation_id) or operation.get("uri") or "").strip()
         if not label:
             label = operation_id
-        operations[operation_id] = label[:256]
+        grouped[owner].append((operation_id, label[:256]))
+    operations: dict[str, str] = {}
+    index = 0
+    while len(operations) < MAX_READ_CHOICES:
+        added = False
+        for owner in order:
+            rows = grouped[owner]
+            if index >= len(rows):
+                continue
+            operation_id, label = rows[index]
+            operations.setdefault(operation_id, label)
+            added = True
+            if len(operations) >= MAX_READ_CHOICES:
+                break
+        if not added:
+            break
+        index += 1
     if not operations:
         raise ValueError("empty_catalog")
     return DiagnosticCatalog(
