@@ -233,6 +233,22 @@ _NEG_ACTION_STEMS = (
     "wlacz", "aktualiz", "resetuj", "czysc", "wyczysc", "zapisuj", "zapisz", "udostepn", "ujawn", "pokazuj",
     "pokaz", "wydawaj", "wydaj", "tworz", "utworz", "generuj", "podmien", "commituj", "pushuj", "merguj",
 )
+# Read verbs count only right after an imperative prohibition (see negation_forbids_read in the kernel).
+_NEG_READS = frozenset({
+    "list", "read", "check", "display", "fetch", "inspect", "query", "listuj", "wylistuj", "czytaj", "odczytuj",
+    "sprawdzaj", "wyswietlaj", "wypisuj", "pobieraj", "podawaj",
+})
+
+
+def _negation_forbids_read(toks: List[str], at: int) -> bool:
+    before = toks[at - 1] if at > 0 else ""
+    if toks[at] == "not":
+        imperative, subject = before == "do", toks[at - 2] if at > 1 else ""
+    else:
+        imperative, subject = toks[at] in ("nie", "never", "dont"), before
+    if not imperative or subject in ("i", "we", "you", "they"):
+        return False
+    return next((tok for tok in toks[at + 1:] if tok not in _NEG_FILLER), "") in _NEG_READS
 
 
 def _detect_negation_fallback(query: str) -> bool:
@@ -244,6 +260,8 @@ def _detect_negation_fallback(query: str) -> bool:
             return True
         if tok not in _NEG_PARTICLES:
             continue
+        if _negation_forbids_read(toks, i):
+            return True
         seen = 0
         for nxt in toks[i + 1:]:
             if seen >= 2:

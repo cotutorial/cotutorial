@@ -7,6 +7,8 @@ import urllib.error
 from io import BytesIO
 from unittest.mock import patch
 
+import pytest
+
 from cotutorial import cli, detect_negation, extract_slots, match_intent
 from cotutorial.decision import decide_action_uri, enforce_secret_boundaries
 from cotutorial.models import Tutorial
@@ -49,6 +51,22 @@ def test_rust_levenshtein_negation_and_slot_extraction() -> None:
     assert slots["vm"] == "dev-onboarding"
     assert slots["field"] == "api_key"
     assert sample_secret not in json.dumps(slots)
+
+
+@pytest.mark.parametrize(("query", "negated"), [
+    ("Do not list tutorial runs", True), ("Please do not list tutorial runs", True), ("Don't list templates", True),
+    ("never read the vault", True), ("Nie listuj szablonów", True), ("Proszę nie sprawdzaj teraz statusu", True),
+    ("list templates", False), ("the host has no sudo, list secrets in lockerless", False),
+    ("I don't read Polish, show the guide", False), ("The app could not read the file", False),
+    ("nie mam dostępu, sprawdź status", False),
+])
+def test_a_direct_prohibition_of_a_read_is_a_negation(query, negated) -> None:
+    from cotutorial import _detect_negation_fallback
+    from cotutorial.ask import plan
+
+    assert detect_negation(query) is _detect_negation_fallback(query) is negated
+    if negated:
+        assert plan(query)["selected_uri"] == ""
 
 
 def test_system_one_decide_offline_remote_and_policy_gates() -> None:

@@ -463,6 +463,27 @@ fn negation_is_filler(tok: &str) -> bool {
     )
 }
 
+/// Read verbs count only right after an imperative prohibition: "do not list" forbids,
+/// while "the host has no sudo, list secrets" and "I don't read Polish" do not.
+fn negation_forbids_read(toks: &[&str], at: usize) -> bool {
+    let before = if at > 0 { toks[at - 1] } else { "" };
+    let (imperative, subject) = match toks[at] {
+        "nie" | "never" | "dont" => (true, before),
+        "not" => (before == "do", if at > 1 { toks[at - 2] } else { "" }),
+        _ => (false, ""),
+    };
+    if !imperative || matches!(subject, "i" | "we" | "you" | "they") {
+        return false;
+    }
+    matches!(
+        toks[at + 1..].iter().copied().find(|tok| !negation_is_filler(tok)),
+        Some(
+            "list" | "read" | "check" | "display" | "fetch" | "inspect" | "query" | "listuj" | "wylistuj"
+                | "czytaj" | "odczytuj" | "sprawdzaj" | "wyswietlaj" | "wypisuj" | "pobieraj" | "podawaj"
+        )
+    )
+}
+
 pub fn detect_negation_str(query: &str) -> bool {
     let normalized = query.replace("n't", "nt").replace("n’t", "nt");
     let folded = fold_ascii_token(&normalized);
@@ -473,6 +494,9 @@ pub fn detect_negation_str(query: &str) -> bool {
         }
         if !negation_is_particle(tok) {
             continue;
+        }
+        if negation_forbids_read(&toks, i) {
+            return true;
         }
         let mut seen = 0usize;
         for &nxt in &toks[i + 1..] {
