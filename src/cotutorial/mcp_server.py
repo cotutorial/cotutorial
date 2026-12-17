@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, TextIO
 
 from cotutorial import __version__ as SERVER_VERSION
 from cotutorial.contracts import LOCAL_TOOLS as _LOCAL
+from cotutorial.diagnostic_catalog import DiagnosticCatalog
 from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures
 from cotutorial.surface_executor import discover_surfaces
 from cotutorial.task_router import route_tutorial_step
@@ -90,14 +91,16 @@ def list_mcp_tools() -> List[Dict[str, Any]]:
     return [dict(tool) for tool in MCP_TOOLS] + _local_tools()
 
 
-def call_mcp_tool(name: str, arguments: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+def call_mcp_tool(
+    name: str, arguments: Optional[Mapping[str, Any]] = None, *, catalog: DiagnosticCatalog | None = None,
+) -> Dict[str, Any]:
     """Dispatch a single read-only/planning MCP tool call fail-closed."""
     args: Dict[str, Any] = dict(arguments or {})
     if name == "cotutorial_ask":
         from cotutorial.ask import plan
         if set(args) != {"query"}:
             raise ValueError("Expected only query")
-        return plan(args["query"])
+        return plan(args["query"], catalog=catalog)
     if name == "cotutorial_heyasa_preflight":
         from cotutorial.heyasa_publish import preflight
         if set(args) - {"scope"}:
@@ -145,7 +148,9 @@ def _jsonrpc_error(msg_id: Any, code: int, message: str) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
 
-def handle_jsonrpc_message(raw_message: Mapping[str, Any], *, profile: str = "standard") -> Optional[Dict[str, Any]]:
+def handle_jsonrpc_message(
+    raw_message: Mapping[str, Any], *, profile: str = "standard", catalog: DiagnosticCatalog | None = None,
+) -> Optional[Dict[str, Any]]:
     """Handle one parsed JSON-RPC 2.0 request/notification dict."""
     if not isinstance(raw_message, Mapping) or raw_message.get("jsonrpc") != "2.0":
         return _jsonrpc_error(raw_message.get("id") if isinstance(raw_message, Mapping) else None, -32600, "Invalid JSON-RPC 2.0 request")
@@ -199,7 +204,7 @@ def handle_jsonrpc_message(raw_message: Mapping[str, Any], *, profile: str = "st
                 from cotutorial.runner import handle_jsonrpc
                 return handle_jsonrpc(dict(raw_message))
         try:
-            payload = call_mcp_tool(tool_name, tool_args)
+            payload = call_mcp_tool(tool_name, tool_args, catalog=catalog)
             meta = {}
             if tool_name in _LOCAL:
                 from cotutorial.contracts import COTUTORIAL_OPERATIONS
@@ -225,7 +230,10 @@ def handle_jsonrpc_message(raw_message: Mapping[str, Any], *, profile: str = "st
     return _jsonrpc_error(msg_id, -32601, f"Method not found: {method}")
 
 
-def serve_mcp_stdio(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None, *, profile: str = "standard") -> int:
+def serve_mcp_stdio(
+    stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None, *,
+    profile: str = "standard", catalog: DiagnosticCatalog | None = None,
+) -> int:
     """Serve line-delimited JSON-RPC 2.0 MCP requests over stdio."""
     in_stream = stdin or sys.stdin
     out_stream = stdout or sys.stdout
@@ -238,7 +246,7 @@ def serve_mcp_stdio(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = N
         except json.JSONDecodeError as exc:
             resp: Optional[Dict[str, Any]] = _jsonrpc_error(None, -32700, f"Parse error: {exc.msg}")
         else:
-            resp = handle_jsonrpc_message(msg, profile=profile)
+            resp = handle_jsonrpc_message(msg, profile=profile, catalog=catalog)
         if resp is not None:
             out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
             out_stream.flush()
