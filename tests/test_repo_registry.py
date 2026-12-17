@@ -351,6 +351,29 @@ def test_cli_decide_fails_closed_on_invalid_environment_registry(
     assert payload["execution_allowed"] is False
 
 
+def test_cli_mcp_registry_option_loads_catalog(workspace, tmp_path, monkeypatch):
+    from cotutorial.cli import main
+    from cotutorial.mcp_server import serve_mcp_stdio
+
+    registry = build_repo_registry([workspace])
+    path = write_repo_registry(registry, tmp_path / "registry.json")
+    captured = {}
+
+    def fake_serve(*, profile="standard", catalog=None):
+        captured["profile"] = profile
+        captured["catalog"] = catalog
+        return 0
+
+    monkeypatch.setattr("cotutorial.mcp_server.serve_mcp_stdio", fake_serve)
+    assert main(["mcp", "--registry", str(path)]) == 0
+    assert captured["profile"] == "full"
+    assert FIXOS_DISK_ID in captured["catalog"].operations
+    assert HOSTGUARD_STATUS_ID in captured["catalog"].operations
+    assert serve_mcp_stdio is not None
+
+    assert main(["mcp", "--registry", str(tmp_path / "missing.json")]) == 2
+
+
 def test_mcp_stdio_loads_registry_from_environment(
     workspace, tmp_path, monkeypatch
 ):
