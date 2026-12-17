@@ -1,0 +1,86 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-190",
+  "summary": "feat(mcp): load local repo/ApiFit registry from environment for MCP ask",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-190/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/mcp_server.py",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "7b30178cc4ec5ccb40acc3893bbb4a7c2bd597d4",
+    "targetBranch": "main",
+    "outcome": "CoTutorial MCP stdio loads the local repo/ApiFit registry selected by COTUTORIAL_REPO_REGISTRY when no explicit DiagnosticCatalog is supplied, and fails closed with invalid_repo_registry for an unreadable or invalid registry file.",
+    "nonGoals": [
+      "Changing the MCP CLI interface or default behavior when the environment variable is unset.",
+      "Changing MCP tool schemas or adding mutation permissions.",
+      "Replacing explicit catalog injection used by tests and hosts."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add repo_registry.diagnostic_catalog_from_env, call it once in serve_mcp_stdio when catalog is None, and return a JSON-RPC invalid_repo_registry error with exit code 2 on invalid registry.",
+      "components": [
+        {
+          "name": "dynamic-repo-registry",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "src/cotutorial/mcp_server.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "COTUTORIAL_REPO_REGISTRY environment switch for MCP stdio catalog."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit; MCP stdio again ignores COTUTORIAL_REPO_REGISTRY and uses only an explicitly supplied catalog."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "serve_mcp_stdio with COTUTORIAL_REPO_REGISTRY and cotutorial_ask routes to Hostguard through the dynamic registry with execution disabled."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "An invalid environment registry returns exit code 2 and JSON-RPC error invalid_repo_registry."
+      }
+    ]
+  }
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any, Dict, List, Mapping, Optional, TextIO
 
@@ -237,6 +238,21 @@ def serve_mcp_stdio(
     """Serve line-delimited JSON-RPC 2.0 MCP requests over stdio."""
     in_stream = stdin or sys.stdin
     out_stream = stdout or sys.stdout
+    if catalog is None:
+        from cotutorial.repo_registry import diagnostic_catalog_from_env
+
+        try:
+            catalog = diagnostic_catalog_from_env()
+        except (OSError, ValueError, KeyError):
+            out_stream.write(
+                json.dumps(
+                    _jsonrpc_error(None, -32603, "invalid_repo_registry"),
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            out_stream.flush()
+            return 2
     for raw_line in in_stream:
         line = raw_line.strip()
         if not line:

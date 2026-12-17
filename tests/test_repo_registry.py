@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError
@@ -264,3 +265,39 @@ def test_cli_repo_registry_and_ask_registry(workspace, tmp_path, monkeypatch, ca
     assert decided["selected_uri"] == FIXOS_DISK_URI
     assert decided["executed"] is False
     assert decided["execution_allowed"] is False
+
+
+def test_mcp_stdio_loads_registry_from_environment(
+    workspace, tmp_path, monkeypatch
+):
+    chooser = pytest.importorskip("apifit.read_choice")
+    from cotutorial.mcp_server import serve_mcp_stdio
+
+    registry = build_repo_registry([workspace])
+    path = write_repo_registry(registry, tmp_path / "registry.json")
+    monkeypatch.setenv("COTUTORIAL_REPO_REGISTRY", str(path))
+    monkeypatch.setattr(
+        chooser, "_request", lambda req: _model_reply(req, HOSTGUARD_STATUS_ID)
+    )
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "cotutorial_ask", "arguments": {"query": "Sprawdź stan hosta"}},
+    }
+    output = io.StringIO()
+    assert serve_mcp_stdio(io.StringIO(json.dumps(request) + "\n"), output) == 0
+    payload = json.loads(output.getvalue())["result"]["structuredContent"]
+    assert payload["state"] == "plan"
+    assert payload["selected_uri"] == HOSTGUARD_STATUS_URI
+    assert payload["execution_allowed"] is False
+    assert payload["catalog_preview"]["request"]["plan_only"] is True
+
+
+def test_mcp_stdio_rejects_invalid_registry_environment(tmp_path, monkeypatch):
+    from cotutorial.mcp_server import serve_mcp_stdio
+
+    monkeypatch.setenv("COTUTORIAL_REPO_REGISTRY", str(tmp_path / "missing.json"))
+    output = io.StringIO()
+    assert serve_mcp_stdio(io.StringIO("{}\n"), output) == 2
+    assert json.loads(output.getvalue())["error"]["message"] == "invalid_repo_registry"

@@ -421,3 +421,12 @@ def build_diagnostic_catalog(registry: Mapping[str, Any], arguments: Mapping[str
         operations=operations,
         arguments=dict(arguments or {}),
     )
+
+
+def diagnostic_catalog_from_env(environ: Mapping[str, str] | None = None):
+    """Load the registry selected by COTUTORIAL_REPO_REGISTRY, or None when unset."""
+    env = os.environ if environ is None else environ
+    raw = str(env.get("COTUTORIAL_REPO_REGISTRY") or "").strip()
+    if not raw:
+        return None
+    return build_diagnostic_catalog(load_repo_registry(raw))
