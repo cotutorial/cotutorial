@@ -36,6 +36,20 @@ def plan(query: str, *, catalog: DiagnosticCatalog | None = None) -> dict:
 
 
 def run_cli(query: str, *, plan_only: bool, catalog: DiagnosticCatalog | None = None) -> dict:
+    if catalog is None:
+        from cotutorial.repo_registry import diagnostic_catalog_from_env
+
+        try:
+            catalog = diagnostic_catalog_from_env()
+        except (OSError, ValueError, KeyError) as exc:
+            return {
+                "query": redact_secrets(query),
+                "state": "blocked",
+                "selected_uri": "",
+                "execution_allowed": False,
+                "blocked_by_constraint": "invalid_repo_registry",
+                "error": str(exc),
+            }
     result = plan(query, catalog=catalog)
     if (plan_only or result["state"] != "plan" or result.get("template_id") not in (TEMPLATE, LOCAL_TEMPLATE)
             or result.get("slots", {}).get("host") != HOST):
