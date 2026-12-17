@@ -61,12 +61,20 @@ A failing probe appends the redacted stderr tail, e.g.
 | `--expect-exit N` (on `registry save`) | the exit code that counts as success for a saved step |
 | `--allow-shell-probes` | the only opt-in for executing shell probes |
 | `--yes` | authorise mutating steps |
-| `--human-step STEP_ID` | acknowledge exactly that human boundary |
+| `--human-step STEP_ID` | acknowledge exactly that human boundary; `STEP_ID` is the step `id` from the plan |
 | `--human-done` | acknowledge every pending human boundary |
 
 Matching is exact string equality: no prefixes, no wildcards. `run` prints a `note:` for every
 `--cmd` entry that matched no step, and a skipped step lists its `bang_commands` plus the
 `--cmd STEP_ID="<command>"` syntax that would run one.
+
+`STEP_ID` is the exact step `id` the plan prints, for example `gate-a`,
+`step-final-safety-review`, or an OQL block id such as `step-4-owner-approves-the-adoption`.
+OQL block ids are built as `step-<N>-<block name>` where the block name is lowercased, every
+run of characters outside `a-z0-9` becomes `-`, and the slug is cut to 48 characters; a name
+that collides with an existing id gets an extra `-<N>` suffix. `--human-done` is bulk by
+design: it marks every pending human boundary and lists the ids it closed on stderr, so pass
+`--human-step STEP_ID` when only one boundary is meant.
 
 ## 4. Execution
 
@@ -88,12 +96,22 @@ gates only become acknowledgeable once their dependencies settle.
 `--receipt-out PATH` writes `cotutorial.run-receipt/v1`: plan digest, run id, per-step outcome, probe
 origin, and `commands: [{command, exit, stdoutSha256}]` — never raw stdout.
 
+The actor is `COTUTORIAL_RECEIPT_ACTOR` when that variable is set (`actor.source:
+COTUTORIAL_RECEIPT_ACTOR`); otherwise a stored PersonAuth session (`cotutorial login`) supplies the
+principal (`actor.source: personauth`). With a stored session the digest is signed with
+`hmac-sha256` keyed by the session token (`signature: {alg, keyId, value}`). With neither,
+`actor.identity` and `signature` are `null` and writing the receipt prints a warning. The digest
+covers the unsigned body (with `signature` blanked), so existing unsigned receipts verify unchanged.
+
 ```
 cotutorial receipt verify PATH      # recompute the digest, check schema and required fields
 ```
 
-Verification proves the file is internally consistent. It says nothing about who produced it, which
-is why every report ends with `integrity and structure only; this is never approval`.
+Verification proves the file is internally consistent, and validates an `hmac-sha256` signature
+against the local PersonAuth session when one matches `keyId`. A well-formed signature with no
+matching local session is reported as unverified, not rejected; unsupported signature formats are
+errors. The report says nothing about approval, which is why every report ends with
+`integrity and structure only; this is never approval`.
 
 ## 7. Registry workflow
 
