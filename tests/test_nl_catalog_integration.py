@@ -127,6 +127,17 @@ def test_refusal_never_falls_through_to_legacy_router(diagnostic, fault, monkeyp
     assert "catalog_preview" not in refused
 
 
+@pytest.mark.parametrize(("arguments", "code"), [({}, "missing_argument"), ({"scope": 42}, "invalid_argument")])
+def test_argument_refusal_is_a_stable_code_for_all_entry_points(diagnostic, arguments, code):
+    admitted, _, _ = diagnostic
+    catalog = DiagnosticCatalog(admitted.read, admitted.operations, arguments)
+    asked = plan("Show Heyasa status", catalog=catalog)
+    decided = decide_action_uri("Show Heyasa status", catalog=catalog)
+    mcp = _mcp("Show Heyasa status", catalog)["result"]["structuredContent"]
+    assert asked == decided == mcp
+    assert asked["state"] == "blocked" and asked["blocked_by_constraint"] == code
+
+
 def test_catalog_does_not_override_explicit_legacy_candidate_constraints(diagnostic):
     catalog, model, _ = diagnostic
     result = decide_action_uri("Show Heyasa status", catalog=catalog, candidates=[])

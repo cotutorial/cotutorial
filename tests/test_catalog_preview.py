@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import sys
 from unittest.mock import Mock, call
+from urllib.error import HTTPError
 
 import pytest
 
@@ -117,8 +118,11 @@ def test_discovery_change_is_denied_before_choosing(snapshot, kind):
     if kind not in {"modified", "changed_permission"}:
         snapshot["catalogDigest"] = _seal(snapshot)
     choose = Mock()
-    with pytest.raises(CatalogPreviewError):
+    with pytest.raises(CatalogPreviewError) as refused:
         _preview(Mock(return_value=snapshot), choose)
+    assert refused.value.code == {
+        "removed": "no_allowed_operation", "unavailable": "unavailable_executor",
+    }.get(kind, "catalog_changed")
     choose.assert_not_called()
 
 
@@ -131,16 +135,38 @@ def test_discovery_change_is_denied_before_choosing(snapshot, kind):
 ])
 def test_confirmation_must_match_discovery(snapshot, confirmation, key, value):
     read = Mock(side_effect=[snapshot, {**confirmation, key: value}])
-    with pytest.raises(CatalogPreviewError, match="preview_changed"):
+    with pytest.raises(CatalogPreviewError, match="^catalog_changed$"):
         _preview(read, Mock(return_value=OPERATION_ID))
 
 
-@pytest.mark.parametrize("arguments", [{"scope": 42}, {"scope": "repo", "execute": True}, {}])
-def test_api_schema_is_required_before_confirmation(snapshot, arguments):
+@pytest.mark.parametrize(("arguments", "code"), [
+    ({"scope": 42}, "invalid_argument"),
+    ({"scope": "repo", "execute": True}, "invalid_argument"),
+    ([], "invalid_argument"),
+    ({}, "missing_argument"),
+])
+def test_api_schema_is_required_before_confirmation(snapshot, arguments, code):
     read = Mock(return_value=snapshot)
-    with pytest.raises(CatalogPreviewError):
+    with pytest.raises(CatalogPreviewError) as refused:
         _preview(read, Mock(return_value=OPERATION_ID), arguments)
+    assert refused.value.code == str(refused.value) == code
     assert read.call_count == 1
+
+
+def test_undeclared_argument_is_invalid_even_when_the_schema_is_open(snapshot):
+    del snapshot["operations"][0]["inputSchema"]["additionalProperties"]
+    snapshot["catalogDigest"] = _seal(snapshot)
+    with pytest.raises(CatalogPreviewError) as refused:
+        _preview(Mock(return_value=snapshot), Mock(return_value=OPERATION_ID), {"scope": "repo", "other": 1})
+    assert refused.value.code == "invalid_argument"
+
+
+@pytest.mark.parametrize(("status", "code"), [(409, "catalog_changed"), (503, "catalog_read_failed")])
+def test_confirmation_http_status_keeps_a_stable_code(snapshot, status, code):
+    error = HTTPError("http://127.0.0.1/v1/poa/preview", status, "private detail", None, None)
+    with pytest.raises(CatalogPreviewError) as refused:
+        _preview(Mock(side_effect=[snapshot, error]), Mock(return_value=OPERATION_ID))
+    assert refused.value.code == code
 
 
 def test_runtime_problems_do_not_fall_back_to_execution(snapshot):

@@ -207,7 +207,7 @@ def _decide_catalog(query: str, context: DiagnosticCatalog, candidates: list[str
         try:
             plan = preview_diagnostic(context, safe_query)
         except CatalogPreviewError as exc:
-            reason = str(exc).split(":", 1)[0]
+            reason = exc.code
 
     uri = plan["request"]["uri"] if plan else ""
     status = "proposed" if plan else "blocked"

@@ -6,20 +6,43 @@ import hashlib
 import json
 from collections.abc import Callable, Set
 from typing import Any
+from urllib.error import HTTPError
 
 ReadCatalog = Callable[[str, dict[str, str]], dict[str, Any]]
 ChooseOperation = Callable[[tuple[str, ...]], str | None]
 
 
+_CHANGED = frozenset({"catalog_digest_mismatch", "expired_catalog"})
+_INVALID_ARGUMENT = frozenset({
+    "ambiguous_field", "object_required", "request_source", "request_target", "undeclared_field", "unmapped_field",
+})
+
+
 class CatalogPreviewError(ValueError):
     """The catalog selection could not be turned into a verified preview."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def _refusal(exc: Any) -> CatalogPreviewError:
+    """Map an ApiFit incompatibility to a stable code without its location."""
+    if exc.code == "missing_field" or (
+        exc.code in {"request_source", "request_target"} and exc.where.rsplit("/", 1)[-1] == "required"
+    ):
+        return CatalogPreviewError("missing_argument")
+    if exc.code in _INVALID_ARGUMENT:
+        return CatalogPreviewError("invalid_argument")
+    return CatalogPreviewError("catalog_changed" if exc.code in _CHANGED else exc.code)
 
 
 def _read(read: ReadCatalog, endpoint: str, query: dict[str, str]) -> dict[str, Any]:
     try:
         response = read(endpoint, query)
-    except (OSError, ValueError):
-        raise CatalogPreviewError("catalog_read_failed") from None
+    except (OSError, ValueError) as exc:
+        conflict = isinstance(exc, HTTPError) and exc.code == 409
+        raise CatalogPreviewError("catalog_changed" if conflict else "catalog_read_failed") from None
     if not isinstance(response, dict):
         raise CatalogPreviewError("invalid_catalog_response")
     return response
@@ -38,7 +61,7 @@ def _confirm(read: ReadCatalog, snapshot: dict, operation: dict) -> None:
         or confirmed.get("operation") != operation
         or any(confirmed.get(key) != snapshot[key] for key in ("catalogDigest", "revision", "expiresAt"))
     ):
-        raise CatalogPreviewError("preview_changed")
+        raise CatalogPreviewError("catalog_changed")
 
 
 def plan_catalog_operation(
@@ -66,7 +89,7 @@ def plan_catalog_operation(
     try:
         eligible = tuple(op.name for op in catalog(snapshot) if op.name in allowed_ids)
     except Incompatible as exc:
-        raise CatalogPreviewError(str(exc)) from None
+        raise _refusal(exc) from None
     if not eligible:
         raise CatalogPreviewError("no_allowed_operation")
 
@@ -85,7 +108,7 @@ def plan_catalog_operation(
         _confirm(read, snapshot, operation)
         catalog_snapshot(snapshot)
     except Incompatible as exc:
-        raise CatalogPreviewError(str(exc)) from None
+        raise _refusal(exc) from None
 
     plan = {
         "schema": "cotutorial.catalog-preview/v1",
