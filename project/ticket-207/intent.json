@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-207",
+  "summary": "Plan the rollout of the diagnostic flow",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-207/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+    "docs/ANALYSIS/DIAGNOSTIC_ROLLOUT.md",
+    "docs/README.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "ae7fd10c1b98840a66918d46ea502987367b83a5",
+    "targetBranch": "main",
+    "outcome": "A rollout plan with a rollback for each step",
+    "nonGoals": [
+      "Deployment or configuration changes."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Activate the independent URTLog step first; keep the Heyasa process off until records reach it.",
+      "components": [
+        {
+          "name": "rollout-plan",
+          "paths": [
+            "docs/ANALYSIS/DIAGNOSTIC_ROLLOUT.md",
+            "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+            "docs/README.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "The plan states what runs today, read from the host, and gives a check and a rollback for every step."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "The flow report no longer says that nothing is deployed and names the missing link (#248)."
+      }
+    ]
+  }
+}
