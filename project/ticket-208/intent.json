@@ -1,0 +1,71 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-208",
+  "summary": "Record the shared incident scope and the connector in the rollout plan",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-208/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/DIAGNOSTIC_ROLLOUT.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e23c3476795239591a680a1776ff124b53ee341b",
+    "targetBranch": "main",
+    "outcome": "The rollout plan matches the deployed state",
+    "nonGoals": [
+      "Deployment or configuration changes."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep one plan and update its state, so no second report appears.",
+      "components": [
+        {
+          "name": "rollout-plan",
+          "paths": [
+            "docs/ANALYSIS/DIAGNOSTIC_ROLLOUT.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "The plan states what is deployed now, how an incident maps to a wellmanifest/scope address, and what still blocks step 5."
+      }
+    ]
+  }
+}
