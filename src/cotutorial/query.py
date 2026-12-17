@@ -17,7 +17,7 @@ RUN_GLOB = "*.uribus.jsonl"
 
 
 class QueryBackendUnavailable(RuntimeError):
-    """The optional uritime-uribus query backend is not importable."""
+    """The uribus query backend is not importable."""
 
 
 def default_runs_dir() -> Path:
@@ -47,7 +47,7 @@ def _import_backend() -> tuple[Any, Any, Any]:
             import uribus.tui as tui
         except ImportError as exc:
             raise QueryBackendUnavailable(
-                "cotutorial query requires the uritime-uribus package "
+                "cotutorial query requires the uribus package "
                 "(install it or set COTUTORIAL_URIBUS_SRC to its src directory)"
             ) from exc
     return query, records, tui
