@@ -1,6 +1,6 @@
 """Shared UriBus record helpers used by cotutorial producers (required backend).
 
-``uritime-uribus`` is a required dependency: cotutorial uses the shared record
+``uribus`` is a required dependency: cotutorial uses the shared record
 builder, time helpers and URI decomposition directly, with the legacy v2
 envelope for compatibility with existing streams.
 """
