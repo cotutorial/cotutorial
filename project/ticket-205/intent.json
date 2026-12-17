@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-205",
+  "summary": "Repeat the diagnostic flow acceptance after the fixes",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-205/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+    "docs/README.md",
+    "docs/benchmarks/diagnostic_flow.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "b3614986cc012268c6d5962b92a525aaaae2704b",
+    "targetBranch": "main",
+    "outcome": "Show that the gaps found by the first acceptance are closed",
+    "nonGoals": [
+      "Deployment."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "The script uses the new Heyasa functions when they exist, so it still measures older revisions.",
+      "components": [
+        {
+          "name": "flow-acceptance",
+          "paths": [
+            "docs/benchmarks/diagnostic_flow.py",
+            "docs/ANALYSIS/DIAGNOSTIC_FLOW.md",
+            "docs/README.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report candidate.jsonl"
+        ],
+        "evidence": "The seven signals run 30 times each against the merged fixes in semcod/planfile and heyasa/heyasa."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python docs/benchmarks/diagnostic_flow.py report candidate.jsonl"
+        ],
+        "evidence": "The report shows the new results and the state of every gap found earlier."
+      }
+    ]
+  }
+}
