@@ -370,16 +370,22 @@ def _compile_deterministic_scenario(nl_request: str, scenario_id: str, lang: str
     return "\n".join(lines)
 
 
-def _oqllm_scenario_fallback(nl_request: str, *, base_url: Optional[str], api_key: Optional[str]) -> Optional[str]:
+def _oqllm_scenario_fallback(
+    nl_request: str, *, base_url: Optional[str], api_key: Optional[str],
+) -> Tuple[Optional[str], Optional[str]]:
+    """Return (oql, None) or (None, failure) so the caller can name the failing stage."""
     if not (api_key or resolve_oqllm_token() or base_url):
-        return None
+        return None, "not_configured"
     sys_prompt = "Generate a valid OQL VERSION: 6 hardware test scenario ending with SET 'pump' 'off'. Return strict JSON: {\"oql\": \"...\"}."
     try:
         res = _chat_completion_json(sys_prompt, f"Request: {redact_secrets(nl_request[:4000])}", base_url=base_url, api_key=api_key, timeout=25.0)
         oql = str(res.get("oql") or "").strip()
-        return (oql + "\n") if oql else None
-    except Exception:
-        return None
+        if not oql:
+            return None, "empty_response"
+        return (oql + "\n"), None
+    except Exception as exc:
+        detail = redact_secrets(str(exc) or type(exc).__name__).strip()
+        return None, (detail[:200] or type(exc).__name__)
 
 
 def nl_to_oql_scenario(
@@ -395,12 +401,27 @@ def nl_to_oql_scenario(
     clean_req = redact_secrets(nl_request.strip())
     compiler = "deterministic"
     oql_text = _compile_deterministic_scenario(clean_req, scenario_id, lang)
+    oqllm_failure: Optional[str] = None
     if not oql_text and use_oqllm:
-        oql_text = _oqllm_scenario_fallback(clean_req, base_url=oqllm_base, api_key=oqllm_api_key)
+        oql_text, oqllm_failure = _oqllm_scenario_fallback(clean_req, base_url=oqllm_base, api_key=oqllm_api_key)
         if oql_text:
             compiler = "oqllm"
     if not oql_text:
-        raise ValueError("Nie udało się wygenerować bloków OQL v6 z podanego opisu NL.")
+        if not use_oqllm:
+            raise ValueError(
+                "Nie udało się wygenerować bloków OQL v6: reguły deterministyczne nie dopasowały opisu; "
+                "fallback OQLLM nie został użyty (włącz go flagą --use-oqllm)."
+            )
+        if oqllm_failure == "not_configured":
+            raise ValueError(
+                "Nie udało się wygenerować bloków OQL v6: reguły deterministyczne nie dopasowały opisu; "
+                "fallback OQLLM niedostępny: brak skonfigurowanego klucza "
+                "(OQLLM_API_KEY lub ~/.config/oqllm/credentials.json)."
+            )
+        raise ValueError(
+            "Nie udało się wygenerować bloków OQL v6: reguły deterministyczne nie dopasowały opisu; "
+            f"fallback OQLLM nie powiódł się: {oqllm_failure or 'brak odpowiedzi'}."
+        )
 
     parsed = parse_oql_blocks(oql_text, filename=f"{scenario_id}.oql")
     base_tut = oql_to_tutorial(oql_text, scenario_id=scenario_id, lang=lang, include_twinerd_probe=False)

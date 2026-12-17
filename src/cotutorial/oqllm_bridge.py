@@ -19,6 +19,7 @@ from cotutorial.models import KvmDemoAction, Tutorial, TutorialStep
 
 DEFAULT_OQLLM_API = "https://api.oqllm.com"
 DEFAULT_LOCAL_OQLLM = "http://127.0.0.1:11437"
+TEMPLATE_MATCH_THRESHOLD = 0.5
 
 
 def _json_from_text(text: str) -> Any:
@@ -444,11 +445,15 @@ def generate_tutorial(
 
     best, score = select_best_template(safe_problem + "\n" + safe_transcript)
     data = dict(best)
-    if score < 0.25:
+    if score < TEMPLATE_MATCH_THRESHOLD:
         data = {
             "id": "custom-operational-triage",
             "title": f"Operational Runbook: {safe_problem[:72]}",
-            "summary": "Hybrid machine-probe + human-boundary tutorial synthesized from deterministic fallback.",
+            "summary": (
+                "No built-in template matched the request (deterministic fallback). "
+                "Pass --template <id> or a scenario file for the requested operation; "
+                "this generic triage plan is not a matched template."
+            ),
             "tags": ["operational", "triage"],
             "generator": "deterministic-fallback",
             "steps": [
