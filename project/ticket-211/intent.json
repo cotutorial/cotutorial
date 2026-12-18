@@ -1,0 +1,73 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-211",
+  "summary": "Adopt wellmanifest/docs 68b1ded (latest wellman-supported docs policy)",
+  "workstream": "governance",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P3",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-211/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".governance/docs.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "159d57b6a532ca9a5ab5c4bdbca6afa607096bfe",
+    "targetBranch": "main",
+    "outcome": "cotutorial/cotutorial pins the latest wellman-supported wellmanifest/docs policy (68b1ded, wellmanifest/docs#31).",
+    "nonGoals": [
+      "Change documents, code or tests."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 5,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Set source_revision and policy_sha256 to the wellman SUPPORTED_DOCS_POLICIES entry for wellmanifest/docs#31.",
+      "components": [
+        {
+          "name": "governance",
+          "paths": [
+            ".governance/docs.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 $DOCS_STANDARD_ROOT/docs/standard/check.py --root . --standard-revision 68b1dedf00b88649ad6fff9e309554d5ee5478d2 --base <merge-base>",
+          "./project/governance-check.sh",
+          "wellman check"
+        ],
+        "evidence": "docs check ok; governance-check and wellman check pass."
+      }
+    ]
+  }
+}

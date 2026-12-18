@@ -2,6 +2,6 @@
   "schema": "wellmanifest.docs/adoption/v1",
   "repository": "cotutorial/cotutorial",
   "standard": "wellmanifest/docs",
-  "source_revision": "aa92136b4e94f48355c39fb206286aba024c6aa4",
-  "policy_sha256": "af5fde2d52e1c292e569cd47a4068f0e42181a8f8fb9fc21737a569bee9a206f"
+  "source_revision": "68b1dedf00b88649ad6fff9e309554d5ee5478d2",
+  "policy_sha256": "76cbcea711557c2929bc7c1373bb81d0740128bb154bf22221e47526d2bb4351"
 }
