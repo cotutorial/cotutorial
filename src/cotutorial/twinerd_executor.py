@@ -53,6 +53,9 @@ CDP_ACTION_NAMES = frozenset(
     }
 )
 
+# Actions a `kind: "read"` step may run: they observe the page and change nothing in it.
+READ_ONLY_ACTION_NAMES = frozenset({"navigate", "wait", "wait_selector", "assert_text", "assert_url", "screenshot"})
+
 KVM_ACTION_NAMES = frozenset(
     {
         "kvm_observe",
@@ -802,6 +805,27 @@ def _default_focus_and_verify_bound_tab(ws_url: str, bound_host: str, *, timeout
     return str(_cdp_rpc_session(ws_url, _run, timeout=timeout))
 
 
+def _default_bring_tab_to_front(ws_url: str, *, timeout: float = 5.0) -> None:
+    """Make the bound tab visible. A hidden page pauses timers and visibility-driven checks."""
+    _cdp_rpc_session(ws_url, lambda rpc: rpc("Page.bringToFront", {}), timeout=timeout)
+
+
+def classify_read_step_actions(step: TutorialStep) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Split a read step's browser actions into the ones it may run and the mutating ones it may not.
+
+    Entries that are not browser actions (URI sensors, other schemes) are left to their own runtimes.
+    """
+    allowed: List[Dict[str, Any]] = []
+    mutating: List[str] = []
+    for act in parse_twinerd_step_actions(step):
+        name = str(act.get("action") or "").strip().lower()
+        if name in READ_ONLY_ACTION_NAMES:
+            allowed.append(act)
+        elif name in CDP_ACTION_NAMES or name in KVM_ACTION_NAMES:
+            mutating.append(name)
+    return allowed, mutating
+
+
 def execute_kvm_tab_action(
     action: Dict[str, Any],
     *,
@@ -984,6 +1008,7 @@ def execute_twinerd_step(
     kvm_executor: Optional[Callable[[str, Dict[str, Any]], Dict[str, Any]]] = None,
     tab_focus_verifier: Optional[Callable[[str, str], str]] = None,
     lockerless_leaser: Optional[Callable[..., Optional[str]]] = None,
+    tab_activator: Optional[Callable[[str], Any]] = None,
 ) -> Dict[str, Any]:
     """Execute one `TutorialStep` strictly within `session` (CDP/KVM actions, or allowlisted shell fallback)."""
     actions = parse_twinerd_step_actions(step)
@@ -1007,9 +1032,22 @@ def execute_twinerd_step(
             "actions": [],
         }
 
+    # A DOM action works on a hidden tab, but the page itself may not: timers are throttled and
+    # code that waits for visibility never runs. KVM actions focus the tab on their own.
+    activate = tab_activator or (_default_bring_tab_to_front if cdp_runner is None else None)
+    if session.connector == "curllm":
+        activate = None
+    tab_focus: Dict[str, Any] = {}
+
     outcomes: List[Dict[str, Any]] = []
     for idx, act in enumerate(actions):
         act_name = str(act.get("action") or "").strip().lower()
+        if activate is not None and not tab_focus and act_name in CDP_ACTION_NAMES:
+            try:
+                activate(session.ws_url)
+                tab_focus = {"tab_focus": "focused"}
+            except Exception as exc:
+                tab_focus = {"tab_focus": "failed", "tab_focus_error": redact_text_or_empty(str(exc)) or type(exc).__name__}
         try:
             if session.connector == "curllm":
                 from cotutorial.curllm_bridge import execute_action
@@ -1046,6 +1084,7 @@ def execute_twinerd_step(
                 "bound_url": session.bound_url,
                 "target_id": session.target_id,
                 "actions": outcomes,
+                **tab_focus,
             }
         except Exception as exc:
             outcomes.append({"index": idx + 1, "action": act_name, "status": "failed", "error": type(exc).__name__, "message": redact_text_or_empty(str(exc))})
@@ -1058,6 +1097,7 @@ def execute_twinerd_step(
                 "bound_url": session.bound_url,
                 "target_id": session.target_id,
                 "actions": outcomes,
+                **tab_focus,
             }
 
         entry = {"index": idx + 1, **res}
@@ -1082,14 +1122,16 @@ def execute_twinerd_step(
                 "bound_url": session.bound_url,
                 "target_id": session.target_id,
                 "actions": outcomes,
+                **tab_focus,
             }
 
     place = f"{session.display}, CDP {session.cdp_port}" if session.cdp_port else session.display
+    hidden = " The tab could not be brought to the front, so the page may have been hidden." if tab_focus.get("tab_focus") == "failed" else ""
     left_open = f" Chrome started for this run stays open (PID {session.started_pid})." if session.started_pid else ""
     return {
         "status": "passed",
         "executor": "twinerd",
-        "message": f"Executed {len(outcomes)} scoped-tab action(s) in {session.bound_host} ({place}).{left_open}",
+        "message": f"Executed {len(outcomes)} scoped-tab action(s) in {session.bound_host} ({place}).{hidden}{left_open}",
         "cdp_port": session.cdp_port,
         "started_pid": session.started_pid,
         "novnc_url": session.novnc_url,
@@ -1099,6 +1141,7 @@ def execute_twinerd_step(
         "target_id": session.target_id,
         "session_transfer": session.session_transfer_meta,
         "actions": outcomes,
+        **tab_focus,
     }
 
 

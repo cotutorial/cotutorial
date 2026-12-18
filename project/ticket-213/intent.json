@@ -1,0 +1,76 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-213",
+  "summary": "Focus the bound tab and run browser checks in read steps",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-213/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/twinerd_executor.py",
+    "tests/test_twinerd_read_steps.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "745d660528dfca9871148ed719632faef8e254b4",
+    "targetBranch": "main",
+    "outcome": "Read steps run their browser checks or say that they did not, and DOM actions run on a visible tab",
+    "nonGoals": [
+      "Changing the curllm connector.",
+      "Documentation in docs/OPERATIONS.md, which another workstream owns."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 45,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "A read step may use a fixed set of observing actions through the existing Twinerd path; every other browser action is refused. The executor activates the bound tab once per step.",
+      "components": [
+        {
+          "name": "twinerd-steps",
+          "paths": [
+            "src/cotutorial/runner.py",
+            "src/cotutorial/twinerd_executor.py",
+            "tests/test_twinerd_read_steps.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_twinerd_read_steps.py tests/test_twinerd_tab_executor.py tests/test_twinerd_guards.py"
+        ],
+        "evidence": "Unit tests with a fake CDP runner, and a read-only run against real Chrome."
+      }
+    ]
+  }
+}
