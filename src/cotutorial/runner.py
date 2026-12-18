@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
+from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from cotutorial import redact_secrets
@@ -1135,8 +1136,129 @@ def run_tutorial(
             result.setdefault("router_backend", str(route_decision["router_backend"]))
         return result
 
-    def _run_one_step(step: TutorialStep) -> Dict[str, Any]:
+    def _run_twinerd_step(step: TutorialStep, route_decision: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         nonlocal twinerd_session, twinerd_share, twinerd_share_error, twinerd_bound_emitted
+        from cotutorial.twinerd_executor import (
+            bind_scoped_tab_session,
+            execute_twinerd_step,
+            infer_tutorial_tab_url,
+        )
+
+        if twinerd_session is None:
+            eff_tab_url = tab_url or (infer_tutorial_tab_url(tut.steps) if (tab_index is None and not tab_match) else None)
+            if not eff_tab_url and tab_index is None and not tab_match:
+                from cotutorial.twinerd_executor import redact_twinerd_action_command
+
+                return _annotate_route(
+                    {
+                        "status": "awaiting_human",
+                        "executor": "twinerd",
+                        "message": "Scoped Twinerd execution requires --tab-url URL, --tab N, or --tab-match TEXT (or a scoped navigate URL in the tutorial).",
+                        "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
+                    },
+                    route_decision,
+                )
+            try:
+                twinerd_session = bind_scoped_tab_session(
+                    tab_url=eff_tab_url,
+                    tab_index=tab_index,
+                    tab_match=tab_match,
+                    browser=browser,
+                    vm=vm,
+                    novnc_url=novnc_url,
+                    cdp_port=cdp_port,
+                    transfer_session=transfer_session,
+                    connector=connector,
+                )
+            except Exception as exc:
+                return _annotate_route(
+                    {
+                        "status": "failed",
+                        "executor": "twinerd",
+                        "error": type(exc).__name__,
+                        "message": f"Failed to bind scoped Twinerd browser tab: {redact_secrets(str(exc))}",
+                    },
+                    route_decision,
+                )
+        if not twinerd_bound_emitted:
+            if share_requested and twinerd_share is None:
+                try:
+                    from cotutorial.tab_share import share_twinerd_session
+
+                    share_res = share_twinerd_session(
+                        twinerd_session,
+                        title=tut.title or tut.id,
+                        scope=share_scope,
+                        allowed_users=share_users,
+                        access_level=share_access,
+                        ttl_s=share_ttl,
+                    )
+                    if share_res.get("status") == "shared":
+                        twinerd_share = share_res
+                    else:
+                        twinerd_share_error = redact_secrets(str(share_res.get("error") or "share_create_failed"))
+                except Exception as exc:
+                    twinerd_share_error = redact_secrets(str(exc))
+            _emit_step_event("twinerd_session_bound")
+            twinerd_bound_emitted = True
+        step_exec = execute_twinerd_step(
+            step,
+            session=twinerd_session,
+            global_allowed=global_allowed,
+            per_step=per_step_allowed,
+            command_timeout=command_timeout,
+            cdp_runner=cdp_runner,
+            kvm_executor=kvm_executor,
+            tab_focus_verifier=tab_focus_verifier,
+            lockerless_leaser=lockerless_leaser,
+        )
+        if twinerd_session is not None and getattr(twinerd_session, "novnc_url", ""):
+            step_exec.setdefault("novnc_url", str(twinerd_session.novnc_url))
+        if twinerd_share is not None:
+            if twinerd_share.get("share_id"):
+                step_exec.setdefault("share_id", str(twinerd_share["share_id"]))
+            if twinerd_share.get("share_twinerd"):
+                step_exec.setdefault("share_twinerd", str(twinerd_share["share_twinerd"]))
+            if twinerd_share.get("url_twinerd"):
+                step_exec.setdefault("url_twinerd", str(twinerd_share["url_twinerd"]))
+        elif twinerd_share_error:
+            step_exec.setdefault("share_error", twinerd_share_error)
+        return _annotate_route(step_exec, route_decision)
+
+    def _run_read_step(step: TutorialStep) -> Dict[str, Any]:
+        """Run a read step's browser checks and its probe; never drop either without saying so."""
+        from cotutorial.twinerd_executor import classify_read_step_actions
+
+        checks, mutating = classify_read_step_actions(step)
+        if mutating:
+            return {
+                "status": "failed",
+                "error": "read_step_mutating_action",
+                "message": f"Read step {step.id!r} declares mutating browser action(s): {', '.join(mutating)}. "
+                "Mark the step `write`, or remove them.",
+            }
+        override = probe_override_map.get(step.id)
+        probe = override or step.probe
+        browser_result: Optional[Dict[str, Any]] = None
+        if checks and executor == "twinerd" and yes and not dry_run:
+            browser_result = _run_twinerd_step(replace(step, actions=checks, bang_commands=[]), None)
+            if browser_result.get("status") != "passed" or not probe:
+                return browser_result
+        elif checks and not probe:
+            return {
+                "status": "unverified",
+                "message": f"{len(checks)} browser check(s) did not run; they need --executor twinerd --yes.",
+            }
+        result = execute_read_probe(probe, allow_shell=allow_shell_probes)
+        if override is not None:
+            result = dict(result, probe_source="override")
+        if browser_result is not None:
+            result = dict(result, actions=browser_result.get("actions"), browser=browser_result.get("message"))
+        elif checks:
+            result = dict(result, browser_checks_not_run=len(checks))
+        return result
+
+    def _run_one_step(step: TutorialStep) -> Dict[str, Any]:
         sid = step.id
         if step.actor == "human":
             if step.human_input and not dry_run:
@@ -1149,11 +1271,7 @@ def run_tutorial(
                 "bang_commands": step.bang_commands,
             }
         if step.kind == "read":
-            override = probe_override_map.get(sid)
-            result = execute_read_probe(override or step.probe, allow_shell=allow_shell_probes)
-            if override is not None:
-                result = dict(result, probe_source="override")
-            return result
+            return _run_read_step(step)
         route_decision: Optional[Dict[str, Any]] = None
         effective_executor = executor
         if executor == "auto":
@@ -1214,92 +1332,7 @@ def run_tutorial(
                 route_decision,
             )
         if effective_executor == "twinerd":
-            from cotutorial.twinerd_executor import (
-                bind_scoped_tab_session,
-                execute_twinerd_step,
-                infer_tutorial_tab_url,
-            )
-
-            if twinerd_session is None:
-                eff_tab_url = tab_url or (infer_tutorial_tab_url(tut.steps) if (tab_index is None and not tab_match) else None)
-                if not eff_tab_url and tab_index is None and not tab_match:
-                    from cotutorial.twinerd_executor import redact_twinerd_action_command
-
-                    return _annotate_route(
-                        {
-                            "status": "awaiting_human",
-                            "executor": "twinerd",
-                            "message": "Scoped Twinerd execution requires --tab-url URL, --tab N, or --tab-match TEXT (or a scoped navigate URL in the tutorial).",
-                            "bang_commands": [redact_twinerd_action_command(c) for c in step.bang_commands],
-                        },
-                        route_decision,
-                    )
-                try:
-                    twinerd_session = bind_scoped_tab_session(
-                        tab_url=eff_tab_url,
-                        tab_index=tab_index,
-                        tab_match=tab_match,
-                        browser=browser,
-                        vm=vm,
-                        novnc_url=novnc_url,
-                        cdp_port=cdp_port,
-                        transfer_session=transfer_session,
-                        connector=connector,
-                    )
-                except Exception as exc:
-                    return _annotate_route(
-                        {
-                            "status": "failed",
-                            "executor": "twinerd",
-                            "error": type(exc).__name__,
-                            "message": f"Failed to bind scoped Twinerd browser tab: {redact_secrets(str(exc))}",
-                        },
-                        route_decision,
-                    )
-            if not twinerd_bound_emitted:
-                if share_requested and twinerd_share is None:
-                    try:
-                        from cotutorial.tab_share import share_twinerd_session
-
-                        share_res = share_twinerd_session(
-                            twinerd_session,
-                            title=tut.title or tut.id,
-                            scope=share_scope,
-                            allowed_users=share_users,
-                            access_level=share_access,
-                            ttl_s=share_ttl,
-                        )
-                        if share_res.get("status") == "shared":
-                            twinerd_share = share_res
-                        else:
-                            twinerd_share_error = redact_secrets(str(share_res.get("error") or "share_create_failed"))
-                    except Exception as exc:
-                        twinerd_share_error = redact_secrets(str(exc))
-                _emit_step_event("twinerd_session_bound")
-                twinerd_bound_emitted = True
-            step_exec = execute_twinerd_step(
-                step,
-                session=twinerd_session,
-                global_allowed=global_allowed,
-                per_step=per_step_allowed,
-                command_timeout=command_timeout,
-                cdp_runner=cdp_runner,
-                kvm_executor=kvm_executor,
-                tab_focus_verifier=tab_focus_verifier,
-                lockerless_leaser=lockerless_leaser,
-            )
-            if twinerd_session is not None and getattr(twinerd_session, "novnc_url", ""):
-                step_exec.setdefault("novnc_url", str(twinerd_session.novnc_url))
-            if twinerd_share is not None:
-                if twinerd_share.get("share_id"):
-                    step_exec.setdefault("share_id", str(twinerd_share["share_id"]))
-                if twinerd_share.get("share_twinerd"):
-                    step_exec.setdefault("share_twinerd", str(twinerd_share["share_twinerd"]))
-                if twinerd_share.get("url_twinerd"):
-                    step_exec.setdefault("url_twinerd", str(twinerd_share["url_twinerd"]))
-            elif twinerd_share_error:
-                step_exec.setdefault("share_error", twinerd_share_error)
-            return _annotate_route(step_exec, route_decision)
+            return _run_twinerd_step(step, route_decision)
         if effective_executor == "surface":
             from cotutorial.surface_executor import execute_surface_step
 
