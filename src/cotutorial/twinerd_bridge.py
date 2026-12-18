@@ -22,6 +22,7 @@ from cotutorial.auth import (
     build_tellmesh_twinerd_connect_url,
     verify_twinerd_grant,
 )
+from cotutorial.chrome_profile import clear_stale_locks, live_cdp_port
 from cotutorial.mcp_outcome import decode_payload, mcp_outcome
 from cotutorial.models import KvmDemoAction, Tutorial, TutorialRun, TwinerdTarget
 from cotutorial.oqllm_bridge import plan_kvm_demo_actions, resolve_oqllm_base, resolve_oqllm_token
@@ -876,14 +877,15 @@ def launch_vm_browser_with_cdp(
         return out
 
     snap.mkdir(parents=True, exist_ok=True)
-    for lock_name in ("SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"):
-        try:
-            (snap / lock_name).unlink(missing_ok=True)
-        except Exception:
-            pass
+    # A live Chrome on this profile is reused below through /json/new; only a free profile is launched.
+    live_port = live_cdp_port(snap, preferred=int(cdp_port), require=True)
+    if live_port is None:
+        clear_stale_locks(snap)
 
     launched_via = "subprocess"
-    if find_twinerd_mcp_bin():
+    if live_port is not None:
+        launched_via = "existing_browser"
+    elif find_twinerd_mcp_bin():
         with TwinerdMcpClient() as client:
             _confirmed_call(client, "app_launch", {"command": cmd_str, "target_id": vm})
             launched_via = "twinerd-mcp"
