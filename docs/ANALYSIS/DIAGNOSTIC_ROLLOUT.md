@@ -32,7 +32,7 @@
 
 Stan stacji roboczej z 2026-12-18, 01:40 UTC. **Procesu w Heyasa nie należy jeszcze włączać**: centralny
 Planfile nie podaje stanu publikacji zgłoszeń. Kroki 1, 3 i 4 są gotowe. Łącznik Heyasa przyjąłby wszystkie
-pierwsze rekordy z Diagit. Zapis z Monag czeka na wdrożenie wydania i włączenie timera.
+pierwsze rekordy z Diagit. Zapis z Monag czeka na włączenie timera.
 
 <!-- docs:section details -->
 ## Stan dzisiaj
@@ -43,7 +43,7 @@ pierwsze rekordy z Diagit. Zapis z Monag czeka na wdrożenie wydania i włączen
 |Planfile centralny, port 18769|obraz `qualified-595-ab1c76f`|bez stanu publikacji, [#610](https://github.com/semcod/planfile/issues/610) otwarte|
 |Diagit|zmienne ustawione, przegląd raz na dobę około 00:17|12 rekordów 2026-12-17, wszystkie poprawne|
 |Monag, deklaracje|6 faktów z deklaracją `incident`|wszystkie zgodne, brak incydentu|
-|Monag, zapis do URTLog|[#215](https://github.com/semcod/monag/pull/215) i timer [#216](https://github.com/semcod/monag/pull/216) scalone|polecenie `monag` to wydanie 0044025 bez `--record`; timer niewłączony|
+|Monag, zapis do URTLog|[#215](https://github.com/semcod/monag/pull/215) i timer [#216](https://github.com/semcod/monag/pull/216) scalone|venv głównego katalogu ma `--record`, ale URTLog 0.4.0; timer niewłączony|
 |Heyasa|główny katalog, e9df3df|łącznik #1504 i powrót incydentu #1505 działają, proces wyłączony|
 |URTLog, API i ponowienia|wydanie b19d32d|od wdrożenia brak nowych błędów 410|
 |Ops Observer|obraz `obs-2fa90776`|nie zna wspólnego rekordu|
@@ -55,7 +55,7 @@ pierwsze rekordy z Diagit. Zapis z Monag czeka na wdrożenie wydania i włączen
 |1. URTLog (wdrożony)|wydanie b19d32d dla API i dwóch usług ponowień|`/health`, brak nowych ponowień 410|`urtlog.release_activation rollback`|
 |2. Planfile centralny|obraz 6036de4, prowadzony w #610|adres `/tickets/{id}/sync/github` odpowiada|poprzedni obraz|
 |3. Diagit i Monag (wdrożony)|zmienne w `environment.d`; deklaracje `incident` w `~/.config/monag/drift.json`|rekordy Diagit w URTLog; sztuczna niezgodność Monag dała rekord przyjęty przez łącznik|usunięcie zmiennych; kopia `drift.json` w katalogu odzyskiwania Monag|
-|3a. Monag cyklicznie|wydanie Monag z `--record`, plik `~/.config/monag/drift-urtlog.env`, timer `monag-drift-urtlog`|jedno ręczne uruchomienie usługi i odczyt raportu|wyłączenie timera; zdarzenia zostają jako historia|
+|3a. Monag cyklicznie|plik `~/.config/monag/drift-urtlog.env` z venv głównego katalogu i `PYTHONPATH` wydania URTLog b19d32d; timer `monag-drift-urtlog`|jedno ręczne uruchomienie usługi i odczyt raportu|wyłączenie timera; zdarzenia zostają jako historia|
 |4. Łącznik (gotowy)|Heyasa #1504 i #1505, bez włączania|testy na prawdziwym URTLog i Planfile|cofnięcie PR|
 |5. Heyasa|`HEYASA_INCIDENT_INTAKE=1`, jedno źródło, repozytorium i zakres; harmonogram|jedno zgłoszenie na incydent przez dobę|usunięcie pliku ze zmienną i ponowne uruchomienie|
 

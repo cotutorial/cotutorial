@@ -1,0 +1,71 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-210",
+  "summary": "Name the URTLog release for the Monag drift timer in the rollout plan",
+  "workstream": "integration",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-210/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/DIAGNOSTIC_ROLLOUT.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "8f53ef2e5d0bcc1bca91476bac0124fbe9dbcde8",
+    "targetBranch": "main",
+    "outcome": "Step 3a names the Monag executable and the URTLog release it must use",
+    "nonGoals": [
+      "Deployment or configuration changes."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep one plan and update its state, so no second report appears.",
+      "components": [
+        {
+          "name": "rollout-plan",
+          "paths": [
+            "docs/ANALYSIS/DIAGNOSTIC_ROLLOUT.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Step 3a uses the primary Monag venv, which already has --record, with PYTHONPATH of URTLog release b19d32d instead of the venv URTLog 0.4.0; no Monag release is needed."
+      }
+    ]
+  }
+}
