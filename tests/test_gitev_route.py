@@ -42,7 +42,7 @@ class Gateway:
             return Reply({"data": [{"id": name} for name in self.ids]})
         assert request.full_url.endswith("/v1/chat/completions")
         assert request.get_header("X-subllm-provider-order") == "openrouter"
-        assert body["model"] == route.MODEL and body["stream"] is False
+        assert body["model"] in self.ids and body["stream"] is False
         return Reply(self.chat)
 
 
@@ -87,10 +87,14 @@ def test_existing_project_is_not_overwritten(gateway, capsys):
 
 def test_catalog_does_not_substitute_1017(gateway, capsys):
     invoke(capsys, ["assign"])
-    gateway.ids = ["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"]
+    gateway.ids = ["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", route.MODEL + ":latest",
+                   route.WIRE_MODEL + ":batch", "other/" + route.MODEL, "PRIVATE"]
     assert oqllm_probe.main(["--gitev", "--json"]) == 2
-    assert json.loads(capsys.readouterr().out)["state"] == "model_not_listed"
-    assert gateway.calls[-1][0] == "GET"
+    result = json.loads(capsys.readouterr().out)
+    assert result["state"] == "model_not_listed"
+    assert "/v1/models/" in result["reason"] and "PRIVATE" not in str(result)
+    assert result["chat_sent"] is False and "verified_model" not in result
+    assert not any(url == route.CHAT for _, url, _ in gateway.calls)
 
 
 @pytest.mark.parametrize("change", [
@@ -105,7 +109,13 @@ def test_bad_proof_never_claims_readiness(gateway, capsys, change):
     assert invoke(capsys, ["check"], 2)["state"] != "ready"
 
 
-def test_run_uses_only_the_pinned_generator_and_checks_each_reply(gateway, capsys, tmp_path, monkeypatch):
+@pytest.mark.parametrize("ids,expected", [
+    ([route.MODEL], route.MODEL), ([route.WIRE_MODEL], route.WIRE_MODEL),
+    ([route.WIRE_MODEL, route.MODEL], route.MODEL),
+])
+def test_run_uses_only_the_pinned_generator_and_checks_each_reply(gateway, capsys, tmp_path, monkeypatch,
+                                                                  ids, expected):
+    gateway.ids = ids
     invoke(capsys, ["assign"])
     replies = tmp_path / "answers"
     argv = ["run", "--root", str(tmp_path), "--bundle", str(tmp_path), "--pin", "a" * 64,
@@ -113,17 +123,36 @@ def test_run_uses_only_the_pinned_generator_and_checks_each_reply(gateway, capsy
     def run(root, bundle, pin, dest, *, model, url, only, opener):
         assert (root, bundle, pin, dest) == (tmp_path, tmp_path, "a" * 64, replies)
         assert only == "urn:gitev:slice:one"
-        assert url == "https://api.oqllm.com" and model == route.MODEL
+        assert url == "https://api.oqllm.com" and model == expected
+        with opener.open(urllib.request.Request(url + "/v1/models/"), timeout=10) as resp:
+            assert model in [entry["id"] for entry in json.load(resp)["data"]]
         body = {"model": model, "messages": [{"role": "user", "content": "PRIVATE"}], "stream": False}
         req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(body).encode())
         with opener.open(req, timeout=30) as resp:
             assert json.load(resp)["model"] == model
         return {"jobs": [{"status": "written", "model": model, "error": "PRIVATE"}]}
     monkeypatch.setitem(sys.modules, "gitev", SimpleNamespace(slm=SimpleNamespace(run=run)))
-    assert invoke(capsys, argv)["written"] == 1
+    result = invoke(capsys, argv)
+    assert result["written"] == 1 and result["verified_model"] == expected
+    assert [b["model"] for _, url, b in gateway.calls if url == route.CHAT] == [expected, expected]
     gateway.chat["provider"] = "other"
     assert invoke(capsys, argv, 2)["state"] == "provider_mismatch"
     assert sum("PRIVATE" in str(c) for c in gateway.calls) == 1
+
+
+def test_catalog_change_invalidates_canary_before_job(gateway, capsys):
+    invoke(capsys, ["assign"])
+    gateway.ids = [route.WIRE_MODEL]
+    client = route.GitEvRoute()
+    client.check()
+    gateway.ids = [route.MODEL]
+    with pytest.raises(route.RouteError, match="catalog_changed"):
+        client.open(urllib.request.Request(route.MODELS), timeout=1)
+    body = {"model": route.WIRE_MODEL, "stream": False, "messages": ["PRIVATE"]}
+    with pytest.raises(route.RouteError, match="unexpected_request"):
+        client.open(urllib.request.Request(route.CHAT, data=json.dumps(body).encode()), timeout=1)
+    assert sum(url == route.CHAT for _, url, _ in gateway.calls) == 1
+    assert "PRIVATE" not in str(gateway.calls)
 
 
 def test_check_never_creates_a_binding(gateway, capsys):
@@ -178,6 +207,7 @@ def test_provider_proof_checked_again_on_job(gateway, capsys, monkeypatch):
 def test_opener_rejects_other_routes_and_fallbacks_before_network(gateway):
     client = route.GitEvRoute()
     for url, data in [("https://other.invalid/v1/models/", None),
+                      (route.CHAT, {"model": route.MODEL, "stream": False}),
                       (route.CHAT, {"model": route.MODEL, "stream": False, "fallback": "other"}),
                       (route.CHAT, {"model": "qwen3.5:4b", "stream": False})]:
         req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None)
