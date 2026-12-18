@@ -30,10 +30,9 @@
 <!-- docs:section summary -->
 ## Cel i rezultat
 
-Plan dotyczy stacji roboczej, stan odczytany 2026-12-18 około 01:40 UTC. **Procesu w Heyasa nie należy jeszcze
-włączać**: centralny Planfile nadal nie podaje stanu publikacji zgłoszeń. Kroki 1, 3 i 4 są gotowe. Diagit
-zapisał już pierwsze prawdziwe rekordy incydentów i łącznik Heyasa przyjąłby wszystkie. Monag potrafi zapisywać
-swoje rekordy, ale na stacji działa jeszcze wydanie bez tej funkcji, a jego timer nie jest włączony.
+Stan stacji roboczej z 2026-12-18, 01:40 UTC. **Procesu w Heyasa nie należy jeszcze włączać**: centralny
+Planfile nie podaje stanu publikacji zgłoszeń. Kroki 1, 3 i 4 są gotowe. Łącznik Heyasa przyjąłby wszystkie
+pierwsze rekordy z Diagit. Zapis z Monag czeka na wdrożenie wydania i włączenie timera.
 
 <!-- docs:section details -->
 ## Stan dzisiaj
@@ -60,27 +59,26 @@ swoje rekordy, ale na stacji działa jeszcze wydanie bez tej funkcji, a jego tim
 |4. Łącznik (gotowy)|Heyasa #1504 i #1505, bez włączania|testy na prawdziwym URTLog i Planfile|cofnięcie PR|
 |5. Heyasa|`HEYASA_INCIDENT_INTAKE=1`, jedno źródło, repozytorium i zakres; harmonogram|jedno zgłoszenie na incydent przez dobę|usunięcie pliku ze zmienną i ponowne uruchomienie|
 
-Krok 5 wymaga kroków 1, 2 i 4. Każde wdrożenie potrzebuje osobnej zgody, a przed nim kopii zmienianych
-plików konfiguracji.
+Krok 5 wymaga kroków 1, 2 i 4. Każde wdrożenie wymaga osobnej zgody i kopii zmienianej konfiguracji.
 
 **Ustawienia.** `~/.config/environment.d/60-incident-scope.conf` podaje `URTLOG_INCIDENT_OWNER=subactor`
 i `URTLOG_INCIDENT_ENVIRONMENT=workstation` wszystkim usługom użytkownika.
 
 **Adres incydentu.** Według `wellmanifest/scope` rekord ma adres `scope://subactor/<org>/<projekt>/workstation`.
 Łącznik przyjmuje tylko adresy wymienione w `HEYASA_INCIDENT_SCOPES`. Repozytorium z kropką lub podkreśleniem
-w nazwie nie ma takiego adresu i zostanie pominięte. Wynik podaje też pola `url`, `urn` i `uri` według projektu
-`wellmanifest/urlni`, który nie jest jeszcze przyjęty.
+w nazwie jest pomijane. Wynik podaje też pola `url`, `urn` i `uri` z projektu
+`wellmanifest/urlni`.
 
 **Pilotaż:** źródło `oqllm-fact-attempt`, zakres `scope://subactor/semcod/planfile/workstation`.
 
 <!-- docs:section validation -->
 ## Weryfikacja
 
-Stan odczytano z systemd, Dockera, OpenAPI Planfile i bazy URTLog w trybie odczytu. Łącznik sprawdzono
+Stan odczytano z systemd, Dockera, Planfile i URTLog w trybie odczytu. Łącznik sprawdzono
 z prawdziwym URTLog i Planfile: powtórka, utrata stanu Heyasa i naprawa nie dały drugiego zgłoszenia, a ten sam
 incydent po zamknięciu zgłoszenia dał dokładnie jedno nowe. Parser łącznika przyjął wszystkie 12 rekordów,
 które Diagit zapisał 2026-12-17 o 23:17 UTC, z poprawnym pochodzeniem i adresem. Zapis z Monag sprawdzono
-z prawdziwym URTLog, a warunki startu jego usługi w prawdziwym systemd.
+z prawdziwym URTLog, a start jego usługi w systemd.
 
 <!-- docs:section risks -->
 ## Ryzyka i następny krok
@@ -88,11 +86,11 @@ z prawdziwym URTLog, a warunki startu jego usługi w prawdziwym systemd.
 - **Potwierdzenie z GitHub.** W kontenerze centralnego Planfile nie widać dostępu do GitHub. Przed krokiem 5
   trzeba ustalić, kto publikuje jego zgłoszenia. Bez tego etap pozostanie niepotwierdzony.
 - **Krótka ważność rekordów Diagit.** Diagit działa raz na dobę, a jego rekord jest ważny godzinę. Heyasa
-  zobaczy go tylko wtedy, gdy uruchomi się w tej godzinie. Przed włączeniem Diagit jako źródła trzeba uruchamiać
-  Heyasa co najmniej co godzinę albo wydłużyć ważność rekordu do okresu przeglądu.
+  zobaczy go tylko wtedy, gdy uruchomi się w tej godzinie. Przed dodaniem Diagit jako źródła trzeba uruchamiać
+  Heyasa co godzinę albo wydłużyć ważność rekordu do okresu przeglądu.
 - **Liczba zgłoszeń z Diagit.** Jeden przegląd dał 12 rekordów o 11 incydentach, w tym 6 o pozostawionych zmianach w schowku.
-  Włączenie Diagit bez zawężenia zakresu dałoby od razu kilka zgłoszeń, dlatego pilotaż zaczyna od jednego źródła.
-- **Równoległe prace.** Centralny Planfile wdraża inna sesja, więc ten plan nie zmienia jego kontenera.
-- **Zmiana ustawień.** Zmiana właściciela lub środowiska tworzy nowe skróty i może dać drugie zgłoszenie.
+  Bez zawężenia zakresu dałby od razu kilka zgłoszeń.
+- **Równoległe prace.** Centralny Planfile wdraża inna sesja.
+- **Zmiana ustawień.** Nowy właściciel lub środowisko zmienia skróty i może dać drugie zgłoszenie.
 
 Następny krok: zakończenie Planfile #610 i decyzja właściciela o kroku 3a.
