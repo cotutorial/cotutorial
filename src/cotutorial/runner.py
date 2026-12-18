@@ -232,6 +232,17 @@ def _probe_personauth_device(probe: Dict[str, Any]) -> Dict[str, Any]:
     return {"status": "failed", "needs_human": True, "message": "Not signed in to PersonAuth yet; run `cotutorial login`."}
 
 
+def _probe_gitev_oqllm(_probe: Dict[str, Any]) -> Dict[str, Any]:
+    """Check the assigned GitEv route without changing project settings."""
+    from cotutorial.gitev_route import GitEvRoute, RouteError
+
+    try:
+        GitEvRoute().check()
+    except RouteError as exc:
+        return {"status": "failed", "probe": "gitev_oqllm", "message": str(exc)}
+    return {"status": "passed", "probe": "gitev_oqllm", "message": "ready"}
+
+
 def _probe_oqllm_ready(_probe: Dict[str, Any]) -> Dict[str, Any]:
     return {"status": "passed", "message": f"OQLLM base={resolve_oqllm_base()}, token_configured={bool(resolve_oqllm_token())}."}
 
@@ -489,6 +500,7 @@ def execute_read_probe(probe: Optional[Dict[str, Any]], *, allow_shell: bool = F
         "http_json": _probe_http_json,
         "personauth_device_probe": _probe_personauth_device,
         "oqllm_ready": _probe_oqllm_ready,
+        "gitev_oqllm": _probe_gitev_oqllm,
         "twinerd_vm_probe": _probe_twinerd_vm,
         "oql_scenario_store": _probe_oql_scenario_store,
         "needs_probe": _probe_needs_probe,
@@ -1499,7 +1511,15 @@ def run_tutorial(
         (step_results.get(sid) or {}).get("executed") is False for sid in reduced.get("ready_machine") or []
     ):
         overall_status = "awaiting_human"
-    analysis = analyze_blocker(tut, reduced["failed_steps"][0], step_results.get(reduced["failed_steps"][0]) or {}) if reduced["failed_steps"] else None
+    analysis = None
+    if reduced["failed_steps"]:
+        # A failed machine step is retryable on resume. This run still failed
+        # its gate, so a dispatcher must not mistake it for a ready plan.
+        overall_status = "blocked"
+        first = reduced["failed_steps"][0]
+        observation = step_results.get(first) or {}
+        if use_llm and observation.get("probe") != "gitev_oqllm":
+            analysis = analyze_blocker(tut, first, observation)
     run = TutorialRun(
         run_id=run_id, tutorial_id=tut.id, plan_hash=tut.plan_hash, overall_status=overall_status,
         step_results=step_results, waves=waves, oqllm_analysis=analysis,
