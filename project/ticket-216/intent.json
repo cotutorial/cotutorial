@@ -1,0 +1,76 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-216",
+  "summary": "Pin the GitEv generator to OpenRouter DeepSeek Flash 1214 through OQLLM",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-216/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/gitev_route.py",
+    "src/cotutorial/oqllm_probe.py",
+    "tests/test_gitev_route.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "894b08b2991a34759d2a86969e1e437b178eda2a",
+    "targetBranch": "main",
+    "outcome": "CoTutorial persists a GitEv-specific OQLLM project route and verifies the OpenRouter generator before accepting GitEv replies.",
+    "nonGoals": [
+      "Changing unrelated project settings or global model defaults.",
+      "Billing, credential replacement, and publication of generated code."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 40,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep the gateway fixed. Read back the project separately from model readiness. Supply an exact model and a validating HTTP adapter to the optional GitEv SLM runner.",
+      "components": [
+        {
+          "name": "gitev-route",
+          "paths": [
+            "src/cotutorial/gitev_route.py",
+            "src/cotutorial/oqllm_probe.py",
+            "tests/test_gitev_route.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the client change. Project assignment belongs to the account owner."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_gitev_route.py tests/test_oqllm_model_probe.py"
+        ],
+        "evidence": "Verify create, read-back, idempotency, exact route and rejection of other models or providers."
+      }
+    ]
+  }
+}
