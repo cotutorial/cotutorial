@@ -8,6 +8,14 @@ prove?**
 
 - A `read` step without a probe reports `unverified`, not `passed`. `unverified` is not a completed
   status, so the run stops claiming green and any dependent step stays blocked.
+- A `read` step may check a page with `navigate`, `wait`, `wait_selector`, `assert_text`,
+  `assert_url` and `screenshot`. They run with `--executor twinerd --yes`; a declared probe runs
+  after them and decides. Otherwise the step says that the checks did not run, and without a probe
+  it is `unverified`.
+- Any other browser action in a `read` step (`click`, `fill`, `eval`, KVM input) fails the step
+  before anything runs. Mark such a step `write`.
+- Before the first DOM action of a step the executor brings the bound tab to the front. The result
+  reports `tab_focus`; `failed` means that the page may have been hidden.
 - A shipped template that cannot know what to observe carries
   `{"type": "needs_probe", "reason": "…"}`. It fails closed and names the way out.
 - `PROBE shell` fails closed without `--allow-shell-probes`, and the command is `shlex`-split —
