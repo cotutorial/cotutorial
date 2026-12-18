@@ -103,6 +103,7 @@ class BoundTabSession:
     session_transfer_meta: Dict[str, Any] = field(default_factory=dict)
     curllm_tab: Optional[Any] = field(default=None, repr=False, compare=False)
     premium_domain: Optional[str] = None
+    started_pid: Optional[int] = None  # Chrome started for this session; None when a live one was reused
 
     @property
     def bound_url(self) -> str:
@@ -405,7 +406,8 @@ def bind_scoped_tab_session(
     if not bound_host:
         raise ValueError(f"Could not extract hostname from tab URL: {safe_url!r}")
 
-    eff_port = int(cdp_port) if int(cdp_port or 0) > 0 else 9224
+    explicit_port = int(cdp_port or 0) > 0
+    eff_port = int(cdp_port) if explicit_port else 9224
     open_fn = opener or open_selected_tab_in_twinerd
     opened = open_fn(
         browser=selected_browser,
@@ -415,6 +417,7 @@ def bind_scoped_tab_session(
         cdp_port=eff_port,
         transfer_session=bool(transfer_session),
         execute=True,
+        require_port=explicit_port,
     )
 
     launch = opened.get("launch") if isinstance(opened.get("launch"), dict) else {}
@@ -458,6 +461,7 @@ def bind_scoped_tab_session(
         target_id=str(chosen.get("id") or pref_target_id or ""),
         ws_url=str(chosen.get("webSocketDebuggerUrl") or ""),
         session_transfer_meta=sanitized_meta,
+        started_pid=int(launch["pid"]) if launch.get("pid") else None,
     )
 
 
@@ -1072,16 +1076,22 @@ def execute_twinerd_step(
                 "status": "failed",
                 "executor": "twinerd",
                 "message": f"Twinerd action {act_name!r} did not pass{suffix}.",
+                "cdp_port": session.cdp_port,
+                "started_pid": session.started_pid,
                 "novnc_url": session.novnc_url,
                 "bound_url": session.bound_url,
                 "target_id": session.target_id,
                 "actions": outcomes,
             }
 
+    place = f"{session.display}, CDP {session.cdp_port}" if session.cdp_port else session.display
+    left_open = f" Chrome started for this run stays open (PID {session.started_pid})." if session.started_pid else ""
     return {
         "status": "passed",
         "executor": "twinerd",
-        "message": f"Executed {len(outcomes)} scoped-tab action(s) in {session.bound_host} ({session.display}).",
+        "message": f"Executed {len(outcomes)} scoped-tab action(s) in {session.bound_host} ({place}).{left_open}",
+        "cdp_port": session.cdp_port,
+        "started_pid": session.started_pid,
         "novnc_url": session.novnc_url,
         "bound_url": session.bound_url,
         "bound_host": session.bound_host,

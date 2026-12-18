@@ -20,6 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from cotutorial.chrome_profile import ProfileInUseError, clear_stale_locks, live_cdp_port
 from cotutorial.secret_relay import (
     _decompress_mozlz4,
     _firefox_session_files,
@@ -389,29 +390,6 @@ def _find_free_loopback_port(start_port: int, *, span: int = 20) -> int:
     return int(start_port)
 
 
-def _cdp_answers(port: int) -> bool:
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/json/version", timeout=0.4) as resp:
-            return int(getattr(resp, "status", 200)) == 200
-    except Exception:
-        return False
-
-
-def _live_profile_cdp_port(profile_dir: Path) -> Optional[int]:
-    """Return the active CDP port owned by `profile_dir` iff SingletonLock + DevToolsActivePort + HTTP probe match."""
-    if not os.path.lexists(profile_dir / "SingletonLock"):
-        return None
-    active_file = profile_dir / "DevToolsActivePort"
-    if not active_file.is_file():
-        return None
-    try:
-        first_line = active_file.read_text(encoding="utf-8", errors="ignore").splitlines()[0].strip()
-        port_val = int(first_line)
-    except (OSError, IndexError, ValueError):
-        return None
-    return port_val if _cdp_answers(port_val) else None
-
-
 def _launch_chrome_on_x11_display(
     *,
     url: str,
@@ -420,8 +398,13 @@ def _launch_chrome_on_x11_display(
     cdp_port: int = 9224,
     geometry: str = "1024x768",
     execute: bool = False,
+    require_port: bool = False,
 ) -> Dict[str, Any]:
-    """Plan or launch X11 Chrome directly inside the Twinerd Xtigervnc display."""
+    """Plan or launch X11 Chrome directly inside the Twinerd Xtigervnc display.
+
+    A Chrome that already uses `profile_dir` is reused. With `require_port` the call fails
+    instead of moving to a port other than `cdp_port`.
+    """
     m_geo = re.fullmatch(r"(\d+)x(\d+)", str(geometry or "1024x768"))
     width, height = (m_geo.group(1), m_geo.group(2)) if m_geo else ("1024", "768")
     chrome_bin = _resolve_chrome_bin()
@@ -458,42 +441,40 @@ def _launch_chrome_on_x11_display(
         }
 
     # Reuse already-live Chrome owning this display profile by opening a new tab.
-    owned_port = _live_profile_cdp_port(profile_dir)
+    owned_port = live_cdp_port(profile_dir, preferred=eff_port, require=require_port)
     if owned_port is not None:
-        eff_port = owned_port
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{owned_port}/json/new?{urllib.parse.quote(url, safe='')}",
+            method="PUT",
+        )
         try:
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{eff_port}/json/new?{urllib.parse.quote(url, safe='')}",
-                method="PUT",
-            )
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
-                if int(getattr(resp, "status", 200)) == 200:
-                    return {
-                        "schema": "cotutorial.vm-browser-cdp/v1",
-                        "status": "ready",
-                        "launched_via": "cdp_new_tab",
-                        "display": display,
-                        "cdp_port": eff_port,
-                        "cdp_url": f"http://127.0.0.1:{eff_port}",
-                        "profile_dir": str(profile_dir),
-                        "command": f"PUT http://127.0.0.1:{eff_port}/json/new",
-                        "requested_url": url,
-                    }
-        except Exception:
-            pass
+            with urllib.request.urlopen(req, timeout=5.0):
+                pass
+        except OSError as exc:
+            # Never fall through to a launch: a second Chrome on a live profile can damage it.
+            raise ProfileInUseError(f"Chrome on CDP port {owned_port} uses {profile_dir} but did not open a tab: {exc}") from exc
+        return {
+            "schema": "cotutorial.vm-browser-cdp/v1",
+            "status": "ready",
+            "launched_via": "cdp_new_tab",
+            "display": display,
+            "cdp_port": owned_port,
+            "cdp_url": f"http://127.0.0.1:{owned_port}",
+            "profile_dir": str(profile_dir),
+            "command": f"PUT http://127.0.0.1:{owned_port}/json/new",
+            "requested_url": url,
+        }
 
-    if _cdp_answers(eff_port):
-        eff_port = _find_free_loopback_port(eff_port + 1)
+    free_port = _find_free_loopback_port(eff_port)
+    if require_port and free_port != eff_port:
+        raise ProfileInUseError(f"CDP port {eff_port} is taken by a program that does not use {profile_dir}; pass another --cdp-port.")
+    eff_port = free_port
 
     profile_dir.mkdir(parents=True, exist_ok=True)
-    for lock_name in ("SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"):
-        try:
-            (profile_dir / lock_name).unlink(missing_ok=True)
-        except OSError:
-            pass
+    clear_stale_locks(profile_dir)
 
     argv = _build_argv(eff_port)
-    subprocess.Popen(
+    proc = subprocess.Popen(
         argv,
         env=_build_x11_chrome_env(display),
         stdout=subprocess.DEVNULL,
@@ -520,6 +501,7 @@ def _launch_chrome_on_x11_display(
         "schema": "cotutorial.vm-browser-cdp/v1",
         "status": "ready" if ready else "launched_cdp_pending",
         "launched_via": "x11_subprocess",
+        "pid": proc.pid,
         "display": display,
         "cdp_port": eff_port,
         "cdp_url": f"http://127.0.0.1:{eff_port}",
@@ -923,6 +905,7 @@ def open_selected_tab_in_twinerd(
     transfer_session: bool = True,
     execute: bool = False,
     home: Optional[Path] = None,
+    require_port: bool = False,
 ) -> Dict[str, Any]:
     """Open a selected tab URL in Twinerd X11 Chrome CDP matched to the active noVNC display."""
     safe_url = validate_open_tab_url(url)
@@ -957,7 +940,7 @@ def open_selected_tab_in_twinerd(
     if execute and transfer_session and norm_browser in ("firefox", "auto"):
         bundle = _extract_firefox_session_bundle(safe_url, home=base_home)
         if bundle["cookies"] or bundle["session_storage"]:
-            owned_port = _live_profile_cdp_port(profile_dir)
+            owned_port = live_cdp_port(profile_dir, preferred=int(cdp_port), require=require_port)
             if owned_port is None:
                 launch_res = _launch_chrome_on_x11_display(
                     url="about:blank",
@@ -966,6 +949,7 @@ def open_selected_tab_in_twinerd(
                     cdp_port=cdp_port,
                     geometry=resolved_geom,
                     execute=True,
+                    require_port=require_port,
                 )
                 eff_port = int(launch_res.get("cdp_port") or cdp_port)
             else:
@@ -1005,6 +989,7 @@ def open_selected_tab_in_twinerd(
             cdp_port=cdp_port,
             geometry=resolved_geom,
             execute=execute,
+            require_port=require_port,
         )
 
     return {
@@ -1038,7 +1023,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vm", default="default", help="Twinerd target/VM name (default: default)")
     parser.add_argument("--display", default=None, help="Override X display for Twinerd browser launch (e.g. :100)")
     parser.add_argument("--novnc-url", default=None, help="Bind browser launch to the X11 display behind this noVNC URL")
-    parser.add_argument("--cdp-port", type=int, default=9224, help="Chrome CDP port in Twinerd (default: 9224)")
+    parser.add_argument("--cdp-port", type=int, default=None, help="Chrome CDP port in Twinerd (default: the profile's live browser, else 9224); fails if this port cannot be used")
     parser.add_argument("--clone-domain", action="store_true", help="Build (and if --execute, snapshot) domain clone")
     parser.add_argument("--no-transfer-session", action="store_true", help="Disable automatic domain-scoped cookie/sessionStorage CDP transfer")
     parser.add_argument("--execute", action="store_true", help="Launch selected URL in Twinerd browser")
@@ -1074,7 +1059,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             vm=args.vm,
             display=args.display,
             novnc_url=args.novnc_url,
-            cdp_port=args.cdp_port,
+            cdp_port=args.cdp_port or 9224,
+            require_port=bool(args.cdp_port),
             clone_domain=bool(args.clone_domain),
             transfer_session=not bool(args.no_transfer_session),
             execute=bool(args.execute),

@@ -1,0 +1,84 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-212",
+  "summary": "Reuse the live Chrome of a Twinerd profile instead of starting another",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-212/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/browser_picker.py",
+    "src/cotutorial/chrome_profile.py",
+    "src/cotutorial/twinerd_bridge.py",
+    "src/cotutorial/twinerd_executor.py",
+    "tests/test_browser_tab_picker.py",
+    "tests/test_chrome_profile.py",
+    "tests/test_twinerd_tab_executor.py",
+    "tests/test_uribus_runtime.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "159d57b6a532ca9a5ab5c4bdbca6afa607096bfe",
+    "targetBranch": "main",
+    "outcome": "A Twinerd run reuses the Chrome that already owns the profile, or fails clearly, and never deletes a live owner's locks",
+    "nonGoals": [
+      "Closing browsers that were already running.",
+      "Bringing the tab to the front (issue #259).",
+      "Actions in read steps (issue #260)."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 60,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 5,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "The process list identifies the profile owner, because Chrome does not write DevToolsActivePort for an explicit port. One module serves both launch paths.",
+      "components": [
+        {
+          "name": "twinerd-browser",
+          "paths": [
+            "src/cotutorial/chrome_profile.py",
+            "src/cotutorial/browser_picker.py",
+            "src/cotutorial/twinerd_bridge.py",
+            "src/cotutorial/twinerd_executor.py",
+            "tests/test_chrome_profile.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_chrome_profile.py tests/test_browser_tab_picker.py tests/test_twinerd_tab_executor.py tests/test_uribus_runtime.py"
+        ],
+        "evidence": "Unit tests with a fake process list, and a run against real Chrome on a scratch profile: the second call opened a tab in the first browser, and an explicit other port was refused."
+      }
+    ]
+  }
+}
