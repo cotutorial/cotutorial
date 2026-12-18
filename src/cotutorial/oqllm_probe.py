@@ -213,6 +213,7 @@ def format_table(rows: Sequence[Dict[str, Any]]) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="python3 -m cotutorial.oqllm_probe", description=__doc__.splitlines()[0])
+    ap.add_argument("--gitev", action="store_true", help="Verify GitEv's assigned OQLLM route (JSON)")
     ap.add_argument("--model", action="append", default=[], help="Model id (repeatable); default = every id from /v1/models")
     ap.add_argument("--device", default="", help="Only models owned by / routed to this TellMesh device")
     ap.add_argument("--primary-device", default=PRIMARY_DEVICE, help="Device the OQLLM tellmesh_cli token is bound to")
@@ -221,6 +222,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--report-only", action="store_true", help="Always exit 0 (use as an informational tutorial step)")
     args = ap.parse_args(argv)
+    if args.gitev:
+        if args.model or args.device or args.report_only:
+            ap.error("--gitev cannot be combined with --model, --device or --report-only")
+        from .gitev_route import main as gitev_main
+        return gitev_main(["check"])
     try:
         rows = probe_models(args.model or None, device=args.device, timeout=args.timeout, primary_device=args.primary_device, resume_attempts=max(0, args.resume_attempts))
     except Exception as exc:
