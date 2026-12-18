@@ -69,6 +69,7 @@ class GitEvRoute:
             raise RouteError("missing_credential")
         self._http = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self.verified_jobs = 0
+        self.verified_model: str | None = None
 
     def _request(self, url, body=None, timeout=30):
         headers = {"Authorization": "Bearer " + self._key, "Content-Type": "application/json"}
@@ -127,34 +128,46 @@ class GitEvRoute:
     def _catalog(self):
         catalog = self._request(MODELS)
         rows = catalog.get("data")
-        if not isinstance(rows, list) or not any(isinstance(row, dict) and row.get("id") == MODEL for row in rows):
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise RouteError("invalid_catalog")
+        # Pin the spelling used for the canary through GitEv's digest lookup and jobs.
+        ids = [row.get("id") for row in rows]
+        if self.verified_model and self.verified_model not in ids:
+            self.verified_model = None
+            raise RouteError("catalog_changed")
+        selected = self.verified_model or next((m for m in (MODEL, WIRE_MODEL) if m in ids), None)
+        if not selected:
             raise RouteError("model_not_listed")
-        return catalog
+        return catalog, selected
 
     def check(self):
+        self.verified_model = None
+        self.verified_jobs = 0
         if not self._bound():
             raise RouteError("unassigned")
-        self._catalog()
+        _, selected = self._catalog()
         reply = self._request(CHAT, {
-            "model": MODEL, "messages": [{"role": "user", "content": "Reply OK only."}],
+            "model": selected, "messages": [{"role": "user", "content": "Reply OK only."}],
             "stream": False, "temperature": 0, "max_tokens": 16, "reasoning_effort": "none",
         }, timeout=90)
         if reply["choices"][0]["message"]["content"].strip() != "OK":
             raise RouteError("canary_failed")
+        self.verified_model = selected
 
     def open(self, request, timeout):
         """GitEv opener. Rebuild requests for the two allowed endpoints only."""
         if request.full_url == MODELS and request.get_method() == "GET":
-            reply = self._catalog()
+            reply, _ = self._catalog()
         elif request.full_url == CHAT and request.get_method() == "POST":
             body = json.loads(request.data)
-            if (not isinstance(body, dict) or body.get("model") != MODEL or body.get("stream") is not False
+            if (not self.verified_model or not isinstance(body, dict)
+                    or body.get("model") != self.verified_model or body.get("stream") is not False
                     or body.keys() - {"model", "stream", "messages", "temperature", "max_tokens",
                                       "seed", "reasoning_effort"}):
                 raise RouteError("unexpected_request")
             reply = self._request(CHAT, body, timeout)
-            # GitEv expects the requested ID even when SubLLM returns the wire ID.
-            reply["model"] = MODEL
+            # GitEv checks the exact requested ID after we verify both names and provider.
+            reply["model"] = self.verified_model
             self.verified_jobs += 1
         else:
             raise RouteError("unexpected_request")
@@ -170,11 +183,11 @@ class GitEvRoute:
         if args.replies.is_symlink() or (args.replies.exists() and any(args.replies.iterdir())):
             raise RouteError("replies_not_empty")
         self.check()
-        receipt = slm.run(args.root, args.bundle, args.pin, args.replies, model=MODEL,
+        receipt = slm.run(args.root, args.bundle, args.pin, args.replies, model=self.verified_model,
                           url=API, only=args.only, opener=self)
         jobs = receipt["jobs"]
         if not jobs or len(jobs) != self.verified_jobs or any(
-            job.get("status") != "written" or job.get("model") != MODEL for job in jobs
+            job.get("status") != "written" or job.get("model") != self.verified_model for job in jobs
         ):
             raise RouteError("jobs_incomplete")
         return len(jobs)
@@ -204,8 +217,13 @@ def main(argv=None):
         else:
             result["written"] = route.run(args)
             result["state"] = "generated"
+        if route.verified_model:
+            result["verified_model"] = route.verified_model
     except RouteError as exc:
         result["state"] = str(exc)
+        if result["state"] == "model_not_listed":
+            result["reason"] = "OQLLM /v1/models/ lists neither requested_model nor wire_model."
+            result["chat_sent"] = False
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
         # GitEv and HTTP errors may carry private paths, headers or source.
         result["state"] = "execution_error"
