@@ -1,0 +1,73 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-214",
+  "summary": "Document browser checks in read steps and the enabled drift timer",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-214/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/**",
+    "docs/OPERATIONS.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "3a6304f2d95db101a139150768ce606c664cb798",
+    "targetBranch": "main",
+    "outcome": "The operations contract describes read-step browser checks, and the rollout plan shows step 3a as deployed",
+    "nonGoals": [
+      "Deployment or configuration changes."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Update the two existing documents, so no second report appears.",
+      "components": [
+        {
+          "name": "docs",
+          "paths": [
+            "docs/ANALYSIS/DIAGNOSTIC_ROLLOUT.md",
+            "docs/OPERATIONS.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Statements match runner.py and twinerd_executor.py on main, and the timer state read from systemd."
+      }
+    ]
+  }
+}
