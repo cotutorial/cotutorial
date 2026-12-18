@@ -1,0 +1,77 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-215",
+  "summary": "Discover read operations from Python registries that reference constants",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-215/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py",
+    "src/cotutorial/diagnostic_catalog.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "f702f0d52125fe89d5ea21a82c71c911049ab551",
+    "targetBranch": "main",
+    "outcome": "Read operations of every Python POA registry in the workspace are in the local catalog",
+    "nonGoals": [
+      "Importing or running a registry module.",
+      "Registries that build their operations in code (heyasa/forge, wellmanifest/polycell).",
+      "Executing any operation."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 60,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Resolve named module constants statically and drop every record whose effect is not proven to be a read. Admit all operations and narrow them to the eight ApiFit choices by the words of the query.",
+      "components": [
+        {
+          "name": "repo-registry",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "src/cotutorial/diagnostic_catalog.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "Tests cover named constants, unreadable and mutating effects, URI objects and the choice limit."
+      }
+    ]
+  }
+}

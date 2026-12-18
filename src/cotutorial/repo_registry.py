@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.error import HTTPError
@@ -25,7 +26,6 @@ CATALOG_SCHEMA = "urtlog.apifit-catalog/v1"
 PREVIEW_SCHEMA = "urtlog.apifit-operation-preview/v1"
 DEFAULT_TTL_SECONDS = 300
 MAX_OPERATIONS = 64
-MAX_READ_CHOICES = 8
 MAX_SCAN_FILES = 800
 MAX_SCAN_BYTES = 512 * 1024
 
@@ -70,6 +70,9 @@ _BUILTINS = (
     ("semcod/fixos", _FIXOS_OPERATIONS),
     ("twinerd/hostguard", _HOSTGUARD_OPERATIONS),
 )
+
+
+_SAFETY_FIELDS = frozenset({"effect", "effects", "destructive_hint", "available"})
 
 
 def default_registry_path() -> Path:
@@ -283,7 +286,7 @@ def _normalize_process_uri(raw: str) -> str:
 def _manifest_label(owner: str, record: Mapping[str, Any], uri: str) -> str:
     pl = str(record.get("pl") or "").strip()
     en = str(record.get("en") or "").strip()
-    title = str(record.get("title") or record.get("label") or "").strip()
+    title = str(record.get("title") or record.get("label") or record.get("desc") or "").strip()
     if pl and en:
         body = f"{pl} / {en}"
     else:
@@ -294,13 +297,76 @@ def _manifest_label(owner: str, record: Mapping[str, Any], uri: str) -> str:
     return body[:256]
 
 
+def _module_constants(tree: ast.Module) -> dict[str, Any]:
+    """Collect module-level literals that a registry record may refer to by name."""
+    constants: dict[str, Any] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name, value = node.targets[0].id, node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            name, value = node.target.id, node.value
+        else:
+            continue
+        # A rebound name is ambiguous without running the module.
+        constants.pop(name, None)
+        try:
+            constants[name] = ast.literal_eval(value)
+        except (SyntaxError, TypeError, ValueError):
+            continue
+    return constants
+
+
+def _literal_record(node: ast.expr, constants: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Read one registry record without importing or running the module.
+
+    Values that are neither literals nor named constants are left out. An
+    unreadable effect makes the whole record unreadable, so that it can never
+    pass as a read operation.
+    """
+    if not isinstance(node, ast.Dict):
+        return None
+    record: dict[str, Any] = {}
+    for key_node, value_node in zip(node.keys, node.values):
+        if key_node is None:  # ``**NAME`` may carry any key, the effect included.
+            unpacked = constants.get(value_node.id) if isinstance(value_node, ast.Name) else None
+            if not isinstance(unpacked, Mapping):
+                return None
+            record.update(unpacked)
+            continue
+        if not isinstance(key_node, ast.Constant) or not isinstance(key_node.value, str):
+            return None
+        key = key_node.value
+        if isinstance(value_node, ast.Name) and value_node.id in constants:
+            record[key] = constants[value_node.id]
+            continue
+        try:
+            record[key] = ast.literal_eval(value_node)
+        except (SyntaxError, TypeError, ValueError):
+            if key in _SAFETY_FIELDS:
+                return None
+            record.pop(key, None)
+    return record
+
+
+def _is_read_only(record: Mapping[str, Any]) -> bool:
+    if record.get("effect") not in (None, "read", "pure"):
+        return False
+    effects = record.get("effects")
+    if effects is not None and (
+        not isinstance(effects, (list, tuple))
+        or any(effect not in ("read", "pure") for effect in effects)
+    ):
+        return False
+    return not record.get("destructive_hint")
+
+
 def _read_poa_manifest(path: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     seen_files = 0
     for current, dirs, files in os.walk(path):
         dirs[:] = sorted(name for name in dirs if name not in _PRUNED_DIRS and not name.startswith("."))
         for filename in sorted(files):
-            if filename != "poa_registry.py":
+            if not filename.endswith("poa_registry.py") or filename.startswith("test_"):
                 continue
             seen_files += 1
             if seen_files > MAX_SCAN_FILES:
@@ -312,19 +378,18 @@ def _read_poa_manifest(path: Path) -> list[dict[str, Any]]:
                 tree = ast.parse(file_path.read_text(encoding="utf-8", errors="replace"))
             except (OSError, SyntaxError, ValueError):
                 continue
+            constants = _module_constants(tree)
             for node in tree.body:
                 target = None
                 if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                     target = node.targets[0].id
                 elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                     target = node.target.id
-                if target == "OPERATIONS" and node.value is not None:
-                    try:
-                        value = ast.literal_eval(node.value)
-                    except (SyntaxError, ValueError):
-                        continue
-                    if isinstance(value, (list, tuple)):
-                        records.extend(item for item in value if isinstance(item, Mapping))
+                if target == "OPERATIONS" and isinstance(node.value, (ast.Tuple, ast.List)):
+                    for element in node.value.elts:
+                        record = _literal_record(element, constants)
+                        if record is not None:
+                            records.append(record)
                 elif target == "CANONICAL_OPERATIONS" and node.value is not None:
                     if not isinstance(node.value, (ast.Tuple, ast.List)):
                         continue
@@ -407,9 +472,7 @@ def _discover_poa_operations(path: Path, owner: str) -> list[tuple[dict[str, Any
     seen: set[str] = set()
     phrases = _read_phrases(path)
     for record in _read_poa_manifest(path):
-        if record.get("effect") not in (None, "read", "pure"):
-            continue
-        if record.get("destructive_hint"):
+        if not _is_read_only(record):
             continue
         if record.get("available") is False:
             continue
@@ -462,14 +525,10 @@ def _discover_json_operations(path: Path, owner: str) -> list[tuple[dict[str, An
                     or any(effect not in {"read", "pure"} for effect in effects)
                 ):
                     continue
-                uri = _normalize_process_uri(
-                    str(
-                        endpoint.get("uri")
-                        or endpoint.get("process_uri")
-                        or endpoint.get("urn")
-                        or ""
-                    )
-                )
+                raw_uri = endpoint.get("uri") or endpoint.get("process_uri") or endpoint.get("urn")
+                if isinstance(raw_uri, Mapping):  # {"uri": ..., "allowedRoles": [...]}
+                    raw_uri = raw_uri.get("uri")
+                uri = _normalize_process_uri(raw_uri) if isinstance(raw_uri, str) else ""
                 if not (uri.startswith("proc://") or uri.startswith("urn:")) or uri in seen:
                     continue
                 pl = ""
@@ -685,22 +744,15 @@ def build_diagnostic_catalog(registry: Mapping[str, Any], arguments: Mapping[str
         if not label:
             label = operation_id
         grouped[owner].append((operation_id, label[:256]))
+    # Host diagnostics come first: they stay the choices for a query that names no service.
+    builtin = [owner for owner, _ in _BUILTINS]
     operations: dict[str, str] = {}
-    index = 0
-    while len(operations) < MAX_READ_CHOICES:
-        added = False
-        for owner in order:
-            rows = grouped[owner]
-            if index >= len(rows):
-                continue
-            operation_id, label = rows[index]
-            operations.setdefault(operation_id, label)
-            added = True
-            if len(operations) >= MAX_READ_CHOICES:
-                break
-        if not added:
-            break
-        index += 1
+    for owners in (
+        [owner for owner in order if owner in builtin],
+        [owner for owner in order if owner not in builtin],
+    ):
+        for rows in zip_longest(*(grouped[owner] for owner in owners)):
+            operations.update(row for row in rows if row is not None)
     if not operations:
         raise ValueError("empty_catalog")
     return DiagnosticCatalog(

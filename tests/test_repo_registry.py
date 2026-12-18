@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 import pytest
 
 from cotutorial.ask import plan
+from cotutorial.diagnostic_catalog import narrow_choices
 from cotutorial.repo_registry import (
     CATALOG_SCHEMA,
     SCHEMA,
@@ -240,6 +241,78 @@ def test_fixos_canonical_operations_discover_read_ops_and_filter_mutating(tmp_pa
     assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
 
 
+def _python_registry(root, relative: str, source: str) -> list[str]:
+    manifest = root / "heyasa/willman" / relative
+    _repo(root, "heyasa/willman", revision="7" * 40, pyproject=True)
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(source, encoding="utf-8")
+    registry = build_repo_registry([root], ttl_seconds=60)
+    return [label for key, label in registry["operationLabels"].items() if key.startswith("heyasa/")]
+
+
+def test_python_registry_resolves_named_constants(tmp_path):
+    labels = _python_registry(
+        tmp_path / "workspace", "willman/project_poa_registry.py",
+        "READ_ONLY = ('pure',)\n"
+        "_SELECTORS = {'issue': 'int?'}\n"
+        "OPERATIONS: tuple[dict, ...] = (\n"
+        "    {'uri': 'proc://w/status/v1', 'desc': 'Status', 'effects': READ_ONLY,\n"
+        "     'parameters': {'scope': 'path', **_SELECTORS}},\n"
+        "    {'uri': 'proc://w/doctor/v1', 'desc': 'Doctor', 'effects': READ_ONLY, **_SELECTORS},\n"
+        ")\n",
+    )
+    assert labels == ["Willman: Status", "Willman: Doctor"]
+
+
+@pytest.mark.parametrize("fields", [
+    "'effects': ['campaign:create']",
+    "'effects': ('pure', 'project:execute')",
+    "'effects': 'pure'",
+    "'effects': UNKNOWN",
+    "'effects': effects_of('x')",
+    "'effects': REBOUND",
+    "'effect': UNKNOWN",
+    "'available': UNKNOWN",
+    "'destructive_hint': UNKNOWN",
+    "**UNKNOWN",
+    "**{'effects': ['write']}",
+])
+def test_python_registry_drops_operations_that_are_not_proven_reads(tmp_path, fields):
+    labels = _python_registry(
+        tmp_path / "workspace", "willman/poa_registry.py",
+        "REBOUND = ('pure',)\n"
+        "REBOUND = compute()\n"
+        "OPERATIONS = (\n"
+        f"    {{'uri': 'proc://w/unsafe/v1', 'desc': 'Unsafe', {fields}}},\n"
+        "    {'uri': 'proc://w/safe/v1', 'desc': 'Safe', 'effects': ('pure',)},\n"
+        ")\n",
+    )
+    assert labels == ["Willman: Safe"]
+
+
+def test_api_registry_reads_a_uri_object(tmp_path):
+    root = tmp_path / "workspace"
+    _repo(root, "cotutorial/cotutorial", revision="6" * 40, pyproject=True)
+    (root / "cotutorial/cotutorial/api-registry.json").write_text(json.dumps({
+        "schema": "wellmanifest.api-registry/v1",
+        "endpoints": [
+            {"title": "Status", "readOnly": True, "effects": ["read"],
+             "uri": {"uri": "proc://cotutorial/status/v1", "allowedRoles": ["local"]}},
+            {"title": "Broken", "readOnly": True, "effects": ["read"], "uri": ["proc://x"]},
+        ],
+    }), encoding="utf-8")
+    registry = build_repo_registry([root], ttl_seconds=60)
+    assert [row["uri"] for row in registry["apiFitCatalog"]["operations"]] == ["proc://cotutorial/status/v1"]
+
+
+def test_choices_prefer_the_service_named_in_the_query():
+    host = {f"fixos:{index}": f"FixOS: host check {index}" for index in range(9)}
+    choices = {**host, "willman:status": "Willman: campaign status"}
+    assert list(narrow_choices("nothing in common", choices)) == list(host)[:8]
+    assert list(narrow_choices("Willman campaign status", choices))[0] == "willman:status"
+    assert len(narrow_choices("Willman campaign status", choices)) == 8
+
+
 def test_diagnostic_catalog_round_robins_services_when_over_limit(tmp_path):
     pytest.importorskip("apifit.read_choice")
     root = tmp_path / "workspace"
@@ -255,9 +328,11 @@ def test_diagnostic_catalog_round_robins_services_when_over_limit(tmp_path):
     registry_file.write_text(f"CANONICAL_OPERATIONS = (\n{specs},\n)\n", encoding="utf-8")
     registry = build_repo_registry([root], ttl_seconds=60)
     catalog = build_diagnostic_catalog(registry)
-    assert len(catalog.operations) == 8
-    assert HOSTGUARD_STATUS_ID in catalog.operations
-    assert "semcod/fixos:proc://fixos/diagnostics/op-0" in catalog.operations
+    assert len(catalog.operations) == 11
+    choices = narrow_choices("unrelated", catalog.operations)
+    assert len(choices) == 8
+    assert HOSTGUARD_STATUS_ID in choices
+    assert "semcod/fixos:proc://fixos/diagnostics/op-0" in choices
 
 
 def test_poa_registry_manifest_overrides_hostguard_builtin(tmp_path):
