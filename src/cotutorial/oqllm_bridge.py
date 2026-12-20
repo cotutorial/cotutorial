@@ -370,6 +370,7 @@ def generate_tutorial(
     problem: str,
     *,
     template_id: Optional[str] = None,
+    source_ticket_id: Optional[str] = None,
     transcript: str = "",
     lang: str = "pl",
     use_llm: bool = True,
@@ -394,8 +395,16 @@ def generate_tutorial(
 
     from cotutorial.contracts import build_tutorial_json_schema
     from cotutorial.decision import decide_action_uri, enforce_secret_boundaries
+    from cotutorial.subactor_tutorial import subactor_tutorial
 
     pre_decision = decide_action_uri(safe_problem, use_remote=False)
+    review = subactor_tutorial(
+        safe_problem, pre_decision, source_ticket_id=source_ticket_id, transcript=safe_transcript,
+    )
+    if review is not None:
+        if require_llm:
+            raise OqllmGenerationError("A local Subactor review cannot satisfy mandatory model generation", details={})
+        return review
     slots = pre_decision.get("slots") or {}
 
     if use_llm and (api_key or resolve_oqllm_token() or base_url):
