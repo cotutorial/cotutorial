@@ -1,7 +1,7 @@
 # Ticket 224: Document Subactor chat autonomy and queue evidence from Twinerd
 
 - **ID**: ticket-224
-- **Owner**: agent:codex
+- **Owner**: agent:antigravity
 - **Status**: IN_PROGRESS
 - **Workflow state**: EDIT
 - **Created**: 2026-12-20
@@ -93,6 +93,15 @@ The installed Willmux HTML matched its lock. Its generic act rule matched
 the five high-risk browser messages. Four of those messages required
 clarification from the local CoTutorial planner. Source locations and
 the controller's read-only readiness result are in the bounded review.
+
+Following governed idle takeover by `agent:antigravity`, the consolidated
+report records the genitive Polish browser retest (`48/48` matched across
+two reverse-ordered Chrome sessions vs `0/48` typed `subactor://` targets
+in connected MCP), terminal identity and selector guards (`ticket-1261`
+and `ticket-1262`), and the isolated Founder retry-projection verification
+(`pro-typed4`, `pro-denied1`, `pro-late2` against staged `subactor/core`
+`ticket-484`, preserved untouched due to `POLICY_DISABLED` handoff rules),
+alongside fresh read-only live host snapshots (`19:16 UTC`, `execute_ready=false`).
 
 ## Tracking boundary
 

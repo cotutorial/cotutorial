@@ -1178,5 +1178,174 @@
     },
     "deployed": false,
     "live_orders_mutated_by_test": 0
+  },
+  "autonomy_identity_and_retry_retest": {
+    "baseline_report": "6688b83887cbc146fa7e12d000eba1a521784aba",
+    "sources": {
+      "heyasa_1261": "4e4a793c8bc6627bf95d894956e596e3a138cd8d",
+      "heyasa_1262": "ec62d1d4dec224c539859b983faa5e964b70cda2",
+      "cotutorial_223": "09525297586d6057dc9f07668024d971b00d3665",
+      "app_heyasa_com_155": "f0cabd335ad34a4c1896bc5244a275e12d41c4ab",
+      "subactor_core_484": {
+        "base_sha": "4f6caea92ce846bbe2e82f0f048f7278e1a21611",
+        "committed": false,
+        "dirty_digest": "de08674c40fa9b6fe8f867cf36364467dd168a0b4868bb87aa02b92eb3099f1f",
+        "handoff_state": "POLICY_DISABLED"
+      }
+    },
+    "tests": {
+      "heyasa_1261_network_isolated": {
+        "passed": 577,
+        "subtests": 81
+      },
+      "heyasa_1262_routing": 531,
+      "cotutorial_223_checkout": 763,
+      "app_heyasa_com_155_portal": {
+        "passed": 389,
+        "subtests": 63
+      },
+      "subactor_core_484_unit": {
+        "passed": 62,
+        "failed": 0
+      },
+      "subactor_core_484_full_package": {
+        "tests": 2728,
+        "passed": 2720,
+        "skipped": 8,
+        "failed": 0,
+        "overlay": true
+      }
+    },
+    "twinerd_browser_genitive": {
+      "sessions": 2,
+      "messages_per_session": 24,
+      "total_submissions": 48,
+      "matched_reverse_order": true,
+      "per_session": {
+        "status": 4,
+        "cycle": 4,
+        "blocked": 6,
+        "clarify": 10
+      },
+      "connected_mcp_typed_targets": 0,
+      "connected_mcp_plans": 10,
+      "connected_mcp_clarify": 26,
+      "connected_mcp_blocked": 12,
+      "model_calls": 0,
+      "server_plans": 0,
+      "control_requests": 0
+    },
+    "twinerd_terminal_and_daemon": {
+      "interactive_series": 2,
+      "messages_per_series": 19,
+      "total_messages": 38,
+      "automatic_cycles_per_series": 2,
+      "confirmed_cycles_per_series": 1,
+      "invalid_zero_io_per_series": 6,
+      "fresh_session_title_collisions_without_explicit_id": {
+        "sessions": 12,
+        "unexpected_reads": 0
+      },
+      "nlpipeline_warm_cache_direct_only": {
+        "malformed_hits": 3,
+        "chat_guard_rejected": 3,
+        "owner_ticket": "heyasa/ticket-1251"
+      },
+      "pro_active2_two_step_daemon": {
+        "ticks": 4,
+        "done": [
+          "PLF-003",
+          "PLF-005",
+          "PLF-006"
+        ],
+        "untouched": 4
+      },
+      "pro_error1_non_retryable": {
+        "ticks": 4,
+        "done": [
+          "PLF-003",
+          "PLF-005"
+        ],
+        "failed": [
+          "PLF-006"
+        ],
+        "untouched": 4
+      },
+      "pro_typed4_retry_recovery": {
+        "ticks": 5,
+        "done": [
+          "PLF-003",
+          "PLF-005",
+          "PLF-006"
+        ],
+        "plf6_attempts": 2,
+        "plf6_observations": 4,
+        "untouched": 4
+      },
+      "pro_denied1_retryable_false": {
+        "ticks": 5,
+        "done": [
+          "PLF-003",
+          "PLF-005"
+        ],
+        "plf6_state": "ready",
+        "plf6_attempts": 1,
+        "ready_but_skipped_polls": 3,
+        "untouched": 4
+      },
+      "pro_late2_post_idle_arrival": {
+        "ticks": 4,
+        "quiet_seconds_before_daemon": 12,
+        "messages_during_background": 0,
+        "preview_counts": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "arrival_ticket": "PLF-008",
+        "auto_sync": false,
+        "done": [
+          "PLF-003",
+          "PLF-008"
+        ],
+        "untouched": 6
+      }
+    },
+    "host_read_only": {
+      "at_1700_utc": {
+        "readiness_observed_at": "2026-12-20T17:00:10.018Z",
+        "observe_ready": true,
+        "execute_ready": false,
+        "autonomy_ready": false,
+        "daemon_tick": 10,
+        "daemon_timestamp": "2026-12-20T16:56:24Z",
+        "matched_awaiting_human_done": 2
+      },
+      "at_1916_utc": {
+        "readiness_observed_at": "2026-12-20T19:16:06.905Z",
+        "observe_ready": true,
+        "execute_ready": false,
+        "bounded_autonomy_ready": false,
+        "unattended_global_autonomy": false,
+        "autonomy_ready": false,
+        "mode": "production_apply",
+        "live_observed_at": "2026-12-20T19:16:09.111Z",
+        "automatic_active": 30,
+        "running": 10,
+        "ready": 20,
+        "execution_proven": 0,
+        "external_effect_verified": 0,
+        "daemon_tick": 50,
+        "daemon_timestamp": "2026-12-20T19:15:24Z",
+        "queue_scanned": 16,
+        "queue_executed": 2,
+        "queue_completed": 2,
+        "matched_awaiting_human_done": 2,
+        "offline_verifier_accepted": 0
+      }
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": 0
   }
 }
