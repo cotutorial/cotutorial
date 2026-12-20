@@ -3,7 +3,7 @@
   "schema": "wellmanifest.docs/document/v2",
   "id": "subactor-chat",
   "kind": "analysis",
-  "version": 1,
+  "version": 2,
   "title": "Autonomia Subactora w czacie Heyasy przez CoTutorial i Twinerd",
   "status": "proposed",
   "owner": "cotutorial/cotutorial",
@@ -23,11 +23,10 @@
 <!-- docs:section summary -->
 ## Cel i rezultat
 
-Czy jedna wiadomość wystarcza do wykonania planu i podjęcia kolejnego zadania?
-W izolacji Heyasa sama odebrała gotową pracę. W przeglądarce polecenie wykonania
-cyklu zatrzymało się na potwierdzeniu. **W czterech z sześciu kontrolowanych
-prób Planfile zapisał sukces sprzeczny z obserwacją.** To zestaw prób granicznych,
-który nie pozwala oszacować częstości błędów w normalnej pracy.
+W izolacji Heyasa sama odebrała gotową pracę. W przeglądarce cykl czekał
+na potwierdzenie. **W czterech z sześciu prób Planfile zapisał sukces
+sprzeczny z obserwacją.** Testy graniczne nie mierzą częstości błędów
+w normalnej pracy.
 
 <!-- docs:section details -->
 ## Zakres i rozwiązanie
@@ -36,11 +35,16 @@ który nie pozwala oszacować częstości błędów w normalnej pracy.
   o stan. Angielski cykl skierował do ogólnej obsługi interfejsu. Lokalna
   zmiana 223 rozpoznała zakres i zamiar. W 35 próbach MCP zwróciła 10 planów,
   3 blokady i 22 prośby o doprecyzowanie. Wszystkie miały `execution_allowed=false`.
+- Osobno sprawdziliśmy zainstalowany proces `tutorial/verify` bez modelu,
+  sieci i automatycznej zgody, z `dry_run=false`. Pytanie o stan, zlecenie
+  cyklu i zakaz po polsku i angielsku dały sześć takich samych wyników.
+  Procedura `custom-operational-triage` zwróciła `executed=true`
+  i `awaiting_human`. Żaden cykl nie ruszył.
 - W terminalu Heyasy polecenie „Wykonaj jeden cykl Subactor dla PLF-900001”
-  uruchomiło dwa kliknięcia. Po udostępnieniu drugiego zadania działający
-  harmonogram sam uruchomił kolejne dwa. Powtórzenie po angielsku dało ten
-  sam wynik. Test uruchomił harmonogram i połączył kolejkę w pamięci z
-  rzeczywistymi kliknięciami Twinerd przez adapter testowy.
+  wywołało dwa kliknięcia. Po udostępnieniu drugiego zadania harmonogram
+  wywołał kolejne dwa. Wynik powtórzył się po angielsku. Test uruchomił
+  harmonogram i połączył kolejkę w pamięci z rzeczywistymi kliknięciami
+  Twinerd przez adapter testowy.
 - W osobnej próbie Subactor zostawił zadanie zewnętrzne Heyasie
   (`external_executor_pending`). Po zmianie stanu z `waiting_input` na gotowy
   pętla Heyasy odnotowała kolejno **0, 1, 0** wykonań. CoTutorial otworzył
@@ -49,11 +53,10 @@ który nie pozwala oszacować częstości błędów w normalnej pracy.
 <!-- docs:section validation -->
 ## Weryfikacja
 
-Każda próba miała własny lokalny magazyn Planfile i syntetyczne zadanie.
-Heyasa wywołała `proc://cotutorial/scenario/run/v1`. Rejestrowaliśmy zdarzenia
-Chrome na pulpicie Twinerd i stan interfejsu. Sprawdziliśmy zapis na dysku,
-ponowny odczyt przez API i po jednym żądaniu `complete-if-current`.
-Wszystkie zadania dostały `done`. Drugi przebieg pominął każde z nich.
+Heyasa wywołała `proc://cotutorial/scenario/run/v1` dla sześciu syntetycznych
+zadań w osobnych magazynach Planfile. Porównaliśmy zdarzenia i stan Chrome
+na pulpicie Twinerd z zapisem na dysku oraz odczytem API. Po jednym żądaniu
+`complete-if-current` każde zadanie dostało `done`. Drugi przebieg pominął wszystkie.
 
 | Próba | Potwierdzenie | Obserwacja w aplikacji | Zgodność |
 | --- | --- | --- | --- |
@@ -79,7 +82,10 @@ zależne akcje po błędzie, symulacji lub żądaniu zgody. Powtórzyć sześć 
 Sprawdzić też tekst u odbiorcy. Dla polskich znaków poprawnych było 12/20
 prób przy układzie US i 20/20 przy PL.
 
-Na hoście o 10:59 UTC kontroler zgłaszał `observe_ready=true` i
-`execute_ready=false`. O 11:02 UTC Heyasa zakwalifikowała 15 zadań i wykonała
-zero. Wśród 12 zadań CoTutorial dziewięć miało nierozstrzygnięte wykonanie,
-a trzy niezweryfikowany skutek. Odczyt był pasywny. Zmiany pozostają lokalne.
+Na hoście o 10:59 i 11:12 UTC kontroler zgłaszał `observe_ready=true`
+i `execute_ready=false`. Między 11:02 a 11:11 UTC kolejka wzrosła z 15 do
+16 zadań. W obu odczytach wykonano zero. Wśród 13 zadań CoTutorial dziewięć
+miało nierozstrzygnięte wykonanie, a cztery błąd procesu weryfikacji.
+Heyasa zachowuje 200 pierwszych znaków błędu. W izolacji `ValueError`
+i `TypeError` dały ten sam zapis co na hoście. Przyczyna pozostaje nieznana.
+Odczyt był pasywny. Zmiany pozostają lokalne.

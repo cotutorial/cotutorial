@@ -29,9 +29,14 @@ comparison checked all six stored receipts against the corresponding
 browser observations, the twelve Subactor dispatch decisions and the three
 background ticks. Four receipts contradict the measured outcome.
 
-The published data contains aggregate host observations and synthetic case
+The local data contains aggregate host observations and synthetic case
 outcomes. Source revisions identify the separate local worktrees used for
 testing. No live task was retried or completed as part of this verification.
+
+The follow-up distinguishes the isolated installed verify worker from the
+planner preview. Six synthetic text requests reached the same human step.
+Two different controlled errors yielded the same truncated diagnostic as
+four host observations. The underlying live exception is unknown.
 
 ## Tracking boundary
 

@@ -13,7 +13,9 @@
     "planfile": "d268a1d3527221e3bdf91e9545575b641457d775",
     "subactor-core": "4f6caea92ce846bbe2e82f0f048f7278e1a21611",
     "subactor-runtime": "8e64ff5ba8c511ecb60a23876314b77a8885b3bb",
-    "subactor-platform": "c570fa99c6551d230807518719639850a67ecce0"
+    "subactor-platform": "c570fa99c6551d230807518719639850a67ecce0",
+    "heyasa-worker": "b1af2bc48b513b782e610696578ad61a94f84f06",
+    "cotutorial-worker": "c65e124313a63e8e0b0f997eff5b3333b36c8cfd"
   },
   "native_worker_modules_by_ticket": {
     "uribus_runtime": 220,
@@ -223,6 +225,25 @@
     "cotutorial_reasons": {
       "uri_effect_unverified": 3,
       "uri_execution_unresolved": 9
+    },
+    "follow_up": {
+      "queue_observed_at": "2026-12-20T11:11:55Z",
+      "queue": {
+        "eligible": 16,
+        "executed_count": 0,
+        "completed_count": 0,
+        "co_count": 13
+      },
+      "cotutorial_reasons": {
+        "uri_effect_unverified": 4,
+        "uri_execution_unresolved": 9
+      },
+      "cotutorial_errors": {
+        "cotutorial_subprocess_failed": 4
+      },
+      "controller_observed_at": "2026-12-20T11:12:59.702Z",
+      "observe_ready": true,
+      "execute_ready": false
     }
   },
   "tests": {
@@ -233,5 +254,38 @@
     "twinerd_discovery_overlap": 1,
     "twinerd_unique": 216,
     "twinerd_real_controls": 24
+  },
+  "isolated_verify_worker": {
+    "uri": "proc://cotutorial/tutorial/verify/v1",
+    "inputs": "synthetic only",
+    "network_allowed": false,
+    "child_processes_allowed": false,
+    "use_llm": false,
+    "automatic_approval": false,
+    "dry_run": false,
+    "cases": [
+      "status-pl",
+      "status-en",
+      "run-pl",
+      "run-en",
+      "refuse-pl",
+      "refuse-en"
+    ],
+    "all_results": {
+      "overall_status": "awaiting_human",
+      "tutorial_id": "custom-operational-triage",
+      "ok": true,
+      "executed": true
+    },
+    "diagnostic_controls": {
+      "dry_run": true,
+      "synthetic_exceptions": [
+        "ValueError",
+        "TypeError"
+      ],
+      "captured_characters": 200,
+      "indistinguishable_host_prefixes": 4,
+      "host_exception_class": "unknown"
+    }
   }
 }
