@@ -73,6 +73,7 @@ _BUILTINS = (
 
 
 _SAFETY_FIELDS = frozenset({"effect", "effects", "destructive_hint", "available"})
+_DOCKURI_READ_EFFECTS = frozenset({"pure", "read", "fs:read", "net:read"})
 
 
 def default_registry_path() -> Path:
@@ -556,12 +557,61 @@ def _discover_json_operations(path: Path, owner: str) -> list[tuple[dict[str, An
     return discovered
 
 
+def _discover_dockuri_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
+    """Discover safe read-only query processes declared in a repository's dockuri.json."""
+    service = _service_name(owner)
+    manifest = path / "dockuri.json"
+    if manifest.is_symlink() or not manifest.is_file():
+        return []
+    try:
+        if manifest.stat().st_size > MAX_SCAN_BYTES:
+            return []
+        data = json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, Mapping) or data.get("schema") != "wellmanifest.dockuri/v1":
+        return []
+    processes = data.get("processes")
+    if not isinstance(processes, list):
+        return []
+    discovered: list[tuple[dict[str, Any], str]] = []
+    seen: set[str] = set()
+    for proc in processes:
+        if not isinstance(proc, Mapping) or proc.get("kind") != "query" or proc.get("destructive_hint"):
+            continue
+        effects = proc.get("effects")
+        if (
+            not isinstance(effects, list)
+            or not effects
+            or any(not isinstance(effect, str) or effect not in _DOCKURI_READ_EFFECTS for effect in effects)
+        ):
+            continue
+        raw_uri = proc.get("uri")
+        uri = _normalize_process_uri(raw_uri) if isinstance(raw_uri, str) else ""
+        if not uri.startswith("proc://") or uri in seen:
+            continue
+        record: dict[str, Any] = {
+            "title": proc.get("title") or proc.get("desc") or uri,
+        }
+        pl = proc.get("pl")
+        en = proc.get("en")
+        if isinstance(pl, str) and pl.strip():
+            record["pl"] = pl.strip()
+        if isinstance(en, str) and en.strip():
+            record["en"] = en.strip()
+        seen.add(uri)
+        operation = _operation(owner, uri, f"{service}:read")
+        discovered.append((operation, _manifest_label(owner, record, uri)))
+    return discovered
+
+
 def _discover_repo_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
     discovered: list[tuple[dict[str, Any], str]] = []
     seen: set[str] = set()
     for operation, label in (
         *_discover_poa_operations(path, owner),
         *_discover_json_operations(path, owner),
+        *_discover_dockuri_operations(path, owner),
     ):
         uri = str(operation.get("uri") or "")
         if uri in seen:
