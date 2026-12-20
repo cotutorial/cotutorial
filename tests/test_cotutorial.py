@@ -118,7 +118,7 @@ def test_personauth_device_flow_and_audience_binding(tmp_path: Path, monkeypatch
     with patch("cotutorial.auth._http_form") as mock_form, patch("cotutorial.auth._http_get_json") as mock_get:
         mock_form.side_effect = [
             (200, {"device_code": "dev1", "user_code": "ABCD-EFGH", "verification_uri": "https://personauth.com/device", "interval": 1, "expires_in": 60}),
-            (200, {"access_token": "pa_at_123456", "scope": "openid email"}),
+            (200, {"access_token": "example-access-token", "scope": "openid email"}),
         ]
         mock_get.return_value = (200, {"sub": "pa_u_1", "email": "dev@cotutorial.com", "email_verified": True, "client_id": "cotutorial-cli"})
         flow = start_device_flow()
@@ -128,11 +128,16 @@ def test_personauth_device_flow_and_audience_binding(tmp_path: Path, monkeypatch
 
 
 def test_hybrid_runner_and_oqllm_vision_kvm_demo(tmp_path: Path, monkeypatch) -> None:
+    from cotutorial import twinerd_bridge
+
     monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setenv("TWINERD_SESSION_REGISTRY_DIR", str(tmp_path / "twinerd-sessions"))
+    monkeypatch.delenv("COTUTORIAL_NOVNC_URL", raising=False)
+    monkeypatch.setattr(twinerd_bridge, "_probe_loopback_novnc_ports", lambda **kw: [])
     tut = generate_tutorial("twinerd-novnc-ai-guided-demo", template_id="twinerd-novnc-ai-guided-demo", use_llm=False)
 
     fake = FakeTwinerdMcp()
-    status = discover_twinerd_targets(mcp_client=fake)
+    status = discover_twinerd_targets(oqllm_token="", mcp_client=fake)
     assert status["available"] and status["targets"][0]["novnc_url"].startswith("http://127.0.0.1:56791")
 
     html_out = render_browser_guide_html(tut, current_step_index=0, novnc_url=status["targets"][0]["novnc_url"])
@@ -149,7 +154,7 @@ def test_hybrid_runner_and_oqllm_vision_kvm_demo(tmp_path: Path, monkeypatch) ->
                 {"description": "Open docs in VM", "kvm_uri": "kvm://host/cdp/page/command/navigate", "mcp_tool": "app_launch", "parameters": {"command": "xdg-open https://docs.cotutorial.com"}, "human_only": False}
             ]
         }
-        acts = plan_kvm_demo_actions(tut.steps[0], screenshot_b64="UE5H", api_key="oqllm_live_secret123")
+        acts = plan_kvm_demo_actions(tut.steps[0], screenshot_b64="UE5H", api_key="example-placeholder-key")
         assert acts[0].kvm_uri == "kvm://host/cdp/page/command/navigate"
 
     # Human-only step MUST be human_only=True
@@ -169,6 +174,51 @@ def test_hybrid_runner_and_oqllm_vision_kvm_demo(tmp_path: Path, monkeypatch) ->
     assert live["paused_at_step"] == "step-4-human-preempt-complete"
     called_tools = [c[0] for c in fake.calls]
     assert "control_acquire" in called_tools and "control_release" in called_tools
+
+
+def test_discover_twinerd_targets_isolation_ignores_host_registry(tmp_path: Path, monkeypatch) -> None:
+    import socket
+    from cotutorial import twinerd_bridge
+
+    host_xdg = tmp_path / "host-xdg"
+    empty_isolated = tmp_path / "isolated-empty"
+    host_reg_dir = host_xdg / "twinerd-sessions"
+    host_reg_dir.mkdir(parents=True)
+    empty_isolated.mkdir(parents=True)
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(host_xdg))
+    monkeypatch.setenv("TWINERD_SESSION_REGISTRY_DIR", str(empty_isolated))
+    monkeypatch.delenv("COTUTORIAL_NOVNC_URL", raising=False)
+    monkeypatch.setattr(twinerd_bridge, "_probe_loopback_novnc_ports", lambda **kw: [])
+
+    baseline = discover_twinerd_targets(oqllm_token="", mcp_client=FakeTwinerdMcp())
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    try:
+        port = sock.getsockname()[1]
+        (host_reg_dir / "targets.json").write_text(
+            json.dumps(
+                {
+                    "targets": {
+                        "host-live": {
+                            "target_id": "host-live",
+                            "display": ":99",
+                            "ws_port": port,
+                            "novnc_url": f"http://127.0.0.1:{port}/vnc.html",
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        with_host_entry = discover_twinerd_targets(oqllm_token="", mcp_client=FakeTwinerdMcp())
+    finally:
+        sock.close()
+
+    assert with_host_entry["targets"] == baseline["targets"]
+    assert baseline["targets"][0]["novnc_url"].startswith("http://127.0.0.1:56791")
 
 
 def test_mcp_tools_and_cli_twinerd_commands(capsys) -> None:
