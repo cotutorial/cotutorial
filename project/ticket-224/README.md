@@ -38,6 +38,12 @@ planner preview. Six synthetic text requests reached the same human step.
 Two different controlled errors yielded the same truncated diagnostic as
 four host observations. The underlying live exception is unknown.
 
+A local retest used Heyasa ticket-1256. All six unsupported assertions were
+refused before dispatch. Four separate verification orders covered a real
+panel opening, an explicit preview, a missing input and a required human
+decision. Only the first two verification orders completed. The daemon
+consumed one newly eligible order in three passes without repeating it.
+
 ## Tracking boundary
 
 This directory contains the minimal reviewed intent. Optional participant prose

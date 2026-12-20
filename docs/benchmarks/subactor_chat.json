@@ -15,7 +15,9 @@
     "subactor-runtime": "8e64ff5ba8c511ecb60a23876314b77a8885b3bb",
     "subactor-platform": "c570fa99c6551d230807518719639850a67ecce0",
     "heyasa-worker": "b1af2bc48b513b782e610696578ad61a94f84f06",
-    "cotutorial-worker": "c65e124313a63e8e0b0f997eff5b3333b36c8cfd"
+    "cotutorial-worker": "c65e124313a63e8e0b0f997eff5b3333b36c8cfd",
+    "heyasa-1256": "d4d987428fe4488ce452a70dde7e8de5479c71a7",
+    "app-heyasa-com-retest": "9a16f4a06f8eabf6519bc8fc27212bbab4b7a21d"
   },
   "native_worker_modules_by_ticket": {
     "uribus_runtime": 220,
@@ -244,6 +246,24 @@
       "controller_observed_at": "2026-12-20T11:12:59.702Z",
       "observe_ready": true,
       "execute_ready": false
+    },
+    "third_sample": {
+      "queue_observed_at": "2026-12-20T11:42:10Z",
+      "queue": {
+        "eligible": 15,
+        "executed_count": 0,
+        "completed_count": 0,
+        "co_count": 12
+      },
+      "cotutorial_reasons": {
+        "uri_effect_unverified": 3,
+        "uri_execution_unresolved": 9
+      },
+      "cotutorial_errors": {
+        "cotutorial_subprocess_failed": 3
+      },
+      "controller_observed_at": "2026-12-20T11:45:59.937Z",
+      "execute_ready": false
     }
   },
   "tests": {
@@ -253,7 +273,12 @@
     "twinerd_separate_discovery_suite": 4,
     "twinerd_discovery_overlap": 1,
     "twinerd_unique": 216,
-    "twinerd_real_controls": 24
+    "twinerd_real_controls": 24,
+    "heyasa_scoped": 838,
+    "heyasa_1251_1256_combined": 226,
+    "heyasa_extra_passed": 162,
+    "heyasa_extra_failed": 1,
+    "heyasa_extra_failure": "Existing 507 lines in heyasa/hud_window.py exceed the 500-line limit. Untouched by this change."
   },
   "isolated_verify_worker": {
     "uri": "proc://cotutorial/tutorial/verify/v1",
@@ -287,5 +312,120 @@
       "indistinguishable_host_prefixes": 4,
       "host_exception_class": "unknown"
     }
+  },
+  "heyasa_retest": {
+    "ticket": 1256,
+    "scope": "local code, real isolated Planfile stores and Twinerd. Synthetic read-only Subactor ownership decisions for each URI.",
+    "original_scenario_orders": [
+      {
+        "case": "status",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "cycle",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "negation",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "dry_run",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "missing_field",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "manual",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      }
+    ],
+    "verification_only_orders": [
+      {
+        "case": "verified_steps",
+        "reason": null,
+        "worker": "ok",
+        "events": [
+          "input",
+          "click"
+        ],
+        "stored": "done",
+        "posts": 1
+      },
+      {
+        "case": "preview_only",
+        "reason": null,
+        "worker": "preview",
+        "events": [],
+        "stored": "done",
+        "posts": 1
+      },
+      {
+        "case": "failed_input",
+        "reason": "uri_effect_unverified",
+        "worker": "failed",
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "human_gate",
+        "reason": "uri_effect_unverified",
+        "worker": "awaiting_human",
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      }
+    ],
+    "verification_assertion": "cotutorial-verify-completed",
+    "business_effect_claimed": false,
+    "duplicate_deliveries": 0,
+    "unexpected_completions": 0,
+    "missing_field_clicks_before_step_check": 1,
+    "missing_field_clicks_after_step_check": 0,
+    "background_deliveries": [
+      0,
+      1,
+      0
+    ],
+    "panel_opened_once": true,
+    "posts_by_daemon": 1,
+    "text_only_without_model": {
+      "cases": 6,
+      "awaiting_human": 6,
+      "reported_success": 0
+    },
+    "worker_error_classes": [
+      "ValueError",
+      "TypeError"
+    ],
+    "explicit_queue_failover": "planfile_source_changed",
+    "action_count_on_other_source": 0
   }
 }
