@@ -39,6 +39,8 @@ def preview(query):
 @pytest.mark.parametrize("query", [
     "Pokaż stan autonomii Subactor", "Jaki jest stan autonomii Subactor?",
     "Sprawdz status autonomii Subactor!", "Show Subactor autonomy status",
+    "Pokaż stan autonomii Subactora", "Jaki jest stan autonomii Subactora?",
+    "Sprawdź status autonomii Subactora!", "Hej Asa, status Subactora",
     "check autonomy status of Subactor", "Hey Asa, status Subactor", STATUS,
     "subactor://shell/scope?node=current&kind=autonomy",
 ])
@@ -52,6 +54,8 @@ def test_status_is_the_read_only_heyasa_route(query):
 
 @pytest.mark.parametrize("query", [
     RUN, "Hej Asa, uruchom jeden bezpieczny cykl Subactor dla plf-009001.",
+    "Uruchom jeden cykl Subactora dla PLF-009001",
+    "Hey Asa, wykonaj jeden bezpieczny cykl Subactora dla plf-009001!",
     "Run one Subactor cycle for PLF-009001", "Run one safe Subactor cycle for PLF-009001!",
     "Run Subactor execute once for PLF-009001", "Subactor execute-once scope=PLF-009001", CYCLE,
 ])
@@ -68,6 +72,7 @@ def test_one_ticket_is_a_proposal_even_in_auto_mode(query):
 
 @pytest.mark.parametrize("query", [
     "Nie uruchamiaj cyklu Subactor", "Do not run Subactor execute once",
+    "Nie uruchamiaj cyklu Subactora", "Nie wykonuj jednego cyklu Subactora dla PLF-009001",
     "Nie wykonuj żadnych zmian, wyjaśnij tylko jeden cykl Subactor",
     "Don't run one Subactor cycle for PLF-1",
 ])
@@ -80,6 +85,11 @@ def test_negation_does_not_offer_a_target(query):
 
 @pytest.mark.parametrize("query", [
     RUN + "?", RUN + " oraz PLF-2", RUN + "\nRun one Subactor cycle for PLF-009002",
+    "Wykonaj jeden cykl Subactora dla PŁF-009001",
+    "Uruchom jeden cykl Subactora dla PLF-００９００１", "Wykonaj jeden cykl Subactora dla PLF-00 9001",
+    "Uruchom jeden cykl Subactora dla PLF-009001?", "Wykonaj jeden cykl Subactora",
+    "Uruchom jeden cykl Subactor dla\nPLF-009001", RUN.replace("dla ", "dla\r"),
+    "Uruchom jeden cykl Subactora dla PLF-009001 i PLF-2", RUN + "0" * 13, CYCLE + "0" * 13,
     "Pokaż stan autonomii Subactor a potem wykonaj jeden cykl Subactor dla PLF-009001",
     "Uruchom jeden cykl Subactor", "Run one safe Subactor cycle",
     "Run one Subactor cycle for all", "Run Subactor execute once for PLF-",
@@ -124,5 +134,6 @@ def test_other_topics_keep_their_router(monkeypatch):
     sentinel = {"state": "clarify", "decision_source": "unrelated"}
     monkeypatch.setattr(decision, "dns_plan", lambda *args: sentinel)
     assert ask.plan("Show DNS status for subactor.example.org") is sentinel
+    assert ask.plan("Show DNS status for subactora.example.org") is sentinel
     assert ask.plan("Run tests in the Subactor repository") is sentinel
     assert ask.plan("Run one build in a TUI") is sentinel

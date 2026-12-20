@@ -9,15 +9,17 @@ from cotutorial.nl_plan import recommendation
 
 _STATUS_URI = "subactor://shell/scope?kind=autonomy&node=current"
 _CYCLE_URI = "subactor://control/execute-once?scope="
+_TICKET = r"PLF-[0-9]{1,18}"
+_CYCLE_TARGET = re.compile(re.escape(_CYCLE_URI) + f"({_TICKET})")
 _STATUS = re.compile(
     r"(?:(?:pokaz|sprawdz|jaki jest|show|check) )?"
-    r"(?:stan autonomii subactor|status autonomii subactor|subactor autonomy status|"
-    r"subactor status|status subactor|stan subactor|autonomy status of subactor)[?.!]?"
+    r"(?:(?:stan|status)(?: autonomii)? subactora?|subactor autonomy status|"
+    r"subactor status|autonomy status of subactor)[?.!]?"
 )
 _CYCLE = re.compile(
-    r"(?:(?:wykonaj|uruchom) jeden (?:bezpieczny )?cykl subactor|"
+    r"(?:(?:wykonaj|uruchom) jeden (?:bezpieczny )?cykl subactora?|"
     r"(?:run )?subactor execute[- ]once|run one (?:safe )?subactor cycle)"
-    r" (?:dla |for |scope=)?(plf-[0-9]+)[.!]?"
+    rf" (?:dla |for |scope=)?({_TICKET.lower()})[.!]?"
 )
 _HINT = re.compile(r"\b(?:autonom\w*|status|stan|cykl\w*|cycles?|execute[- _]once|plf)\b")
 _ACTION = re.compile(r"\bsubactor(?:://(?:control/execute|shell/scope)|\.control\.execute)")
@@ -31,7 +33,7 @@ def subactor_plan(query: str, candidates: list[str] | None = None) -> dict | Non
     text = re.sub(r"^(?:hey|hej) asa[, :]+", "", text)
     # Fold diacritics for read-only wording, never for a ticket identifier.
     folded = text.translate(_FOLD)
-    if not _ACTION.search(folded) and not (re.search(r"\bsubactor\b(?!\.\w)", folded) and _HINT.search(folded)):
+    if not _ACTION.search(folded) and not (re.search(r"\bsubactora?\b(?!\.\w)", folded) and _HINT.search(folded)):
         return None
 
     denied = detect_negation(raw) or bool(re.search(r"\b(?:nie|never|don['’]t|do not)\b", text))
@@ -46,7 +48,7 @@ def subactor_plan(query: str, candidates: list[str] | None = None) -> dict | Non
     }:
         uri, title, action = _STATUS_URI, "Stan autonomii Subactor", "subactor.shell.scope"
         slots, risk = {"node": "current", "kind": "autonomy"}, 1
-    elif match := _CYCLE.fullmatch(text) or re.fullmatch(re.escape(_CYCLE_URI) + r"(PLF-[0-9]+)", raw):
+    elif "\n" not in raw and "\r" not in raw and (match := _CYCLE.fullmatch(text) or _CYCLE_TARGET.fullmatch(raw)):
         ticket = match[1].upper()
         uri, title = _CYCLE_URI + ticket, f"Jeden cykl Subactor dla {ticket}"
         action, slots = "subactor.control.execute_once", {"scope": ticket}

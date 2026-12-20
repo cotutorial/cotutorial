@@ -15,6 +15,11 @@ for an English cycle and no match for either status query. Add a bounded
 offline preview for the observed Heyasa routes in the shared decision code.
 No execution, new tool registration, credential lookup or deployment.
 
+The operator continued the Twinerd test on 2026-12-20. The Heyasa terminal
+accepts the Polish genitive in “stan autonomii Subactora” and “jeden cykl
+Subactora”. Align those two previews with the web chat, retaining the exact
+ticket and never converting a preview into permission to execute.
+
 ## Acceptance criteria
 
 - [x] AC-01: Polish and English status and single-ticket cycle prompts
@@ -25,6 +30,16 @@ No execution, new tool registration, credential lookup or deployment.
       with the isolated chat receipts. No preview authorizes execution.
 
 ## Verification
+
+The follow-up passed 70 focused tests and all 763 checkout tests. Both
+orders of 24 messages in the signed-in Twinerd browser reached this local
+planner once per message. Each run produced four status previews, four
+single-ticket previews, six refusals and ten clarification requests. The
+inflected status and cycle both worked, with PLF-0042 unchanged. No model
+call, stored action or execution request resulted. Thirteen of the new
+checks had failed before this change.
+
+## Earlier verification
 
 The local suite passed 745 tests. The joint run loaded the independent
 changes from tickets 220–223 in memory and passed 904 tests. All 35 JSON-RPC
