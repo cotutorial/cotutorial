@@ -68,6 +68,12 @@ def _site_login_query(folded):
     return login_intent and site_context and not device_auth
 
 
+def _plesk_subdomain_tls_query(folded):
+    if "plesk" not in folded:
+        return False
+    return bool(re.search(r"\b(subdomen\w*|subdomain\w*|letsencrypt|ssl\s*it|certyfikat\w*)\b|let'?s\s+encrypt", folded))
+
+
 def _plesk_deploy_query(folded):
     if "plesk" not in folded:
         return False
@@ -108,6 +114,11 @@ def dns_plan(query, candidates):
             return _finish_plan(_clarify_plan(
                 "plesk_key_rotation_template",
                 "Użyj scenariusza plesk-rotate-api-key-to-lockerless z --var plesk_origin=https://<host>; klucz jest tworzony w pamięci i trafia do Lockerless.",
+            ), candidates)
+        if _plesk_subdomain_tls_query(folded):
+            return _finish_plan(_clarify_plan(
+                "plesk_subdomain_letsencrypt_template",
+                "Użyj scenariusza plesk-subdomain-letsencrypt (lub modułu python3 -m cotutorial.plesk_panel) z --var plesk_host=<host> --var parent_domain=<domena> --var subdomain=<subdomena>; klucz API dzierżawiony z Lockerless.",
             ), candidates)
         if _plesk_deploy_query(folded):
             return _finish_plan(_clarify_plan(

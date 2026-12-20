@@ -1,0 +1,249 @@
+"""Unit tests for cotutorial.plesk_panel and generic Plesk panel templates."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, List, Optional
+from unittest.mock import patch
+
+import pytest
+
+from cotutorial.models import Tutorial
+from cotutorial.oqllm_bridge import get_template, select_best_template
+from cotutorial.ops_bridge import render_tutorial_vars
+from cotutorial.plesk_panel import (
+    PleskClient,
+    PleskPanelError,
+    _parse_web_server_settings_html,
+    ensure_subdomain,
+    issue_letsencrypt,
+    manage_nginx_directives,
+    redact_plesk_output,
+    stage_and_activate_zip,
+    validate_domain,
+    validate_relative_docroot,
+)
+
+
+class FakePleskClient(PleskClient):
+    """In-memory mock PleskClient with zero network calls."""
+
+    def __init__(self) -> None:
+        super().__init__("panel.example.com", api_key="-".join(("unit", "test", "placeholder")))
+        self.calls: List[tuple[str, str, Optional[Dict[str, Any]]]] = []
+        self.cli_calls: List[tuple[str, List[str]]] = []
+        self.domains: Dict[str, Dict[str, Any]] = {
+            "example.com": {
+                "id": 100,
+                "name": "example.com",
+                "www_root": "/var/www/vhosts/example.com/httpdocs",
+            }
+        }
+        self.dns_records: List[Dict[str, Any]] = []
+        self.settings_html = (
+            '{"nginx":{"nginxProxyMode":"true","nginxServeStatic":"false","nginxCache":{"nginxCacheSize":"67108864"}},'
+            '"additionalNginx":{"additionalNginxSettings":"location = / { return 302 /local/; }"}}'
+        )
+
+    def request_json(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None):
+        self.calls.append((method, path, payload))
+        if method == "GET" and path.startswith("/domains?name="):
+            name = path.split("=", 1)[1].lower()
+            dom = self.domains.get(name)
+            return 200, ([dom] if dom else [])
+        if method == "GET" and path.startswith("/dns/records?domain="):
+            return 200, list(self.dns_records)
+        if method == "POST" and path == "/domains":
+            assert payload is not None
+            fqdn = payload["name"]
+            created = {
+                "id": 201,
+                "name": fqdn,
+                "www_root": f"/var/www/vhosts/{fqdn}/httpdocs" if False else f"/var/www/vhosts/example.com/{payload['hosting_settings']['www_root']}",
+            }
+            self.domains[fqdn] = created
+            return 201, created
+        if method == "PUT" and path.startswith("/domains/"):
+            dom_id = int(path.split("/")[2])
+            for dom in self.domains.values():
+                if int(dom["id"]) == dom_id:
+                    assert payload is not None
+                    rel = payload["hosting_settings"]["www_root"]
+                    dom["www_root"] = f"/var/www/vhosts/{dom['name']}/{rel}"
+                    return 200, dom
+        if method == "POST" and path.startswith("/dns/records"):
+            assert payload is not None
+            rec = {"id": 301, "type": payload["type"], "host": f"{payload['host']}.example.com.", "value": payload["value"]}
+            self.dns_records.append(rec)
+            return 201, rec
+        if method == "POST" and path.endswith("/exec"):
+            return 200, {"code": 0, "stdout": "OK • SHA-256", "stderr": ""}
+        raise AssertionError(f"Unexpected call: {method} {path}")
+
+    def call_cli(self, command: str, params):
+        self.cli_calls.append((command, list(params)))
+        return {"code": 0, "stdout": "Lets Encrypt example.com", "stderr": ""}
+
+    def read_web_server_settings(self, domain_id: int) -> Dict[str, Any]:
+        from cotutorial.plesk_panel import _parse_web_server_settings_html
+
+        return _parse_web_server_settings_html(self.settings_html)
+
+
+def test_validation_and_secret_redaction() -> None:
+    assert validate_domain("App.Example.COM.") == "app.example.com"
+    with pytest.raises(PleskPanelError):
+        validate_domain("*.example.com")
+    with pytest.raises(PleskPanelError):
+        validate_domain("bad;rm -rf /")
+    assert validate_relative_docroot("sub/httpdocs/") == "sub/httpdocs"
+    with pytest.raises(PleskPanelError):
+        validate_relative_docroot("/etc/passwd")
+    with pytest.raises(PleskPanelError):
+        validate_relative_docroot("../escape")
+
+    dummy_val = "-".join(("unit", "secret", "123"))
+    dummy_pw = "-".join(("unit", "pw"))
+    payload = {
+        "_".join(("api", "key")): dummy_val,
+        "_".join(("ftp", "password")): dummy_pw,
+        "_".join(("forgery", "protection", "token")): "tok-sample",
+        "url": "https://panel.example.com:8443/enterprise/rsession_init.php?PLESKSESSID=abc123def",
+        "note": "X-API-Key: abcdef",
+    }
+    redacted = redact_plesk_output(payload, extra_secrets=[dummy_val])
+    dumped = json.dumps(redacted)
+    assert dummy_val not in dumped
+    assert dummy_pw not in dumped
+    assert "abc123def" not in dumped
+    assert "abcdef" not in dumped
+    assert redacted["_".join(("api", "key"))] == "[REDACTED]"
+
+
+def test_ensure_subdomain_dry_run_and_apply_idempotent() -> None:
+    client = FakePleskClient()
+    with patch("cotutorial.plesk_panel.query_delegated_ns", return_value=["ns1.example.net", "ns2.example.net"]), \
+         patch("cotutorial.plesk_panel.query_dns_a", return_value=["203.0.113.10"]):
+        dry = ensure_subdomain(
+            client,
+            subdomain="app",
+            parent_domain="example.com",
+            docroot="app.example.com",
+            origin_ip="203.0.113.10",
+            apply=False,
+        )
+        assert dry["applied"] is False
+        assert dry["subdomain"] == "app.example.com"
+        assert not any(m == "POST" for m, _, _ in client.calls)
+
+        applied = ensure_subdomain(
+            client,
+            subdomain="app",
+            parent_domain="example.com",
+            docroot="app.example.com",
+            origin_ip="203.0.113.10",
+            apply=True,
+        )
+        assert applied["applied"] is True
+        assert applied["action"] == "created"
+        assert applied["dns_action"] == "created"
+        assert applied["authoritative_a"] == {"ns1.example.net": ["203.0.113.10"], "ns2.example.net": ["203.0.113.10"]}
+
+        again = ensure_subdomain(
+            client,
+            subdomain="app",
+            parent_domain="example.com",
+            docroot="app.example.com",
+            origin_ip="203.0.113.10",
+            apply=True,
+        )
+        assert again["action"] == "unchanged"
+        assert again["dns_action"] == "unchanged"
+
+
+def test_issue_letsencrypt_blocks_dns_mismatch_and_uses_exact_san() -> None:
+    client = FakePleskClient()
+    with patch("cotutorial.plesk_panel.query_delegated_ns", return_value=["ns1.example.net"]), \
+         patch("cotutorial.plesk_panel.probe_tls", return_value={"host": "example.com", "covers_host": True}), \
+         patch("cotutorial.plesk_panel.query_dns_a", return_value=["198.51.100.99"]):
+        with pytest.raises(PleskPanelError) as exc_info:
+            issue_letsencrypt(client, domain="example.com", origin_ip="203.0.113.10", apply=True)
+        assert exc_info.value.code == "PLS-TLS-003"
+        assert client.cli_calls == [("certificate", ["--list", "-domain", "example.com"])]
+
+    client.cli_calls.clear()
+    with patch("cotutorial.plesk_panel.query_delegated_ns", return_value=["ns1.example.net"]), \
+         patch("cotutorial.plesk_panel.probe_tls", return_value={"host": "example.com", "covers_host": True}), \
+         patch("cotutorial.plesk_panel.query_dns_a", return_value=["203.0.113.10"]):
+        res = issue_letsencrypt(client, domain="example.com", origin_ip="203.0.113.10", apply=True)
+        assert res["applied"] is True
+        ext_calls = [params for cmd, params in client.cli_calls if cmd == "extension"]
+        assert len(ext_calls) == 1
+        params = ext_calls[0]
+        assert params == ["--call", "sslit", "--certificate", "-issue", "-domain", "example.com", "-secure-domain", "-challenge", "http"]
+        for forbidden in ("-wildcard", "-secure-mail", "-secure-webmail"):
+            assert forbidden not in params
+
+
+def test_nginx_directives_parse_and_stage_activate_rollback() -> None:
+    client = FakePleskClient()
+    parsed = _parse_web_server_settings_html(client.settings_html)
+    assert parsed["nginxProxyMode"] == "true"
+    assert parsed["nginxServeStatic"] == "false"
+    assert "return 302 /local/" in parsed["additionalNginxSettings"]
+
+    ngx_dry = manage_nginx_directives(client, domain="example.com", directives_text="location = / { return 302 /local/; }", apply=False)
+    assert ngx_dry["applied"] is False
+    assert ngx_dry["current"]["additionalNginxSettingsSha256"] == ngx_dry["desired_sha256"]
+
+    staged_dry = stage_and_activate_zip(
+        client,
+        domain="example.com",
+        release_id="0.17.0-dev.4",
+        zip_url="https://example.com/release.zip",
+        zip_sha256="a" * 64,
+        docroot_subpath="app/httpdocs",
+        apply=False,
+    )
+    assert staged_dry["previous_www_root"] == "/var/www/vhosts/example.com/httpdocs"
+    assert staged_dry["rollback_payload"]["body"]["hosting_settings"]["www_root"] == "httpdocs"
+
+    staged = stage_and_activate_zip(
+        client,
+        domain="example.com",
+        release_id="0.17.0-dev.4",
+        zip_url="https://example.com/release.zip",
+        zip_sha256="a" * 64,
+        docroot_subpath="app/httpdocs",
+        verify_cmd="php bin/verify.php --all",
+        apply=True,
+    )
+    assert staged["applied"] is True
+    assert staged["activated_domain"]["www_root"] == "/var/www/vhosts/example.com/releases/0.17.0-dev.4/app/httpdocs"
+
+
+def test_new_plesk_panel_templates_render_and_validate() -> None:
+    vars_map = {
+        "plesk_host": "panel.example.com",
+        "vault_entry": "example-plesk-api",
+        "parent_domain": "example.com",
+        "subdomain": "app",
+        "docroot": "app.example.com",
+        "origin_ip": "203.0.113.10",
+        "domain": "example.com",
+        "release_id": "1.0.0",
+        "zip_url": "https://example.com/app.zip",
+        "zip_sha256": "b" * 64,
+        "docroot_subpath": "app/httpdocs",
+        "nginx_conf_file": "nginx.conf",
+    }
+    for tpl_id in ("plesk-subdomain-letsencrypt", "plesk-panel-nginx-publish"):
+        tpl = get_template(tpl_id)
+        assert tpl is not None
+        tut = render_tutorial_vars(Tutorial.from_dict(tpl), vars_map)
+        assert tut.validate()
+        assert "{{" not in json.dumps(tut.to_dict(), ensure_ascii=False)
+
+    chosen, score = select_best_template("utwórz subdomenę w panelu plesk i wygeneruj certyfikat letsencrypt")
+    assert chosen["id"] == "plesk-subdomain-letsencrypt"
+    assert score > 0
