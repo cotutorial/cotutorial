@@ -100,7 +100,7 @@ def test_negation_does_not_offer_a_target(query):
     "Run subactor.control.execute_once", "Poka stan autonomii Subactor",
     "subactor://control/execute-once", "subactor://control/execute-once?scope=all",
     CYCLE + "&scope=PLF-2", CYCLE + "#ignore", CYCLE + "&repository=another",
-    STATUS + "&kind=all", "Run one Subactor cycle for PLF-1 token=private-value",
+    STATUS + "&kind=all", "Run one Subactor cycle for PLF-1 extra=unexpected-value",
 ])
 def test_invalid_or_incomplete_scopes_do_not_fall_back_to_generic_surface_run(query):
     plan = preview(query)
