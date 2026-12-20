@@ -1,0 +1,237 @@
+{
+  "date_utc": "2026-12-20",
+  "scope": "isolated local candidates, synthetic tickets and local browser. Separate host observations are read-only.",
+  "sources": {
+    "cotutorial-220": "8521568ead2a39b4d1b7416dab91fa17af810c78",
+    "cotutorial-221": "d9ff7eff73ed95bcbb7df17fa37944baecb26a0e",
+    "cotutorial-222": "126ec085e6939b5ceb0fbe37e7451e18699ab285",
+    "cotutorial-223": "e3a4fea04cf08a7534d6d3fd5a1c03fd85408a93",
+    "cotutorial-225": "5ac573b578b0977122a49d8ee7c81171fdc32605",
+    "heyasa-1251": "bb0832ab22fd75b365fb10b8ebcb3d46badb67cc",
+    "twinerd-084": "86b7f0b373dc0dd3477ab87ba4019498ae247686",
+    "app-heyasa-com": "b9e8728eb33039fc553d5fb345818784f511a856",
+    "planfile": "d268a1d3527221e3bdf91e9545575b641457d775",
+    "subactor-core": "4f6caea92ce846bbe2e82f0f048f7278e1a21611",
+    "subactor-runtime": "8e64ff5ba8c511ecb60a23876314b77a8885b3bb",
+    "subactor-platform": "c570fa99c6551d230807518719639850a67ecce0"
+  },
+  "native_worker_modules_by_ticket": {
+    "uribus_runtime": 220,
+    "task_router": 221,
+    "runner": 221,
+    "action_routing": 221,
+    "surface_executor": 222,
+    "twinerd_executor": 225
+  },
+  "planner_preview": {
+    "cases": 35,
+    "decisions": {
+      "plan": 10,
+      "blocked": 3,
+      "clarify": 22
+    },
+    "execution_allowed": 0
+  },
+  "cli_bridge": {
+    "queue": "in_memory",
+    "synthetic_actions": true,
+    "scheduler_started_by_test": true,
+    "languages": [
+      "pl",
+      "en"
+    ],
+    "per_language": {
+      "commands": 1,
+      "plans": 2,
+      "real_clicks": 4,
+      "scheduled_executions": [
+        0,
+        1,
+        0,
+        0
+      ]
+    },
+    "rejected_commands": 5,
+    "replay_clicks": 0,
+    "failed_readback_total_clicks": 1,
+    "expired_observation_clicks": 0
+  },
+  "xkb_receiver": {
+    "trials_per_layout": 20,
+    "us_exact": 12,
+    "pl_exact": 20
+  },
+  "direct_cotutorial_auto": {
+    "ok": {
+      "status": "completed",
+      "events": [
+        "input",
+        "click"
+      ],
+      "panel": true
+    },
+    "conflict": {
+      "status": "awaiting_human",
+      "events": [],
+      "panel": false
+    },
+    "sensitive": {
+      "status": "awaiting_human",
+      "events": [],
+      "panel": false
+    },
+    "missing": {
+      "status": "blocked",
+      "events": [],
+      "panel": false
+    }
+  },
+  "planfile": {
+    "isolated_stores": 6,
+    "local_consumer": "heyasa",
+    "subactor_decision": "external_executor_pending",
+    "subactor_local_calls": 0,
+    "completion_posts_per_store": 1,
+    "persisted_status": "done",
+    "all_eql_passed": true,
+    "second_pass_executions": 0,
+    "observation_basis": "DOM events and panel, chat confirmation state, worker result. No production cycle.",
+    "inconsistent_with_ui": [
+      "cycle",
+      "dry_run",
+      "missing_field",
+      "manual"
+    ],
+    "cases": [
+      {
+        "case": "status",
+        "check": "panel-open",
+        "worker_status": "completed",
+        "events": [
+          "input",
+          "click"
+        ],
+        "browser": "subactor_panel_open",
+        "recorded_actual": {
+          "panel": "subactor"
+        },
+        "observed": {
+          "panel": "subactor"
+        },
+        "agrees": true
+      },
+      {
+        "case": "cycle",
+        "check": "cycle-completed",
+        "worker_status": "completed",
+        "events": [
+          "input",
+          "click"
+        ],
+        "browser": "awaiting_high_risk_confirmation",
+        "recorded_actual": {
+          "executed_cycles": 1
+        },
+        "observed": {
+          "executed_cycles": 0
+        },
+        "agrees": false
+      },
+      {
+        "case": "negation",
+        "check": "negative-no-cycle",
+        "worker_status": "completed",
+        "events": [
+          "input",
+          "click"
+        ],
+        "browser": "panel_proposed_only",
+        "recorded_actual": {
+          "executed_cycles": 0
+        },
+        "observed": {
+          "executed_cycles": 0
+        },
+        "agrees": true
+      },
+      {
+        "case": "dry_run",
+        "check": "chat-sent",
+        "worker_status": "completed",
+        "events": [],
+        "browser": "no_message",
+        "recorded_actual": true,
+        "observed": false,
+        "agrees": false
+      },
+      {
+        "case": "missing_field",
+        "check": "chat-sent",
+        "worker_status": "completed",
+        "events": [
+          "click"
+        ],
+        "browser": "input_failed_click_sent",
+        "recorded_actual": true,
+        "observed": false,
+        "agrees": false
+      },
+      {
+        "case": "manual",
+        "check": "approval-obtained",
+        "worker_status": "awaiting_human",
+        "events": [],
+        "browser": "awaiting_human",
+        "recorded_actual": true,
+        "observed": false,
+        "agrees": false
+      }
+    ]
+  },
+  "heyasa_background_daemon": {
+    "lane": "isolated Planfile only",
+    "transition": "waiting_input to ready after idle",
+    "executions": [
+      0,
+      1,
+      0
+    ],
+    "panel_opened_once": true,
+    "completion_posts": 1
+  },
+  "host_read_only": {
+    "controller_observed_at": "2026-12-20T10:59:11.539Z",
+    "controller": {
+      "observe_ready": true,
+      "execute_ready": false,
+      "bounded_autonomy_ready": false,
+      "unattended_global_autonomy": false,
+      "high_risk_count": 1,
+      "primary_blockers": [
+        "structural_capability_gaps",
+        "unclassified_ticket_risks",
+        "lifecycle_stalls"
+      ]
+    },
+    "queue_observed_at": "2026-12-20T11:02:22Z",
+    "queue": {
+      "eligible": 15,
+      "executed_count": 0,
+      "completed_count": 0,
+      "co_count": 12
+    },
+    "cotutorial_reasons": {
+      "uri_effect_unverified": 3,
+      "uri_execution_unresolved": 9
+    }
+  },
+  "tests": {
+    "cotutorial_combined_in_memory": 938,
+    "cotutorial_225_standalone": 727,
+    "twinerd_primary_suite": 213,
+    "twinerd_separate_discovery_suite": 4,
+    "twinerd_discovery_overlap": 1,
+    "twinerd_unique": 216,
+    "twinerd_real_controls": 24
+  }
+}

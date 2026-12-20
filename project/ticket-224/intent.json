@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-224",
+  "summary": "Document Subactor chat autonomy and queue evidence from Twinerd",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-224/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/SUBACTOR_CHAT.md",
+    "docs/README.md",
+    "docs/benchmarks/subactor_chat.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

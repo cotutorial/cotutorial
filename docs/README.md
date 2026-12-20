@@ -2,6 +2,8 @@
 
 - [Overview](../README.md)
 
+- [Autonomia Subactora w czacie Heyasy przez CoTutorial i Twinerd](ANALYSIS/SUBACTOR_CHAT.md) — porównanie sześciu potwierdzeń Planfile ze zdarzeniami w przeglądarce, test pętli w tle i [wyniki pomiarów](benchmarks/subactor_chat.json).
+
 - [OPERATIONS.md](OPERATIONS.md) — what a green step proves: probes, allowlists, executors, receipts, the observed output of a run, and moving an env file's secrets into Lockerless
 
 - [DEVELOPMENT.md](DEVELOPMENT.md) — source builds, JSON generate/verify pairs, and the pinned built-in template resources in a release wheel

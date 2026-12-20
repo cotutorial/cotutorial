@@ -1,0 +1,55 @@
+# Ticket 224: Document Subactor chat autonomy and queue evidence from Twinerd
+
+- **ID**: ticket-224
+- **Owner**: agent:codex
+- **Status**: IN_PROGRESS
+- **Workflow state**: EDIT
+- **Created**: 2026-12-20
+
+## Goal and scope
+
+SESSION_EXECUTION_AUTHORIZATION — the user requested continued verification
+of Subactor autonomy in Heyasa chat through CoTutorial and Twinerd. Record
+the results in the CoTutorial documentation with a redacted table of
+observations. Keep operational logs and temporary profiles private.
+
+## Acceptance criteria
+
+- [x] AC-01: Distinguish CLI, web, local planner and live readiness.
+- [x] AC-02: Compare the isolated Planfile receipts with independent browser
+      observations and report the negative controls.
+- [x] AC-03: Verify links, document structure and the evidence table against
+      the tested local sources. Exclude credentials and transcripts.
+
+## Verification
+
+The prepared documentation plan passed the complete check against the
+registered base. The documentation worktree passed 693 tests. A separate
+comparison checked all six stored receipts against the corresponding
+browser observations, the twelve Subactor dispatch decisions and the three
+background ticks. Four receipts contradict the measured outcome.
+
+The published data contains aggregate host observations and synthetic case
+outcomes. Source revisions identify the separate local worktrees used for
+testing. No live task was retried or completed as part of this verification.
+
+## Tracking boundary
+
+This directory contains the minimal reviewed intent. Optional participant prose
+and raw command logs are not required delivery output.
+
+<!-- ticket-radar:start -->
+## Ticket Radar
+
+Initial planned-scope estimate; advisory only, not execution or merge approval.
+
+| Measure | Initial assessment |
+| --- | --- |
+| Impact score | 48/100 |
+| Complexity | M |
+| Estimated effort | 50 min |
+| Planning budget | 30 min |
+| Split recommended | yes |
+
+Diagnostics: RADAR-ACCEPTANCE-MISSING, RADAR-BUDGET-EXCEEDED.
+<!-- ticket-radar:end -->
