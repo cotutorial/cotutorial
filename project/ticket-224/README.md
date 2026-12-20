@@ -65,6 +65,18 @@ It distinguishes isolated browser actions and test controller actions
 from the host's ability to execute. The earlier raw CLI lookup discrepancy
 remains with Heyasa ticket-1251. No live order was dispatched or modified.
 
+The final bounded observation includes those first four orders and two
+more in the first six ticks after restart. Each had a unique matched run
+and a stored success despite a human wait. The additional observations
+were read only. The offline preview pairs accepted only completed runs.
+
+Two Chrome sessions repeated the same twelve inputs in opposite order.
+The first trial disproved the assumption that no server plans were stored.
+The second checked five pending open-panel proposals by input, target,
+step status and confirmation mode. Neither session approved an action.
+The same prompts went separately to the connected and local MCP planners.
+Rechecking all 35 connected requests reproduced the earlier decisions.
+
 ## Tracking boundary
 
 This directory contains the minimal reviewed intent. Optional participant prose
