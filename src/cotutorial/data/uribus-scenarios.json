@@ -1890,9 +1890,10 @@
           "depends_on": [
             "step-4-apply-nginx-directives-panel"
           ],
-          "description": "Verifies public HTTPS status, isolation/MIME headers, and TLS certificate on {{domain}}.",
+          "description": "Verifies public HTTPS status, isolation/MIME/compression headers, and TLS certificate on {{domain}}.",
           "bang_commands": [
-            "python3 -m cotutorial.plesk_panel probe-tls --domain {{domain}}"
+            "python3 -m cotutorial.plesk_panel probe-tls --domain {{domain}}",
+            "python3 -m cotutorial.plesk_panel probe-http --url https://{{domain}}/"
           ]
         }
       ]
