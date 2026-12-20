@@ -77,6 +77,15 @@ step status and confirmation mode. Neither session approved an action.
 The same prompts went separately to the connected and local MCP planners.
 Rechecking all 35 connected requests reproduced the earlier decisions.
 
+The closing evidence window comprises the first ten ticks after restart
+through 13:45:59 UTC. The ten matched waits include the six above.
+All ten unique orders had a successful Planfile receipt despite the
+saved run waiting for a human. No order was retried or changed by the test.
+The installed Willmux HTML matched its lock. Its generic act rule matched
+the five high-risk browser messages. Four of those messages required
+clarification from the local CoTutorial planner. Source locations and
+the controller's read-only readiness result are in the bounded review.
+
 ## Tracking boundary
 
 This directory contains the minimal reviewed intent. Optional participant prose

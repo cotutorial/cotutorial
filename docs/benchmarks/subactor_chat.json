@@ -967,5 +967,82 @@
         }
       ]
     }
+  },
+  "bounded_review": {
+    "baseline_report": "826634c2d53ae184d663571990dee03d446d7895",
+    "scope": "First ten post-restart ticks, inclusive of the previous six and four. No additional actions, live writes or automatic retries by the test. The totals cover this observation interval only.",
+    "observed_ticks_utc": [
+      "2026-12-20T13:07:15Z",
+      "2026-12-20T13:12:24Z",
+      "2026-12-20T13:17:45Z",
+      "2026-12-20T13:22:43Z",
+      "2026-12-20T13:27:45Z",
+      "2026-12-20T13:31:06Z",
+      "2026-12-20T13:34:57Z",
+      "2026-12-20T13:38:42Z",
+      "2026-12-20T13:42:41Z",
+      "2026-12-20T13:45:59Z"
+    ],
+    "unique_verify_orders": 10,
+    "unique_saved_runs": 10,
+    "dry_run": 10,
+    "awaiting_human": 10,
+    "stored_success": 10,
+    "matches": {
+      "ticket_arguments_and_uri": 10,
+      "receipt_digest": 10,
+      "normalized_input_and_window": 10,
+      "run_and_tutorial_plan_hash": 10
+    },
+    "seconds_between_saved_run_and_finished_order": [
+      2.59,
+      1.4,
+      2.31,
+      1.23,
+      0.85,
+      1.42,
+      1.25,
+      1.1,
+      0.83,
+      2.08
+    ],
+    "offline_preview_pairs": {
+      "otherwise_valid_waits_accepted": 0,
+      "same_except_completed_accepted_as_preview": 10,
+      "written_back": 0
+    },
+    "readiness_observed_at": "2026-12-20T13:46:19.957Z",
+    "observe_ready": true,
+    "execute_ready": false,
+    "bounded_autonomy_ready": false,
+    "primary_blockers": [
+      "structural_capability_gaps",
+      "unclassified_ticket_risks",
+      "lifecycle_stalls"
+    ],
+    "last_tick": {
+      "eligible": 14,
+      "completed": 1,
+      "cotutorial_rows": 11,
+      "unresolved_cotutorial_rows": 10
+    },
+    "source_locations": {
+      "web_revision": "136cfa9ea927bdca8d53a24cbbdff4e9e9d6e528",
+      "willmux_revision": "40d1b25a9336e362016d4f79b6a69762214e1272",
+      "willmux_build_sha256": "eba1ae7c25b6498fd3c1e88a1362db52a1e7b1284f6f0a940f7f7173c4cdb7ce",
+      "willmux_rule": "web/src/grammar.json:1194-1196",
+      "locked_rules": 245,
+      "act_matches": 5,
+      "local_clarify_among_act_matches": 4,
+      "php_match": "app/lib/planner.php:646-684",
+      "php_panel": "app/lib/planner.php:387-393",
+      "heyasa_source": "995a976d9674c8a1731c12e28389234e57583569",
+      "dry_success": "heyasa/planfile_cotutorial.py:337-345",
+      "success_record": "heyasa/planfile_uri_executor.py:263-268",
+      "copied_expectation": "heyasa/planfile_readback.py:196",
+      "local_verifier": "heyasa/planfile_cotutorial_evidence.py:176-195",
+      "local_revision": "234e9562a0b76cf6fbc22d27cc552180e26e9bda"
+    },
+    "caveat": "A stored verification receipt does not identify a user chat or prove that Subactor delivered a business action."
   }
 }
