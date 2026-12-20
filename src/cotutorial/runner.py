@@ -34,6 +34,7 @@ from cotutorial.auth import (
     verify_userinfo,
 )
 from cotutorial.models import Tutorial, TutorialRun, TutorialStep
+from cotutorial.action_routing import display_commands
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
@@ -949,16 +950,12 @@ def _build_auto_route_map(
     routed_plan: Optional[Dict[str, Any]] = None,
 ) -> tuple[Optional[str], Dict[str, Dict[str, Any]], bool]:
     """Resolve router env and reuse an already-computed route_tutorial plan when matching."""
-    from cotutorial.task_router import resolve_router_env, route_tutorial
+    from cotutorial.task_router import matches_routing_plan, resolve_router_env, route_tutorial
 
     resolved_router_env = resolve_router_env(env, tab_url=tab_url, novnc_url=novnc_url)
     plan = (
         routed_plan
-        if (
-            isinstance(routed_plan, dict)
-            and routed_plan.get("tutorial_id") == tut.id
-            and isinstance(routed_plan.get("decisions"), list)
-        )
+        if isinstance(routed_plan, dict) and matches_routing_plan(routed_plan, tut, resolved_router_env)
         else route_tutorial(tut, env=resolved_router_env)
     )
     step_route_map = {
@@ -1237,10 +1234,12 @@ def run_tutorial(
             step_exec.setdefault("share_error", twinerd_share_error)
         return _annotate_route(step_exec, route_decision)
 
-    def _run_read_step(step: TutorialStep) -> Dict[str, Any]:
+    def _run_read_step(step: TutorialStep, route: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """Run a read step's browser checks and its probe; never drop either without saying so."""
         from cotutorial.twinerd_executor import classify_read_step_actions
 
+        if route and route.get("selected_adapter") == "cotutorial_surface":
+            return {"status": "unverified", "message": "A surface command is not a read probe."}
         checks, mutating = classify_read_step_actions(step)
         if mutating:
             return {
@@ -1252,14 +1251,19 @@ def run_tutorial(
         override = probe_override_map.get(step.id)
         probe = override or step.probe
         browser_result: Optional[Dict[str, Any]] = None
-        if checks and executor == "twinerd" and yes and not dry_run:
-            browser_result = _run_twinerd_step(replace(step, actions=checks, bang_commands=[]), None)
+        use_browser = executor == "twinerd" or (route and route.get("executor") == "twinerd")
+        if checks and use_browser and yes and not dry_run:
+            if step.requires_grant:
+                if not grant_receipt:
+                    return {"status": "awaiting_human", "message": "Missing TellMesh grant for browser checks."}
+                verify_grant_receipt(grant_receipt, required_effect="exec")
+            browser_result = _run_twinerd_step(replace(step, actions=checks, bang_commands=[]), route)
             if browser_result.get("status") != "passed" or not probe:
                 return browser_result
-        elif checks and not probe:
+        elif checks and (not probe or route is not None):
             return {
                 "status": "unverified",
-                "message": f"{len(checks)} browser check(s) did not run; they need --executor twinerd --yes.",
+                "message": f"{len(checks)} browser check(s) did not run. Authorize the scoped browser with --yes.",
             }
         result = execute_read_probe(probe, allow_shell=allow_shell_probes)
         if override is not None:
@@ -1280,10 +1284,8 @@ def run_tutorial(
                 "message": step.description,
                 "boundary_code": step.boundary_code,
                 "bang_links": step.bang_links,
-                "bang_commands": step.bang_commands,
+                "bang_commands": display_commands(step),
             }
-        if step.kind == "read":
-            return _run_read_step(step)
         route_decision: Optional[Dict[str, Any]] = None
         effective_executor = executor
         if executor == "auto":
@@ -1292,19 +1294,32 @@ def run_tutorial(
             route_decision = step_route_map.get(sid) or route_tutorial_step(step, env=resolved_router_env)
             routed_exec = str(route_decision.get("executor") or "shell")
             effective_executor = "shell" if routed_exec == "nlp2cmd" else routed_exec
+        if route_decision is not None and (route_decision.get("human_gate_required") or effective_executor == "human_gate"):
+            return {
+                "status": "awaiting_human",
+                "executor": "human_gate",
+                "selected_adapter": str(route_decision.get("selected_adapter") or "human_gate"),
+                "router_backend": str(route_decision.get("router_backend") or ""),
+                "human_gate_required": True,
+                "needs_human": True,
+                "message": str(route_decision.get("reason") or step.description or "Human gate required by task router."),
+                "boundary_code": step.boundary_code or "human_gate",
+                "bang_links": list(step.bang_links),
+                "bang_commands": display_commands(step),
+            }
+        if step.kind == "read":
+            return _annotate_route(_run_read_step(step, route_decision), route_decision)
         if dry_run or not yes:
             links = list(step.bang_links)
             msg = "Mutating step paused (pass --yes to authorize execution)."
             if step.requires_grant and not grant_receipt:
                 links.append(build_tellmesh_permission_url(f"proc://cotutorial/step/{tut.id}/{step.id}/v1", effect="exec", reason=step.title))
                 msg = "Mutating step requires --yes and TellMesh grant receipt."
-            from cotutorial.surface_executor import redact_surface_action
-
             paused: Dict[str, Any] = {
                 "status": "awaiting_human",
                 "message": msg,
                 "bang_links": links,
-                "bang_commands": [redact_surface_action(c) for c in step.bang_commands],
+                "bang_commands": display_commands(step),
             }
             if route_decision is not None:
                 paused["routed_executor"] = effective_executor
@@ -1320,19 +1335,6 @@ def run_tutorial(
                     "bang_links": [build_tellmesh_permission_url(uri, effect="exec", reason=step.title)],
                 }
             verify_grant_receipt(grant_receipt, required_effect="exec")
-        if route_decision is not None and (route_decision.get("human_gate_required") or effective_executor == "human_gate"):
-            return {
-                "status": "awaiting_human",
-                "executor": "human_gate",
-                "selected_adapter": str(route_decision.get("selected_adapter") or "human_gate"),
-                "router_backend": str(route_decision.get("router_backend") or ""),
-                "human_gate_required": True,
-                "needs_human": True,
-                "message": str(route_decision.get("reason") or step.description or "Human gate required by task router."),
-                "boundary_code": step.boundary_code or "human_gate",
-                "bang_links": list(step.bang_links),
-                "bang_commands": list(step.bang_commands),
-            }
         if effective_executor == "shell":
             return _annotate_route(
                 _execute_step_commands(

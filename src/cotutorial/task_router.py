@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from cotutorial.action_routing import bind_native_route, prepare_native_route
 from cotutorial.execution_metrics import measured
 from cotutorial.models import Tutorial, TutorialStep
 
@@ -180,26 +183,47 @@ def route_tutorial_step(
     resolved = resolve_router_env(env)
     if tr is not None and not resolved:
         resolved = tr.detect_environment_profile(probe_cdp=False)
-    return _route_step(step, tr, resolved or env)
+    return _route_step(_routing_payload(step), tr, resolved or env)
 
 
 def _routing_payload(step: TutorialStep | Mapping[str, Any]) -> Dict[str, Any]:
     payload = _step_to_payload(step)
     if payload.get("actor") == "human":
         payload["intent"] = "human_gate"
+    prepare_native_route(step, payload)
     return payload
 
 
-def _route_step(step: TutorialStep | Mapping[str, Any], tr: Any, env: Any) -> Dict[str, Any]:
-    payload = _routing_payload(step)
+def _route_step(payload: Dict[str, Any], tr: Any, env: Any) -> Dict[str, Any]:
     if tr is not None:
         decision = tr.route_step(payload, env=env)
         out = decision.to_dict()
         out["executor"] = _ADAPTER_TO_EXECUTOR.get(decision.selected_adapter, "shell")
         out["router_backend"] = "twinerd-tui"
-        return out
+    else:
+        out = _fallback_route_step(payload, env)
+    return bind_native_route(payload, out)
 
-    return _fallback_route_step(payload, env)
+
+def _routing_key(payloads: List[Dict[str, Any]], env: Optional[str]) -> str:
+    data = json.dumps([env, payloads], sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def matches_routing_plan(plan: Dict[str, Any], tutorial: Tutorial, env: Optional[str]) -> bool:
+    """The same tutorial ID may be rendered with different actions or approval requirements."""
+    decisions = plan.get("decisions")
+    if plan.get("tutorial_id") != tutorial.id or not isinstance(decisions, list):
+        return False
+    if len(decisions) != len(tutorial.steps) or any(
+        not isinstance(d, dict) or d.get("step_id") != step.id
+        for d, step in zip(decisions, tutorial.steps)
+    ):
+        return False
+    payloads = [_routing_payload(step) for step in tutorial.steps]
+    return plan.get("routing_key") == _routing_key(payloads, env) and all(
+        bind_native_route(payload, decision) == decision for payload, decision in zip(payloads, decisions)
+    )
 
 
 def route_tutorial(
@@ -222,18 +246,20 @@ def route_tutorial(
     # Twinerd's workflow API probes installed adapters once for the full plan.
     # Older routers only expose route_step. Never cache probes across plans.
     route_workflow = getattr(tr, "route_workflow", None)
+    payloads = [_routing_payload(step) for step in tutorial.steps]
+    routing_key = _routing_key(payloads, resolved_env)
     if callable(route_workflow):
-        payloads = [_routing_payload(step) for step in tutorial.steps]
         routed = measured("routing", route_workflow, payloads, env=profile)["decisions"]
         if len(routed) != len(payloads):
             raise ValueError("Incomplete Twinerd routing decisions")
-        for step, dec in zip(tutorial.steps, routed):
+        for index, (step, dec) in enumerate(zip(tutorial.steps, routed)):
             if dec.get("step_id") != step.id:
                 raise ValueError("Mismatched Twinerd routing decision")
             dec["executor"] = _ADAPTER_TO_EXECUTOR.get(dec["selected_adapter"], "shell")
             dec["router_backend"] = "twinerd-tui"
+            routed[index] = bind_native_route(payloads[index], dec)
     else:
-        routed = [_route_step(step, tr, profile) for step in tutorial.steps]
+        routed = [_route_step(payload, tr, profile) for payload in payloads]
     for dec in routed:
         backend = str(dec.get("router_backend") or backend)
         decisions.append(dec)
@@ -245,6 +271,7 @@ def route_tutorial(
     return {
         "schema": "cotutorial.task-route/v1",
         "tutorial_id": tutorial.id,
+        "routing_key": routing_key,
         "router_backend": backend,
         "resolved_env": resolved_env or str(env or "auto"),
         "step_count": len(decisions),
