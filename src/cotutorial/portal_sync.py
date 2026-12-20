@@ -421,6 +421,26 @@ def list_user_registry_tutorials(
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _local_tutorial_reference(raw: str) -> bool:
+    """Distinguish local file arguments from registry names and free text."""
+    if raw.lower().startswith("file:") or re.match(r"^[A-Za-z]:[\\/]", raw):
+        return True
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", raw):
+        return False
+    path = raw.replace("\\", "/")
+    if path.startswith(("/", "./", "../", "~/")):
+        return True
+    # Reserve JSON filenames for local tutorials. Registry names with a JSON
+    # suffix remain addressable through their explicit portal URLs.
+    if path.lower().endswith(".json"):
+        return True
+    prefix, slash, _ = path.partition("/")
+    if slash and not any(ch.isspace() for ch in prefix):
+        return True
+    candidate = Path(raw)
+    return candidate.exists() or candidate.is_symlink()
+
+
 def get_user_registry_tutorial(
     target_id_or_url: str,
     *,
@@ -432,6 +452,14 @@ def get_user_registry_tutorial(
     raw = (target_id_or_url or "").strip()
     if not raw:
         return None
+    # The runner has already consumed valid local files. A registry miss can
+    # trigger text generation, so returning None here would leak a local path.
+    if _local_tutorial_reference(raw):
+        from cotutorial.runner import TutorialNotFoundError
+
+        raise TutorialNotFoundError(
+            "Cannot load the local tutorial. Check the file path and use a JSON tutorial object."
+        )
     base = (api_base or os.environ.get("COTUTORIAL_API_BASE") or DEFAULT_API_BASE).rstrip("/")
     if raw.startswith(("http://", "https://")):
         parsed = urllib.parse.urlparse(raw)
