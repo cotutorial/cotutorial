@@ -162,9 +162,10 @@ def test_short_control_text_never_falls_through_to_a_model(monkeypatch, query, e
 
     for name in ("_chat_completion_json", "select_best_template"):
         monkeypatch.setattr(oqllm_bridge, name, forbidden)
+    placeholder = "placeholder"
     review = oqllm_bridge.generate_tutorial(
         PREFIX + query if wrapped else query, source_ticket_id=SOURCE if wrapped else None,
-        use_llm=True, api_key="fixture",
+        use_llm=True, api_key=placeholder,
     )
     _manual(review, "subactor-" + expected)
 
@@ -217,8 +218,9 @@ def test_recommendation_requires_exact_types(monkeypatch, field, value):
 
 def test_mandatory_model_is_not_reported_as_used(monkeypatch):
     _offline(monkeypatch, lambda *a, **kw: _decision("status"))
+    placeholder = "placeholder"
     with pytest.raises(oqllm_bridge.OqllmGenerationError):
-        oqllm_bridge.generate_tutorial(STATUS, use_llm=True, api_key="fixture", require_llm=True)
+        oqllm_bridge.generate_tutorial(STATUS, use_llm=True, api_key=placeholder, require_llm=True)
 
 
 def test_plan_hash_binds_the_exact_scope(monkeypatch):
