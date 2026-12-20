@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
@@ -625,3 +626,106 @@ def test_mcp_stdio_rejects_invalid_registry_environment(tmp_path, monkeypatch):
     output = io.StringIO()
     assert serve_mcp_stdio(io.StringIO("{}\n"), output) == 2
     assert json.loads(output.getvalue())["error"]["message"] == "invalid_repo_registry"
+
+
+def test_dockuri_json_discovers_only_readonly_query_operations(tmp_path):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    root = tmp_path / "workspace"
+    _repo(root, "cotutorial/demo", revision="b" * 40, pyproject=True)
+    (root / "cotutorial/demo/dockuri.json").write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.dockuri/v1",
+                "app": "demo",
+                "version": "1.0.0",
+                "processes": [
+                    {
+                        "uri": "proc://demo/plan/v1",
+                        "kind": "query",
+                        "effects": ["fs:read"],
+                        "desc": "Plan workflow",
+                    },
+                    {
+                        "uri": "proc://demo/verify/v1",
+                        "kind": "query",
+                        "effects": ["net:read", "fs:read"],
+                        "desc": "Verify probes",
+                    },
+                    {
+                        "uri": "proc://demo/analyze/v1",
+                        "kind": "query",
+                        "effects": ["llm:read"],
+                        "desc": "Analyze via LLM",
+                    },
+                    {
+                        "uri": "proc://demo/run/v1",
+                        "kind": "command",
+                        "effects": ["fs:read"],
+                        "desc": "Run command",
+                    },
+                    {
+                        "uri": "proc://demo/empty/v1",
+                        "kind": "query",
+                        "effects": [],
+                        "desc": "No declared effects",
+                    },
+                    {
+                        "uri": "proc://demo/destructive/v1",
+                        "kind": "query",
+                        "effects": ["read"],
+                        "destructive_hint": True,
+                        "desc": "Destructive query",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    registry = build_repo_registry([root], ttl_seconds=60)
+    entry = next(row for row in registry["repositories"] if row["name"] == "cotutorial/demo")
+    assert entry["operations"] == [
+        "cotutorial/demo:proc://demo/plan/v1",
+        "cotutorial/demo:proc://demo/verify/v1",
+    ]
+    ops = registry["apiFitCatalog"]["operations"]
+    assert [row["uri"] for row in ops] == [
+        "proc://demo/plan/v1",
+        "proc://demo/verify/v1",
+    ]
+    assert all(row["effects"] == ["read"] for row in ops)
+    assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
+
+
+def test_cotutorial_contracts_api_registry_registers_readonly_operations():
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    repo_root = Path(__file__).resolve().parents[1]
+    registry = build_repo_registry([repo_root], ttl_seconds=60)
+    ops = registry["apiFitCatalog"]["operations"]
+    uris = {row["uri"] for row in ops}
+    assert {
+        "proc://cotutorial/tutorial/ask/v1",
+        "proc://cotutorial/heyasa/preflight/v1",
+        "proc://cotutorial/heyasa/status/v1",
+        "proc://cotutorial/dns/inspect/v1",
+        "proc://cotutorial/health/query",
+        "proc://cotutorial/templates/list",
+        "proc://cotutorial/plans/get",
+        "proc://cotutorial/twinerd/status/v1",
+        "proc://cotutorial/surfaces/discover/v1",
+        "proc://cotutorial/tutorial/plan/v1",
+        "proc://cotutorial/tutorial/verify/v1",
+        "proc://cotutorial/twinerd/clone_plan/v1",
+    }.issubset(uris)
+    assert "proc://cotutorial/dns/cutover/v1" not in uris
+    assert "proc://cotutorial/surfaces/run/v1" not in uris
+    assert "proc://cotutorial/tutorial/generate/v1" not in uris
+    assert "proc://cotutorial/tutorial/analyze/v1" not in uris
+    surfaces_id = next(
+        row["id"] for row in ops if row["uri"] == "proc://cotutorial/surfaces/discover/v1"
+    )
+    expected_prefix = f"{repo_root.name[:1].upper()}{repo_root.name[1:]}"
+    assert registry["operationLabels"][surfaces_id] == (
+        f"{expected_prefix}: pokaż dostępne powierzchnie cotutorial / discover available cotutorial surfaces"
+    )
+    assert all(row["effects"] == ["read"] for row in ops)
+    assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
