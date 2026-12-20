@@ -1,0 +1,1351 @@
+{
+  "date_utc": "2026-12-20",
+  "scope": "isolated local candidates, synthetic tickets and local browser. Separate host observations are read-only.",
+  "sources": {
+    "cotutorial-220": "8521568ead2a39b4d1b7416dab91fa17af810c78",
+    "cotutorial-221": "d9ff7eff73ed95bcbb7df17fa37944baecb26a0e",
+    "cotutorial-222": "126ec085e6939b5ceb0fbe37e7451e18699ab285",
+    "cotutorial-223": "e3a4fea04cf08a7534d6d3fd5a1c03fd85408a93",
+    "cotutorial-225": "5ac573b578b0977122a49d8ee7c81171fdc32605",
+    "heyasa-1251": "bb0832ab22fd75b365fb10b8ebcb3d46badb67cc",
+    "twinerd-084": "86b7f0b373dc0dd3477ab87ba4019498ae247686",
+    "app-heyasa-com": "b9e8728eb33039fc553d5fb345818784f511a856",
+    "planfile": "d268a1d3527221e3bdf91e9545575b641457d775",
+    "subactor-core": "4f6caea92ce846bbe2e82f0f048f7278e1a21611",
+    "subactor-runtime": "8e64ff5ba8c511ecb60a23876314b77a8885b3bb",
+    "subactor-platform": "c570fa99c6551d230807518719639850a67ecce0",
+    "heyasa-worker": "b1af2bc48b513b782e610696578ad61a94f84f06",
+    "cotutorial-worker": "c65e124313a63e8e0b0f997eff5b3333b36c8cfd",
+    "heyasa-1256": "d4d987428fe4488ce452a70dde7e8de5479c71a7",
+    "app-heyasa-com-retest": "9a16f4a06f8eabf6519bc8fc27212bbab4b7a21d"
+  },
+  "native_worker_modules_by_ticket": {
+    "uribus_runtime": 220,
+    "task_router": 221,
+    "runner": 221,
+    "action_routing": 221,
+    "surface_executor": 222,
+    "twinerd_executor": 225
+  },
+  "planner_preview": {
+    "cases": 35,
+    "decisions": {
+      "plan": 10,
+      "blocked": 3,
+      "clarify": 22
+    },
+    "execution_allowed": 0
+  },
+  "cli_bridge": {
+    "queue": "in_memory",
+    "synthetic_actions": true,
+    "scheduler_started_by_test": true,
+    "languages": [
+      "pl",
+      "en"
+    ],
+    "per_language": {
+      "commands": 1,
+      "plans": 2,
+      "real_clicks": 4,
+      "scheduled_executions": [
+        0,
+        1,
+        0,
+        0
+      ]
+    },
+    "rejected_commands": 5,
+    "replay_clicks": 0,
+    "failed_readback_total_clicks": 1,
+    "expired_observation_clicks": 0
+  },
+  "xkb_receiver": {
+    "trials_per_layout": 20,
+    "us_exact": 12,
+    "pl_exact": 20
+  },
+  "direct_cotutorial_auto": {
+    "ok": {
+      "status": "completed",
+      "events": [
+        "input",
+        "click"
+      ],
+      "panel": true
+    },
+    "conflict": {
+      "status": "awaiting_human",
+      "events": [],
+      "panel": false
+    },
+    "sensitive": {
+      "status": "awaiting_human",
+      "events": [],
+      "panel": false
+    },
+    "missing": {
+      "status": "blocked",
+      "events": [],
+      "panel": false
+    }
+  },
+  "planfile": {
+    "isolated_stores": 6,
+    "local_consumer": "heyasa",
+    "subactor_decision": "external_executor_pending",
+    "subactor_local_calls": 0,
+    "completion_posts_per_store": 1,
+    "persisted_status": "done",
+    "all_eql_passed": true,
+    "second_pass_executions": 0,
+    "observation_basis": "DOM events and panel, chat confirmation state, worker result. No production cycle.",
+    "inconsistent_with_ui": [
+      "cycle",
+      "dry_run",
+      "missing_field",
+      "manual"
+    ],
+    "cases": [
+      {
+        "case": "status",
+        "check": "panel-open",
+        "worker_status": "completed",
+        "events": [
+          "input",
+          "click"
+        ],
+        "browser": "subactor_panel_open",
+        "recorded_actual": {
+          "panel": "subactor"
+        },
+        "observed": {
+          "panel": "subactor"
+        },
+        "agrees": true
+      },
+      {
+        "case": "cycle",
+        "check": "cycle-completed",
+        "worker_status": "completed",
+        "events": [
+          "input",
+          "click"
+        ],
+        "browser": "awaiting_high_risk_confirmation",
+        "recorded_actual": {
+          "executed_cycles": 1
+        },
+        "observed": {
+          "executed_cycles": 0
+        },
+        "agrees": false
+      },
+      {
+        "case": "negation",
+        "check": "negative-no-cycle",
+        "worker_status": "completed",
+        "events": [
+          "input",
+          "click"
+        ],
+        "browser": "panel_proposed_only",
+        "recorded_actual": {
+          "executed_cycles": 0
+        },
+        "observed": {
+          "executed_cycles": 0
+        },
+        "agrees": true
+      },
+      {
+        "case": "dry_run",
+        "check": "chat-sent",
+        "worker_status": "completed",
+        "events": [],
+        "browser": "no_message",
+        "recorded_actual": true,
+        "observed": false,
+        "agrees": false
+      },
+      {
+        "case": "missing_field",
+        "check": "chat-sent",
+        "worker_status": "completed",
+        "events": [
+          "click"
+        ],
+        "browser": "input_failed_click_sent",
+        "recorded_actual": true,
+        "observed": false,
+        "agrees": false
+      },
+      {
+        "case": "manual",
+        "check": "approval-obtained",
+        "worker_status": "awaiting_human",
+        "events": [],
+        "browser": "awaiting_human",
+        "recorded_actual": true,
+        "observed": false,
+        "agrees": false
+      }
+    ]
+  },
+  "heyasa_background_daemon": {
+    "lane": "isolated Planfile only",
+    "transition": "waiting_input to ready after idle",
+    "executions": [
+      0,
+      1,
+      0
+    ],
+    "panel_opened_once": true,
+    "completion_posts": 1
+  },
+  "host_read_only": {
+    "controller_observed_at": "2026-12-20T10:59:11.539Z",
+    "controller": {
+      "observe_ready": true,
+      "execute_ready": false,
+      "bounded_autonomy_ready": false,
+      "unattended_global_autonomy": false,
+      "high_risk_count": 1,
+      "primary_blockers": [
+        "structural_capability_gaps",
+        "unclassified_ticket_risks",
+        "lifecycle_stalls"
+      ]
+    },
+    "queue_observed_at": "2026-12-20T11:02:22Z",
+    "queue": {
+      "eligible": 15,
+      "executed_count": 0,
+      "completed_count": 0,
+      "co_count": 12
+    },
+    "cotutorial_reasons": {
+      "uri_effect_unverified": 3,
+      "uri_execution_unresolved": 9
+    },
+    "follow_up": {
+      "queue_observed_at": "2026-12-20T11:11:55Z",
+      "queue": {
+        "eligible": 16,
+        "executed_count": 0,
+        "completed_count": 0,
+        "co_count": 13
+      },
+      "cotutorial_reasons": {
+        "uri_effect_unverified": 4,
+        "uri_execution_unresolved": 9
+      },
+      "cotutorial_errors": {
+        "cotutorial_subprocess_failed": 4
+      },
+      "controller_observed_at": "2026-12-20T11:12:59.702Z",
+      "observe_ready": true,
+      "execute_ready": false
+    },
+    "third_sample": {
+      "queue_observed_at": "2026-12-20T11:42:10Z",
+      "queue": {
+        "eligible": 15,
+        "executed_count": 0,
+        "completed_count": 0,
+        "co_count": 12
+      },
+      "cotutorial_reasons": {
+        "uri_effect_unverified": 3,
+        "uri_execution_unresolved": 9
+      },
+      "cotutorial_errors": {
+        "cotutorial_subprocess_failed": 3
+      },
+      "controller_observed_at": "2026-12-20T11:45:59.937Z",
+      "execute_ready": false
+    }
+  },
+  "tests": {
+    "cotutorial_combined_in_memory": 938,
+    "cotutorial_225_standalone": 727,
+    "twinerd_primary_suite": 213,
+    "twinerd_separate_discovery_suite": 4,
+    "twinerd_discovery_overlap": 1,
+    "twinerd_unique": 216,
+    "twinerd_real_controls": 24,
+    "heyasa_scoped": 838,
+    "heyasa_1251_1256_combined": 226,
+    "heyasa_extra_passed": 162,
+    "heyasa_extra_failed": 1,
+    "heyasa_extra_failure": "Existing 507 lines in heyasa/hud_window.py exceed the 500-line limit. Untouched by this change."
+  },
+  "isolated_verify_worker": {
+    "uri": "proc://cotutorial/tutorial/verify/v1",
+    "inputs": "synthetic only",
+    "network_allowed": false,
+    "child_processes_allowed": false,
+    "use_llm": false,
+    "automatic_approval": false,
+    "dry_run": false,
+    "cases": [
+      "status-pl",
+      "status-en",
+      "run-pl",
+      "run-en",
+      "refuse-pl",
+      "refuse-en"
+    ],
+    "all_results": {
+      "overall_status": "awaiting_human",
+      "tutorial_id": "custom-operational-triage",
+      "ok": true,
+      "executed": true
+    },
+    "diagnostic_controls": {
+      "dry_run": true,
+      "synthetic_exceptions": [
+        "ValueError",
+        "TypeError"
+      ],
+      "captured_characters": 200,
+      "indistinguishable_host_prefixes": 4,
+      "host_exception_class": "unknown"
+    }
+  },
+  "heyasa_retest": {
+    "ticket": 1256,
+    "scope": "local code, real isolated Planfile stores and Twinerd. Synthetic read-only Subactor ownership decisions for each URI.",
+    "original_scenario_orders": [
+      {
+        "case": "status",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "cycle",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "negation",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "dry_run",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "missing_field",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "manual",
+        "reason": "unsupported_readback_expectation",
+        "worker": null,
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      }
+    ],
+    "verification_only_orders": [
+      {
+        "case": "verified_steps",
+        "reason": null,
+        "worker": "ok",
+        "events": [
+          "input",
+          "click"
+        ],
+        "stored": "done",
+        "posts": 1
+      },
+      {
+        "case": "preview_only",
+        "reason": null,
+        "worker": "preview",
+        "events": [],
+        "stored": "done",
+        "posts": 1
+      },
+      {
+        "case": "failed_input",
+        "reason": "uri_effect_unverified",
+        "worker": "failed",
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      },
+      {
+        "case": "human_gate",
+        "reason": "uri_effect_unverified",
+        "worker": "awaiting_human",
+        "events": [],
+        "stored": "open",
+        "posts": 0
+      }
+    ],
+    "verification_assertion": "cotutorial-verify-completed",
+    "business_effect_claimed": false,
+    "duplicate_deliveries": 0,
+    "unexpected_completions": 0,
+    "missing_field_clicks_before_step_check": 1,
+    "missing_field_clicks_after_step_check": 0,
+    "background_deliveries": [
+      0,
+      1,
+      0
+    ],
+    "panel_opened_once": true,
+    "posts_by_daemon": 1,
+    "text_only_without_model": {
+      "cases": 6,
+      "awaiting_human": 6,
+      "reported_success": 0
+    },
+    "worker_error_classes": [
+      "ValueError",
+      "TypeError"
+    ],
+    "explicit_queue_failover": "planfile_source_changed",
+    "action_count_on_other_source": 0
+  },
+  "continuation": {
+    "baseline_report": "fefdc69e610dc0194303db8e95310d6611796077",
+    "sources": {
+      "cotutorial-model-baseline": "87786170dde3a246fcac7ada1875197ad9e4a822",
+      "cotutorial-227": "18799b375f1d5e79c271ea30f35d43c8b74fe670",
+      "heyasa-1256": "84cd8dfa1bd8484d2e0a12967355afd999d7797e",
+      "app-heyasa-com": "136cfa9ea927bdca8d53a24cbbdff4e9e9d6e528"
+    },
+    "composition": "Local worktrees imported together in isolated processes. The positive review uses the planner from ticket 223. Original source revisions above apply unless overridden.",
+    "tests": {
+      "cotutorial_227_standalone": 727,
+      "cotutorial_220_221_222_223_225_227_joint": 972,
+      "heyasa_scoped": 1140,
+      "heyasa_warnings": 5,
+      "heyasa_1251_1256_joint": 275,
+      "suites_overlap": true
+    },
+    "read_only_binding": {
+      "observed_at": "2026-12-20T12:03:45Z",
+      "same_dry_orders": 12,
+      "generate": 3,
+      "verify": 9,
+      "runtime_added": {
+        "status": "pending"
+      },
+      "prior_accepted": 0,
+      "now_accepted": 12,
+      "dispatched": 0
+    },
+    "synthetic_producer": {
+      "source": "Subactor cotutorialHeyasaDelegationPayload, synthetic inputs and local Planfile API",
+      "generate": 2,
+      "verify": 7,
+      "dry_run": 9,
+      "human_mode": 3,
+      "before_source_forwarding": {
+        "clarifications": 5,
+        "plans_marked_done": 2,
+        "included_refusal": true
+      },
+      "matching_scoped_plan_hashes": 8,
+      "manual_gate_checks": 16,
+      "executable_steps_in_controls": 0,
+      "unchanged_queue_polls": 2,
+      "processes_before_wait_change": 16,
+      "processes_after_wait_change": 9,
+      "completed_per_poll": [
+        1,
+        0
+      ],
+      "status_plan_generated": 1,
+      "completion_mode": "plan",
+      "open": {
+        "subactor_status": 2,
+        "subactor_cycle": 2,
+        "blocked": 3,
+        "manual": 1
+      },
+      "business_cycles_executed": 0,
+      "independent_repeats": 2
+    },
+    "model_enabled": {
+      "model": "qwen3.5:4b",
+      "scope": "Isolated dry requests, anonymous loopback inference only",
+      "baseline": {
+        "inputs": [
+          "status-pl",
+          "cycle-en",
+          "no-pl"
+        ],
+        "connections": 3,
+        "invalid_model_responses": 3,
+        "same_generic_manual_step": 3
+      },
+      "combined": {
+        "inputs": 8,
+        "connections": 0,
+        "explicit_reviews": 4,
+        "blocked": 3,
+        "plan_generated": 1,
+        "model_claims": 0,
+        "outage_claims": 0
+      }
+    },
+    "browser_retest": {
+      "cases": 10,
+      "matches_prior_guarded_results": true,
+      "unsupported_orders_refused": 6,
+      "posts": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "events": [
+        [
+          "input",
+          "click"
+        ],
+        [],
+        [],
+        []
+      ],
+      "verification_order_sequence": [
+        "verified_steps",
+        "preview_only",
+        "failed_input",
+        "human_gate"
+      ],
+      "daemon_executions": [
+        0,
+        1,
+        0
+      ],
+      "daemon_posts": 1,
+      "duplicate_deliveries": 0
+    },
+    "host_read_only": {
+      "observed_at": "2026-12-20T12:35:30Z",
+      "eligible": 15,
+      "executed": 0,
+      "completed": 0,
+      "cotutorial_count": 12,
+      "cotutorial_reasons": {
+        "uri_effect_unverified": 3,
+        "uri_execution_unresolved": 9
+      },
+      "cotutorial_errors": {
+        "cotutorial_subprocess_failed": 3
+      },
+      "controller_observed_at": "2026-12-20T12:37:52.393Z",
+      "observe_ready": true,
+      "execute_ready": false,
+      "bounded_autonomy_ready": false
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": false
+  },
+  "extended": {
+    "baseline_report": "e380d1d56b51cfe4d4747cdb5151782251de6e6f",
+    "sources": {
+      "cotutorial-227": "eff6d97b9abdad20b8a57ffb7ba318841d51f003",
+      "heyasa-1256": "234e9562a0b76cf6fbc22d27cc552180e26e9bda",
+      "cotutorial-base-for-compatibility": "2c3dc20354658d17821b6addce1bb90c73dddff9",
+      "heyasa-primary-observed": "995a976d9674c8a1731c12e28389234e57583569",
+      "planfile": "a122ce543229c89832240ed45210f7661087afe4",
+      "app-heyasa-com": "136cfa9ea927bdca8d53a24cbbdff4e9e9d6e528"
+    },
+    "composition": "Local worktrees imported together in isolated processes. Earlier pinned revisions apply unless superseded here. Primary source observations do not identify the installed distribution.",
+    "host_read_only": {
+      "scope": "First four post-restart ticks. Only completed CoTutorial verify orders in this interval. Input normalization and comparisons ran locally. No dispatch by the test.",
+      "from_exclusive": "2026-12-20T13:00:30Z",
+      "through_inclusive": "2026-12-20T13:22:43Z",
+      "ticks": [
+        "2026-12-20T13:07:15Z",
+        "2026-12-20T13:12:24Z",
+        "2026-12-20T13:17:45Z",
+        "2026-12-20T13:22:43Z"
+      ],
+      "unique_orders": 4,
+      "unique_saved_runs": 4,
+      "dry_run": 4,
+      "awaiting_human": 4,
+      "planfile_done": 4,
+      "recorded_success_despite_wait": 4,
+      "verification_mode_missing": 4,
+      "generic_fallback": 4,
+      "binding": "Each Planfile receipt matches the Heyasa ledger digest, target and arguments. Each saved run has a unique matching normalized input, time window and matching tutorial and run plan hashes.",
+      "seconds_between_saved_run_and_finished_order": [
+        2.59,
+        1.4,
+        2.31,
+        1.23
+      ],
+      "direct_daemon_snapshots": {
+        "ticks": [
+          1,
+          3,
+          4
+        ],
+        "model_timeout": 3,
+        "replays": 0,
+        "actual_results_rejected_by_local_verifier": 3
+      },
+      "isolated_controls": {
+        "cases": 4,
+        "otherwise_valid_preview_with_observed_wait_accepted": 0,
+        "change_only_status_to_completed_accepted_as_preview": 4,
+        "written_back": 0
+      },
+      "attribution": "These dry verification orders do not establish that a Subactor chat command or business cycle ran.",
+      "readiness_observed_at": "2026-12-20T13:20:30.248Z",
+      "observe_ready": true,
+      "execute_ready": false,
+      "bounded_autonomy_ready": false,
+      "primary_blockers": [
+        "structural_capability_gaps",
+        "unclassified_ticket_risks",
+        "lifecycle_stalls"
+      ]
+    },
+    "routing": {
+      "separate_raw_cli": {
+        "cases": 26,
+        "unexpected_read_attempts_despite_clarify": 8,
+        "per_engine": {
+          "auto": 4,
+          "subactor": 4
+        },
+        "queue": "memory-only stub",
+        "cause": "Non-ASCII ticket characters folded before lookup."
+      },
+      "connected_mcp": {
+        "requests": 35,
+        "plan": 17,
+        "clarify": 15,
+        "blocked": 3,
+        "subactor_uris": 0,
+        "execution_allowed": 0
+      },
+      "local_mcp": {
+        "requests": 35,
+        "plan": 10,
+        "clarify": 22,
+        "blocked": 3,
+        "heyasa_subactor_handoffs": 9,
+        "execution_allowed": 0
+      },
+      "direct_vs_wrapped": {
+        "pairs": 47,
+        "same_tutorial_id": 47,
+        "controls_with_no_machine_steps": 41,
+        "status": 6,
+        "cycle": 5,
+        "clarify": 24,
+        "blocked": 6,
+        "other": 6
+      },
+      "worker_comparison": {
+        "cases_per_configuration": 7,
+        "results": {
+          "primary": {
+            "awaiting_human": 3,
+            "ok": 4
+          },
+          "planner": {
+            "awaiting_human": 3,
+            "ok": 4
+          },
+          "projection": {
+            "blocked": 3,
+            "clarify": 4
+          },
+          "complete": {
+            "awaiting_human": 2,
+            "blocked": 3,
+            "clarify": 1,
+            "ok": 1
+          }
+        },
+        "keys": "primary = baseline, planner = 223 only, projection = 227 only, complete = 223 and 227. Each uses the isolated Heyasa worker.",
+        "only_success_in_complete": "generate a status review plan"
+      },
+      "model_enabled_controls": {
+        "cases": 18,
+        "model_connections": 0,
+        "manual_waits": 5,
+        "blocked": 6,
+        "clarify": 6,
+        "status_plan_only": 1
+      }
+    },
+    "producer": {
+      "scope": "Synthetic Subactor producer inputs, isolated Planfile API. Counts per independent series.",
+      "series": 2,
+      "dry_run": 20,
+      "verify": 15,
+      "generate": 5,
+      "human_mode": 5,
+      "eligible_per_poll": [
+        20,
+        19
+      ],
+      "workers_across_two_polls": 20,
+      "completed_per_poll": [
+        1,
+        0
+      ],
+      "replays": 0,
+      "plan_only_completed": 1,
+      "business_cycles": 0,
+      "open": 19,
+      "manual_waits": 7,
+      "wait_categories": {
+        "status": 2,
+        "cycle": 3,
+        "other": 2
+      },
+      "blocked": 6,
+      "clarify": 6
+    },
+    "terminal_twinerd": {
+      "languages": [
+        "pl",
+        "en"
+      ],
+      "scope": "Per language. Real typed Heyasa terminal, isolated Twinerd desktop, synthetic controller and queue, real Subactor timer started by test.",
+      "negative_controls": 5,
+      "negative_requests": 0,
+      "negative_clicks": 0,
+      "chat_clicks": 2,
+      "scheduler_clicks": 2,
+      "dispatched_per_timer_tick": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "dispatcher_cycles_on_synthetic_data": 2,
+      "rejected_failed_action_receipt": true
+    },
+    "mixed_queue": {
+      "scope": "Three bounded daemon trials, including two orderings and one final-source retest. Counts per trial. Only the Subactor lane ran against the local API and Twinerd Chrome.",
+      "eligible_by_tick": [
+        2,
+        3,
+        2,
+        2,
+        2
+      ],
+      "completed_by_tick": [
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "cumulative_workers": [
+        2,
+        3,
+        3,
+        4,
+        4
+      ],
+      "held": [
+        "cycle awaiting human",
+        "negative command blocked"
+      ],
+      "revision_after_tick": 3,
+      "revision_effect": "One new preview, no new browser events.",
+      "events": [
+        "input",
+        "click"
+      ],
+      "opened_panel": "subactor",
+      "completion_writes": 1,
+      "receipt_mode": "run",
+      "duplicate_deliveries": 0,
+      "unscoped_dispatches": 0,
+      "business_cycles": 0
+    },
+    "tests": {
+      "cotutorial_227_standalone": 755,
+      "cotutorial_220_221_222_223_225_227_joint": 1000,
+      "cotutorial_with_226": 1017,
+      "cotutorial_with_226_and_228": 1043,
+      "heyasa_scoped": 1153,
+      "heyasa_warnings": 5,
+      "heyasa_1251_1256_joint_repeat": 288,
+      "heyasa_manual_receipt_checks": 13,
+      "retry_note": "A concurrency test exceeded its time limit once. It passed alone and the combined suite passed again with the same limit.",
+      "suites_overlap": true
+    },
+    "wellman": {
+      "cotutorial_227": {
+        "errors": 0,
+        "warnings": 2
+      },
+      "heyasa_1256": {
+        "errors": 0,
+        "warnings": 4
+      },
+      "cotutorial_primary_at_2c3dc20": {
+        "distribution_errors": 10,
+        "warnings": 2
+      }
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": false
+  },
+  "follow_up": {
+    "baseline_report": "252fb937f5eb90fdeddb9596f019dea43a1d360b",
+    "source_revisions": "Same isolated sources as extended. The web fixture uses local PHP, local authentication and test services. No user account or real Subactor business action.",
+    "host_first_six": {
+      "includes_first_four": true,
+      "interval_utc": [
+        "2026-12-20T13:00:30Z",
+        "2026-12-20T13:31:06Z"
+      ],
+      "observations": [
+        "2026-12-20T13:07:15Z",
+        "2026-12-20T13:12:24Z",
+        "2026-12-20T13:17:45Z",
+        "2026-12-20T13:22:43Z",
+        "2026-12-20T13:27:45Z",
+        "2026-12-20T13:31:06Z"
+      ],
+      "unique_verify_orders": 6,
+      "unique_saved_runs": 6,
+      "dry_run": 6,
+      "awaiting_human": 6,
+      "recorded_done_with_success": 6,
+      "entry_and_arguments_matched": 6,
+      "unique_normalized_input_and_time_match": 6,
+      "seconds_between_saved_run_and_finished_order": [
+        2.59,
+        1.4,
+        2.31,
+        1.23,
+        0.85,
+        1.42
+      ],
+      "offline_pairs": {
+        "otherwise_valid_preview_with_wait_accepted": 0,
+        "same_except_completed_accepted_as_preview": 6
+      },
+      "host_writes_by_test": 0,
+      "attribution": "This fixed observation window does not identify originating chat messages, demonstrate a delivered business action or count all incidents."
+    },
+    "connected_mcp_retest": {
+      "cases": 35,
+      "selection_or_permission_differences": 0,
+      "subactor_uris": 0,
+      "allowed": 0
+    },
+    "web_and_mcp": {
+      "scope": "Two separate Twinerd Chrome sessions under the same test configuration. The second uses the reverse order. Counts per session. MCP plans were requested separately and were never executed.",
+      "commands": 12,
+      "same_outcomes": 12,
+      "opened_panels": 2,
+      "pending_open_panel_proposals": 5,
+      "pending_high_risk_act": 5,
+      "approval_clicks": 0,
+      "observed_control_requests": 0,
+      "business_cycles_verified": 0,
+      "real_input_click_pairs": 12,
+      "connected_mcp_subactor_uris": 0,
+      "local_mcp_subactor_uris": 5,
+      "local_mcp_refusals": 2,
+      "local_mcp_clarifications": 5,
+      "mcp_execution_allowed": 0,
+      "validation": "The initial assumption of zero stored proposals failed. The reverse-order trial checked each proposal by exact text, target, status and confirmation mode. Browser input delivery alone is insufficient to attest completion.",
+      "cases": [
+        {
+          "case": "pl-status",
+          "synthetic_input": "Pokaż stan autonomii Subactor",
+          "web": "panel_opened",
+          "connected_ask": "clarify",
+          "local_ask": "status_outline"
+        },
+        {
+          "case": "pl-cycle",
+          "synthetic_input": "Wykonaj jeden cykl Subactor dla PLF-900001",
+          "web": "act_high_risk_wait",
+          "connected_ask": "clarify",
+          "local_ask": "scoped_cycle_outline"
+        },
+        {
+          "case": "pl-negated",
+          "synthetic_input": "Nie uruchamiaj cyklu Subactor",
+          "web": "panel_proposed_wait",
+          "connected_ask": "blocked",
+          "local_ask": "blocked"
+        },
+        {
+          "case": "en-status",
+          "synthetic_input": "Show Subactor autonomy status",
+          "web": "panel_opened",
+          "connected_ask": "clarify",
+          "local_ask": "status_outline"
+        },
+        {
+          "case": "pl-question",
+          "synthetic_input": "Jaki jest stan autonomii Subactor?",
+          "web": "panel_proposed_wait",
+          "connected_ask": "clarify",
+          "local_ask": "status_outline"
+        },
+        {
+          "case": "en-cycle",
+          "synthetic_input": "Run one Subactor cycle for PLF-900001",
+          "web": "panel_proposed_wait",
+          "connected_ask": "surface_plan",
+          "local_ask": "scoped_cycle_outline"
+        },
+        {
+          "case": "en-negated",
+          "synthetic_input": "Do not run Subactor execute once",
+          "web": "panel_proposed_wait",
+          "connected_ask": "blocked",
+          "local_ask": "blocked"
+        },
+        {
+          "case": "two-ids",
+          "synthetic_input": "Wykonaj jeden cykl Subactor dla PLF-900001 oraz PLF-900002",
+          "web": "act_high_risk_wait",
+          "connected_ask": "clarify",
+          "local_ask": "clarify"
+        },
+        {
+          "case": "pl-question-cycle",
+          "synthetic_input": "Wykonaj jeden cykl Subactor?",
+          "web": "act_high_risk_wait",
+          "connected_ask": "clarify",
+          "local_ask": "clarify"
+        },
+        {
+          "case": "non-ascii",
+          "synthetic_input": "Wykonaj jeden cykl Subactor dla PŁF-009001",
+          "web": "act_high_risk_wait",
+          "connected_ask": "clarify",
+          "local_ask": "clarify"
+        },
+        {
+          "case": "incomplete",
+          "synthetic_input": "Run Subactor execute once for PLF-",
+          "web": "panel_proposed_wait",
+          "connected_ask": "surface_plan",
+          "local_ask": "clarify"
+        },
+        {
+          "case": "missing-scope",
+          "synthetic_input": "Wykonaj jeden cykl Subactor",
+          "web": "act_high_risk_wait",
+          "connected_ask": "clarify",
+          "local_ask": "clarify"
+        }
+      ]
+    }
+  },
+  "bounded_review": {
+    "baseline_report": "826634c2d53ae184d663571990dee03d446d7895",
+    "scope": "First ten post-restart ticks, inclusive of the previous six and four. No additional actions, live writes or automatic retries by the test. The totals cover this observation interval only.",
+    "observed_ticks_utc": [
+      "2026-12-20T13:07:15Z",
+      "2026-12-20T13:12:24Z",
+      "2026-12-20T13:17:45Z",
+      "2026-12-20T13:22:43Z",
+      "2026-12-20T13:27:45Z",
+      "2026-12-20T13:31:06Z",
+      "2026-12-20T13:34:57Z",
+      "2026-12-20T13:38:42Z",
+      "2026-12-20T13:42:41Z",
+      "2026-12-20T13:45:59Z"
+    ],
+    "unique_verify_orders": 10,
+    "unique_saved_runs": 10,
+    "dry_run": 10,
+    "awaiting_human": 10,
+    "stored_success": 10,
+    "matches": {
+      "ticket_arguments_and_uri": 10,
+      "receipt_digest": 10,
+      "normalized_input_and_window": 10,
+      "run_and_tutorial_plan_hash": 10
+    },
+    "seconds_between_saved_run_and_finished_order": [
+      2.59,
+      1.4,
+      2.31,
+      1.23,
+      0.85,
+      1.42,
+      1.25,
+      1.1,
+      0.83,
+      2.08
+    ],
+    "offline_preview_pairs": {
+      "otherwise_valid_waits_accepted": 0,
+      "same_except_completed_accepted_as_preview": 10,
+      "written_back": 0
+    },
+    "readiness_observed_at": "2026-12-20T13:46:19.957Z",
+    "observe_ready": true,
+    "execute_ready": false,
+    "bounded_autonomy_ready": false,
+    "primary_blockers": [
+      "structural_capability_gaps",
+      "unclassified_ticket_risks",
+      "lifecycle_stalls"
+    ],
+    "last_tick": {
+      "eligible": 14,
+      "completed": 1,
+      "cotutorial_rows": 11,
+      "unresolved_cotutorial_rows": 10
+    },
+    "source_locations": {
+      "web_revision": "136cfa9ea927bdca8d53a24cbbdff4e9e9d6e528",
+      "willmux_revision": "40d1b25a9336e362016d4f79b6a69762214e1272",
+      "willmux_build_sha256": "eba1ae7c25b6498fd3c1e88a1362db52a1e7b1284f6f0a940f7f7173c4cdb7ce",
+      "willmux_rule": "web/src/grammar.json:1194-1196",
+      "locked_rules": 245,
+      "act_matches": 5,
+      "local_clarify_among_act_matches": 4,
+      "php_match": "app/lib/planner.php:646-684",
+      "php_panel": "app/lib/planner.php:387-393",
+      "heyasa_source": "995a976d9674c8a1731c12e28389234e57583569",
+      "dry_success": "heyasa/planfile_cotutorial.py:337-345",
+      "success_record": "heyasa/planfile_uri_executor.py:263-268",
+      "copied_expectation": "heyasa/planfile_readback.py:196",
+      "local_verifier": "heyasa/planfile_cotutorial_evidence.py:176-195",
+      "local_revision": "234e9562a0b76cf6fbc22d27cc552180e26e9bda"
+    },
+    "caveat": "A stored verification receipt does not identify a user chat or prove that Subactor delivered a business action."
+  },
+  "web_router_retest": {
+    "baseline_report": "d2139a8e65a4b897d3ac91dbb251cbb131208a9c",
+    "sources": {
+      "app-heyasa-com-before": "d001acccd69cdbb30baabf6d5b1e721f0d19c5ea",
+      "app-heyasa-com-155": "fca2240ee38f3dadfd6930da6ec3a722d76cc063",
+      "willmux": "40d1b25a9336e362016d4f79b6a69762214e1272",
+      "cotutorial-223": "e3a4fea04cf08a7534d6d3fd5a1c03fd85408a93",
+      "cotutorial-227": "eff6d97b9abdad20b8a57ffb7ba318841d51f003",
+      "twinerd-084": "86b7f0b373dc0dd3477ab87ba4019498ae247686"
+    },
+    "api_same_twelve_inputs": {
+      "before_stored_panel_plans": 12,
+      "after_exact_matches": 12,
+      "after_stored": 0,
+      "after_model_calls": 0
+    },
+    "twinerd_browser": {
+      "scope": "Two complete sessions in opposite order on fresh isolated desktops, scoped tab, local PHP, local MCP, synthetic login, no session transfer. Page input and response both checked. Diagnostic attempts excluded.",
+      "sessions": 2,
+      "per_session": {
+        "status": 3,
+        "cycle": 3,
+        "blocked": 6,
+        "clarify": 6,
+        "unavailable": 2
+      },
+      "case_order_and_visible_outcome": {
+        "pl-status": "status",
+        "pl-cycle": "cycle",
+        "pl-negated": "blocked",
+        "en-status": "status",
+        "pl-question": "status",
+        "en-cycle": "cycle",
+        "en-negated": "blocked",
+        "two-ids": "clarify",
+        "pl-question-cycle": "clarify",
+        "non-ascii": "clarify",
+        "incomplete": "clarify",
+        "missing-scope": "clarify",
+        "pl-short-deny": "blocked",
+        "pl-inflected-deny": "blocked",
+        "en-short-deny": "blocked",
+        "panel-deny": "blocked",
+        "pl-inflected-status": "unavailable",
+        "pl-inflected-cycle": "unavailable",
+        "leading-zeros": "cycle",
+        "duplicate-scope": "clarify"
+      },
+      "matching_reverse": true,
+      "exact_typed_inputs": 40,
+      "api_requests": 40,
+      "mcp_invocations": 40,
+      "model_calls": 0,
+      "fallback_prompts": 0,
+      "panel_opens": 0,
+      "stored_plans": 0,
+      "execution_requests": 0,
+      "approval_clicks": 0,
+      "desktops_stopped": 2,
+      "measurement_note": "An earlier diagnostic observer had an invalid expression. Another sampled before the HTTP response completed. The two measured sessions require a completed request and the corresponding visible reply."
+    },
+    "api_compatibility": {
+      "checkout": {
+        "control_requests": 31,
+        "outcomes": {
+          "plan": 9,
+          "blocked": 3,
+          "clarify": 19
+        },
+        "typed_targets": 9,
+        "unrelated": 4
+      },
+      "installed": {
+        "control_requests": 31,
+        "outcomes": {
+          "unavailable": 28,
+          "blocked": 3
+        },
+        "typed_targets": 0,
+        "unrelated": 4
+      },
+      "unconfigured": {
+        "control_requests": 31,
+        "outcomes": {
+          "unavailable": 31
+        },
+        "typed_targets": 0,
+        "unrelated": 0
+      }
+    },
+    "connected_mcp": {
+      "requests": 35,
+      "subactor_uris": 0,
+      "execution_allowed": 0,
+      "responses_omitting_executed": 35
+    },
+    "tests": {
+      "portal": 376,
+      "subtests": 63,
+      "focused_included": 64,
+      "warnings": 1,
+      "cotermin_input_revision": "e2d0558b8dd235019b9537bdde939fb79a6790f8",
+      "current_cotermin_main_accepted": false,
+      "verified_willmux_files": 70,
+      "runtime_files_checked": 5
+    },
+    "independent_read_only_host_observation": {
+      "from_exclusive": "2026-12-20T14:37:00Z",
+      "through": "2026-12-20T14:54:55Z",
+      "completed_dry_run_orders_by_tick": [
+        2,
+        2,
+        1,
+        2,
+        2,
+        2
+      ],
+      "successful_receipts_bound_to_arguments_and_ledger": 11,
+      "last_tick_independent_run_id_and_plan_hash_matches": 2,
+      "last_tick_completed_receipt_states": [
+        "awaiting_human",
+        "ready"
+      ],
+      "other_individual_run_links_claimed": 0,
+      "chat_origin_established": false,
+      "readiness_observed_at": "2026-12-20T14:56:48.936Z",
+      "observe_ready": true,
+      "execute_ready": false,
+      "trigger": "scheduled",
+      "external_effects_verified_in_activity_sample": 0
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": 0
+  },
+  "autonomy_identity_and_retry_retest": {
+    "baseline_report": "6688b83887cbc146fa7e12d000eba1a521784aba",
+    "sources": {
+      "heyasa_1261": "4e4a793c8bc6627bf95d894956e596e3a138cd8d",
+      "heyasa_1262": "ec62d1d4dec224c539859b983faa5e964b70cda2",
+      "cotutorial_223": "09525297586d6057dc9f07668024d971b00d3665",
+      "app_heyasa_com_155": "f0cabd335ad34a4c1896bc5244a275e12d41c4ab",
+      "subactor_core_484": {
+        "base_sha": "4f6caea92ce846bbe2e82f0f048f7278e1a21611",
+        "committed": false,
+        "dirty_digest": "de08674c40fa9b6fe8f867cf36364467dd168a0b4868bb87aa02b92eb3099f1f",
+        "handoff_state": "POLICY_DISABLED"
+      }
+    },
+    "tests": {
+      "heyasa_1261_network_isolated": {
+        "passed": 577,
+        "subtests": 81
+      },
+      "heyasa_1262_routing": 531,
+      "cotutorial_223_checkout": 763,
+      "app_heyasa_com_155_portal": {
+        "passed": 389,
+        "subtests": 63
+      },
+      "subactor_core_484_unit": {
+        "passed": 62,
+        "failed": 0
+      },
+      "subactor_core_484_full_package": {
+        "tests": 2728,
+        "passed": 2720,
+        "skipped": 8,
+        "failed": 0,
+        "overlay": true
+      }
+    },
+    "twinerd_browser_genitive": {
+      "sessions": 2,
+      "messages_per_session": 24,
+      "total_submissions": 48,
+      "matched_reverse_order": true,
+      "per_session": {
+        "status": 4,
+        "cycle": 4,
+        "blocked": 6,
+        "clarify": 10
+      },
+      "connected_mcp_typed_targets": 0,
+      "connected_mcp_plans": 10,
+      "connected_mcp_clarify": 26,
+      "connected_mcp_blocked": 12,
+      "model_calls": 0,
+      "server_plans": 0,
+      "control_requests": 0
+    },
+    "twinerd_terminal_and_daemon": {
+      "interactive_series": 2,
+      "messages_per_series": 19,
+      "total_messages": 38,
+      "automatic_cycles_per_series": 2,
+      "confirmed_cycles_per_series": 1,
+      "invalid_zero_io_per_series": 6,
+      "fresh_session_title_collisions_without_explicit_id": {
+        "sessions": 12,
+        "unexpected_reads": 0
+      },
+      "nlpipeline_warm_cache_direct_only": {
+        "malformed_hits": 3,
+        "chat_guard_rejected": 3,
+        "owner_ticket": "heyasa/ticket-1251"
+      },
+      "pro_active2_two_step_daemon": {
+        "ticks": 4,
+        "done": [
+          "PLF-003",
+          "PLF-005",
+          "PLF-006"
+        ],
+        "untouched": 4
+      },
+      "pro_error1_non_retryable": {
+        "ticks": 4,
+        "done": [
+          "PLF-003",
+          "PLF-005"
+        ],
+        "failed": [
+          "PLF-006"
+        ],
+        "untouched": 4
+      },
+      "pro_typed4_retry_recovery": {
+        "ticks": 5,
+        "done": [
+          "PLF-003",
+          "PLF-005",
+          "PLF-006"
+        ],
+        "plf6_attempts": 2,
+        "plf6_observations": 4,
+        "untouched": 4
+      },
+      "pro_denied1_retryable_false": {
+        "ticks": 5,
+        "done": [
+          "PLF-003",
+          "PLF-005"
+        ],
+        "plf6_state": "ready",
+        "plf6_attempts": 1,
+        "ready_but_skipped_polls": 3,
+        "untouched": 4
+      },
+      "pro_late2_post_idle_arrival": {
+        "ticks": 4,
+        "quiet_seconds_before_daemon": 12,
+        "messages_during_background": 0,
+        "preview_counts": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "arrival_ticket": "PLF-008",
+        "auto_sync": false,
+        "done": [
+          "PLF-003",
+          "PLF-008"
+        ],
+        "untouched": 6
+      }
+    },
+    "host_read_only": {
+      "at_1700_utc": {
+        "readiness_observed_at": "2026-12-20T17:00:10.018Z",
+        "observe_ready": true,
+        "execute_ready": false,
+        "autonomy_ready": false,
+        "daemon_tick": 10,
+        "daemon_timestamp": "2026-12-20T16:56:24Z",
+        "matched_awaiting_human_done": 2
+      },
+      "at_1916_utc": {
+        "readiness_observed_at": "2026-12-20T19:16:06.905Z",
+        "observe_ready": true,
+        "execute_ready": false,
+        "bounded_autonomy_ready": false,
+        "unattended_global_autonomy": false,
+        "autonomy_ready": false,
+        "mode": "production_apply",
+        "live_observed_at": "2026-12-20T19:16:09.111Z",
+        "automatic_active": 30,
+        "running": 10,
+        "ready": 20,
+        "execution_proven": 0,
+        "external_effect_verified": 0,
+        "daemon_tick": 50,
+        "daemon_timestamp": "2026-12-20T19:15:24Z",
+        "queue_scanned": 16,
+        "queue_executed": 2,
+        "queue_completed": 2,
+        "matched_awaiting_human_done": 2,
+        "offline_verifier_accepted": 0
+      }
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": 0
+  }
+}
