@@ -16,9 +16,11 @@ from cotutorial.plesk_panel import (
     PleskPanelCdpSession,
     PleskPanelError,
     _parse_web_server_settings_html,
+    delete_subdomain,
     ensure_subdomain,
     issue_letsencrypt,
     manage_nginx_directives,
+    probe_http_compression,
     redact_plesk_output,
     stage_and_activate_zip,
     validate_domain,
@@ -77,6 +79,17 @@ class FakePleskClient(PleskClient):
             rec = {"id": 301, "type": payload["type"], "host": f"{payload['host']}.example.com.", "value": payload["value"]}
             self.dns_records.append(rec)
             return 201, rec
+        if method == "DELETE" and path.startswith("/domains/"):
+            dom_id = int(path.split("/")[2])
+            for name, dom in list(self.domains.items()):
+                if int(dom["id"]) == dom_id:
+                    del self.domains[name]
+                    return 200, {"deleted": True}
+            return 404, {"message": "not found"}
+        if method == "DELETE" and path.startswith("/dns/records/"):
+            rec_id = int(path.split("/")[3])
+            self.dns_records = [r for r in self.dns_records if int(r["id"]) != rec_id]
+            return 200, {"deleted": True}
         if method == "POST" and path.endswith("/exec"):
             return 200, {"code": 0, "stdout": "OK • SHA-256", "stderr": ""}
         raise AssertionError(f"Unexpected call: {method} {path}")
@@ -291,3 +304,78 @@ def test_nginx_readback_normalization_and_stage_exec_timeout() -> None:
     exec_calls = [c for c in client.calls if c[0] == "POST" and c[1].endswith("/exec")]
     assert len(exec_calls) == 1
     assert exec_calls[0][3] is not None and exec_calls[0][3] >= 180.0
+
+
+def test_probe_http_compression_and_subdomain_delete() -> None:
+    class _FakeResp:
+        def __init__(self, headers: Dict[str, str], status: int = 200) -> None:
+            self.headers = headers
+            self.status = status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_FakeResp(
+            {
+                "Content-Type": "application/javascript; charset=utf-8",
+                "Content-Length": "1234",
+                "Content-Encoding": "gzip",
+                "Vary": "Accept-Encoding",
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Cross-Origin-Embedder-Policy": "require-corp",
+                "Cross-Origin-Resource-Policy": "same-origin",
+            }
+        ),
+    ):
+        res = probe_http_compression("https://pagevm.com/local/vendor/vosk.js", require_encoding=True)
+        assert res["compressed"] is True
+        assert res["content_encoding"] == "gzip"
+        assert res["coop"] == "same-origin"
+        assert res["warning"] is None
+
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_FakeResp({"Content-Type": "application/wasm", "Content-Length": "161667499"}),
+    ):
+        warn_res = probe_http_compression("https://pagevm.com/local/vendor/soffice.wasm", require_encoding=False)
+        assert warn_res["compressed"] is False
+        assert warn_res["warning"] is not None
+        with pytest.raises(PleskPanelError) as exc_info:
+            probe_http_compression("https://pagevm.com/local/vendor/soffice.wasm", require_encoding=True)
+        assert exc_info.value.code == "PLS-HTTP-UNCOMPRESSED"
+
+    client = FakePleskClient()
+    ensure_subdomain(
+        client,
+        subdomain="staging-e2e",
+        parent_domain="example.com",
+        docroot="staging/e2e",
+        origin_ip="203.0.113.10",
+        ensure_dns=True,
+        apply=True,
+    )
+    assert "staging-e2e.example.com" in client.domains
+    assert len(client.dns_records) == 1
+
+    with pytest.raises(PleskPanelError):
+        delete_subdomain(client, subdomain="example.com", parent_domain="example.com", apply=True)
+
+    dry = delete_subdomain(client, subdomain="staging-e2e", parent_domain="example.com", apply=False)
+    assert dry["applied"] is False and dry["exists"] is True
+
+    deleted = delete_subdomain(client, subdomain="staging-e2e", parent_domain="example.com", apply=True)
+    assert deleted["applied"] is True and deleted["deleted"] is True and deleted["verified_absent"] is True
+    assert deleted["deleted_dns_record_ids"] == [301]
+    assert "staging-e2e.example.com" not in client.domains
+
+    idempotent = delete_subdomain(client, subdomain="staging-e2e", parent_domain="example.com", apply=True)
+    assert idempotent["applied"] is True and idempotent["deleted"] is False and idempotent["verified_absent"] is True
+
+    tpl = get_template("plesk-panel-nginx-publish")
+    assert tpl is not None
+    assert "probe-http" in json.dumps(tpl["steps"][-1], ensure_ascii=False)

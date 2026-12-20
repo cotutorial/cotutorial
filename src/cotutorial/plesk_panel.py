@@ -653,6 +653,77 @@ def probe_tls(domain: str, *, port: int = 443, timeout: float = 10.0) -> Dict[st
     }
 
 
+def _validate_probe_url(url: str) -> str:
+    raw = str(url or "").strip()
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if scheme == "https" and parsed.netloc:
+        return raw
+    if scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return raw
+    raise PleskPanelError(f"Probe URL must use https:// (or loopback http://): {url!r}", code="PLS-INPUT-URL")
+
+
+def probe_http_compression(
+    url: str,
+    *,
+    require_encoding: bool = False,
+    timeout: float = 20.0,
+) -> Dict[str, Any]:
+    """Probe public HTTP response headers and verify Content-Encoding under Accept-Encoding."""
+    target = _validate_probe_url(url)
+
+    def _fetch(method: str, extra_headers: Optional[Dict[str, str]] = None):
+        headers = {"Accept-Encoding": "gzip, br", "User-Agent": "cotutorial-plesk-probe/1.0"}
+        if extra_headers:
+            headers.update(extra_headers)
+        req = urllib.request.Request(target, method=method, headers=headers)
+        return urllib.request.urlopen(req, timeout=timeout)
+
+    try:
+        resp = _fetch("HEAD")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 405:
+            resp = _fetch("GET", {"Range": "bytes=0-0"})
+        else:
+            raise PleskPanelError(f"HTTP probe failed for {target}: HTTP {exc.code}", code="PLS-HTTP-PROBE") from exc
+    except urllib.error.URLError as exc:
+        raise PleskPanelError(f"HTTP probe failed for {target}: {exc.reason}", code="PLS-HTTP-PROBE") from exc
+
+    with resp:
+        raw_headers = {str(k).lower(): str(v).strip() for k, v in resp.headers.items()}
+        status = int(getattr(resp, "status", 200) or 200)
+
+    content_encoding = raw_headers.get("content-encoding", "")
+    compressed = bool(content_encoding)
+    warning = None if compressed else "Response was served uncompressed despite Accept-Encoding: gzip, br"
+    if require_encoding and not compressed:
+        raise PleskPanelError(
+            f"Expected compressed response for {target}, got no Content-Encoding",
+            code="PLS-HTTP-UNCOMPRESSED",
+        )
+    content_len_raw = raw_headers.get("content-length", "")
+    content_length = int(content_len_raw) if content_len_raw.isdigit() else None
+    return redact_plesk_output(
+        {
+            "ok": True,
+            "url": target,
+            "status": status,
+            "content_type": raw_headers.get("content-type", ""),
+            "content_length": content_length,
+            "content_encoding": content_encoding,
+            "compressed": compressed,
+            "vary": raw_headers.get("vary", ""),
+            "coop": raw_headers.get("cross-origin-opener-policy", ""),
+            "coep": raw_headers.get("cross-origin-embedder-policy", ""),
+            "corp": raw_headers.get("cross-origin-resource-policy", ""),
+            "cache_control": raw_headers.get("cache-control", ""),
+            "warning": warning,
+        }
+    )
+
+
 def ensure_subdomain(
     client: PleskClient,
     *,
@@ -767,6 +838,72 @@ def ensure_subdomain(
         plan["authoritative_a"] = {ns: query_dns_a(fqdn, nameserver=ns) for ns in delegated_ns[:2]}
 
     plan["applied"] = True
+    return redact_plesk_output(plan)
+
+
+def delete_subdomain(
+    client: PleskClient,
+    *,
+    subdomain: str,
+    parent_domain: str,
+    delete_dns: bool = True,
+    apply: bool = False,
+) -> Dict[str, Any]:
+    """Plan (default) or idempotently remove a subdomain and optional DNS A record."""
+    parent = validate_domain(parent_domain)
+    if str(subdomain or "").strip().rstrip(".").lower() == parent:
+        raise PleskPanelError(f"Refusing to delete parent domain {parent!r}", code="PLS-INPUT-SUBDOMAIN")
+    rel, fqdn = validate_subdomain_label(subdomain, parent)
+    if fqdn == parent:
+        raise PleskPanelError(f"Refusing to delete parent domain {parent!r}", code="PLS-INPUT-SUBDOMAIN")
+
+    existing = client.get_domain(fqdn)
+    _, dns_records = client.request_json("GET", f"/dns/records?domain={urllib.parse.quote(parent, safe='')}")
+    fqdn_dot = fqdn + "."
+    matching_a = [
+        rec for rec in (dns_records if isinstance(dns_records, list) else [])
+        if str(rec.get("type", "")).upper() == "A"
+        and str(rec.get("host", "")).lower() in (fqdn, fqdn_dot, rel)
+    ]
+
+    plan: Dict[str, Any] = {
+        "ok": True,
+        "applied": False,
+        "parent_domain": parent,
+        "subdomain": fqdn,
+        "relative_label": rel,
+        "exists": existing is not None,
+        "domain_id": int(existing["id"]) if existing and "id" in existing else None,
+        "delete_dns": delete_dns,
+        "matching_dns_a_records": matching_a,
+    }
+    if not apply:
+        return redact_plesk_output(plan)
+
+    deleted_id: Optional[int] = None
+    if existing is not None:
+        dom_id = int(existing["id"])
+        client.request_json("DELETE", f"/domains/{dom_id}")
+        deleted_id = dom_id
+
+    deleted_dns: List[int] = []
+    if delete_dns:
+        for rec in matching_a:
+            if rec.get("id") is not None:
+                rec_id = int(rec["id"])
+                client.request_json("DELETE", f"/dns/records/{rec_id}")
+                deleted_dns.append(rec_id)
+
+    remaining = client.get_domain(fqdn)
+    plan.update(
+        {
+            "applied": True,
+            "deleted": deleted_id is not None,
+            "deleted_domain_id": deleted_id,
+            "deleted_dns_record_ids": deleted_dns,
+            "verified_absent": remaining is None,
+        }
+    )
     return redact_plesk_output(plan)
 
 
@@ -1003,6 +1140,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sub.add_argument("--api-key-env", default="PLESK_KEY")
     p_sub.add_argument("--apply", action="store_true")
 
+    p_sub_del = sub.add_parser("subdomain-delete", help="Plan or remove a subdomain and optional DNS A record.")
+    p_sub_del.add_argument("--host", required=True)
+    p_sub_del.add_argument("--parent-domain", required=True)
+    p_sub_del.add_argument("--subdomain", required=True)
+    p_sub_del.add_argument("--no-dns", action="store_true")
+    p_sub_del.add_argument("--api-key-env", default="PLESK_KEY")
+    p_sub_del.add_argument("--apply", action="store_true")
+
     p_le = sub.add_parser("letsencrypt-issue", help="Inspect or issue an exact-SAN Let's Encrypt certificate.")
     p_le.add_argument("--host", required=True)
     p_le.add_argument("--domain", required=True)
@@ -1036,6 +1181,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tls = sub.add_parser("probe-tls", help="Inspect public TLS certificate for a domain.")
     p_tls.add_argument("--domain", required=True)
     p_tls.add_argument("--port", type=int, default=443)
+
+    p_http = sub.add_parser("probe-http", help="Probe public HTTP compression and isolation headers.")
+    p_http.add_argument("--url", required=True)
+    p_http.add_argument("--require-encoding", action="store_true")
+    p_http.add_argument("--timeout", type=float, default=20.0)
     return parser
 
 
@@ -1045,6 +1195,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         if args.command == "probe-tls":
             out = probe_tls(args.domain, port=args.port)
+        elif args.command == "probe-http":
+            out = probe_http_compression(
+                args.url,
+                require_encoding=args.require_encoding,
+                timeout=args.timeout,
+            )
         else:
             client = PleskClient(args.host, api_key_env=args.api_key_env)
             if args.command == "subdomain-ensure":
@@ -1057,6 +1213,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     ensure_dns=not args.no_dns,
                     mode=args.mode,
                     cdp_port=args.cdp_port,
+                    apply=args.apply,
+                )
+            elif args.command == "subdomain-delete":
+                out = delete_subdomain(
+                    client,
+                    subdomain=args.subdomain,
+                    parent_domain=args.parent_domain,
+                    delete_dns=not args.no_dns,
                     apply=args.apply,
                 )
             elif args.command == "letsencrypt-issue":
