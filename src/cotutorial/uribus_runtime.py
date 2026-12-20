@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -286,6 +287,63 @@ def _try_cdp_browser_action(action_name: str, payload: Dict[str, Any], cdp_port:
         return False, {"cdp_url": cdp_base, "action": action_name, "error": str(exc)}
 
 
+def _cycle_scope(parsed: urllib.parse.SplitResult) -> str | None:
+    """Return None for non-cycle routes and an empty string for invalid targets."""
+    if parsed.netloc.lower() != "control" or parsed.path.rstrip("/") != "/execute-once":
+        return None
+    scopes = urllib.parse.parse_qs(parsed.query, keep_blank_values=True).get("scope", [])
+    if parsed.fragment or len(scopes) != 1 or not re.fullmatch(r"all|PLF-[0-9]+", scopes[0]):
+        return ""
+    return scopes[0]
+
+
+def _subactor_outcome(uri: str, http_status: int, envelope: Any) -> str:
+    """A UriRun transport acknowledgment alone cannot finish a Subactor action."""
+    if not isinstance(envelope, dict) or envelope.get("ok") is not True:
+        return "failed"
+    result = envelope.get("result", envelope)
+    if not isinstance(result, dict):
+        return "failed"
+    value = result.get("value", result)
+    if not isinstance(value, dict):
+        return "failed"
+
+    pending = http_status == 202 or envelope.get("async") is True
+    for layer in (envelope, result, value):
+        meta = layer.get("_meta", {})
+        if (not isinstance(meta, dict) or meta.get("mode", "execute") != "execute"
+                or meta.get("uri", uri) != uri or layer.get("mode", "execute") != "execute"
+                or layer.get("ok", True) is not True or layer.get("error") or layer.get("dry_run")):
+            return "failed"
+        state = layer.get("status")
+        if state in ("pending", "accepted", "queued", "running"):
+            pending = True
+        elif state is not None and state not in ("passed", "completed", "succeeded"):
+            return "failed"
+    if pending:
+        return "pending"
+    if http_status != 200 or value.get("status") not in ("passed", "completed", "succeeded"):
+        return "failed"
+
+    scope = _cycle_scope(urllib.parse.urlsplit(uri))
+    if scope is not None:
+        ticket = value.get("ticket_id")
+        if (not isinstance(ticket, str) or not re.fullmatch(r"PLF-[0-9]+", ticket)
+                or scope not in ("all", ticket) or value.get("ok") is not True
+                or value.get("schema") != "subactor.bounded-queue-execution/v1"
+                or value.get("status") != "completed"
+                or value.get("status_uri") != f"/api/founder/autonomy/tickets/{ticket}"
+                or value.get("receipt_ref") != f"planfile:{ticket}:completion_receipt"
+                or any(type(value.get(k)) is not int or value[k] != 1 for k in ("claims_acquired", "completed"))):
+            return "failed"
+    return "passed"
+
+
+def _has_subactor_action(step_result: dict[str, Any]) -> bool:
+    return any(str(item.get("uri", "")).lower().startswith("subactor://")
+               for item in step_result.get("actions") or [] if isinstance(item, dict))
+
+
 def dispatch_uri_action(
     action: Dict[str, Any],
     *,
@@ -457,6 +515,11 @@ def dispatch_uri_action(
         }
 
     if scheme in {"subactor", "org"}:
+        if scheme == "subactor":
+            scope = _cycle_scope(parsed)
+            if scope is not None and (not scope or payload.get("scope", scope) != scope
+                                      or payload.get("ticket_id", scope) != scope):
+                return {"status": "failed", "uri": uri_raw, "message": "Missing or conflicting Subactor cycle scope"}
         urirun_host = os.environ.get("URIRUN_HOST_URL", "").strip().rstrip("/")
         if urirun_host and yes and not dry_run:
             try:
@@ -468,9 +531,15 @@ def dispatch_uri_action(
                 )
                 with urllib.request.urlopen(req, timeout=5.0) as resp:
                     out_body = json.loads(redact_secrets(resp.read().decode("utf-8")))
+                    if scheme == "subactor":
+                        status = _subactor_outcome(uri_raw, resp.status, out_body)
+                        return {"status": status, "uri": uri_raw, "result": out_body,
+                                "message": f"Subactor via UriRun: {status}"}
                 return {"status": "passed", "uri": uri_raw, "result": out_body, "message": f"Dispatched {uri_raw} via {urirun_host}"}
             except Exception as exc:
                 return {"status": "failed", "uri": uri_raw, "message": f"urirun dispatch failed: {exc}"}
+        if scheme == "subactor" and yes and not dry_run:
+            return {"status": "failed", "uri": uri_raw, "message": "No UriRun host configured for Subactor"}
         return {
             "status": "planned",
             "uri": uri_raw,
@@ -791,7 +860,11 @@ def execute_tutorial_uribus(
             if sid in attempted:
                 continue
             step = step_map[sid]
-            if (step_results.get(sid) or {}).get("status") in ("passed", "completed", "skipped"):
+            prior = step_results.get(sid) or {}
+            # A resume is not a new authorization to duplicate an in-flight cycle.
+            if prior.get("status") == "pending" and _has_subactor_action(prior):
+                continue
+            if prior.get("status") in ("passed", "completed", "skipped"):
                 continue
             if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
                 continue
@@ -893,6 +966,8 @@ def execute_tutorial_uribus(
                 else:
                     for act in step.actions:
                         scheme = str(act.get("uri") or "").partition(":")[0].strip().lower()
+                        if scheme == "subactor" and step_status != "passed":
+                            break
                         out = measured(scheme, dispatch_uri_action, act, vm=vm, cdp_port=cdp_port,
                                        dry_run=dry_run, yes=yes)
                         action_outcomes.append(out)
@@ -908,6 +983,9 @@ def execute_tutorial_uribus(
                                     metadata={"step_id": sid, "result": out.get("result") or {}},
                                 )
                             )
+                        if scheme == "subactor" and out.get("status") != "passed":
+                            step_status = out["status"]
+                            break
                         if out.get("status") == "failed":
                             step_status = "failed"
                         elif out.get("status") == "awaiting_human" and step_status != "failed":
@@ -964,6 +1042,13 @@ def execute_tutorial_uribus(
                 log_st, log_sg = resolve_hil_status_stage("verified")
                 log_actor = "verifier:cotutorial-probe"
                 hil_meta = {"hil_status": "succeeded", "hil_stage": "verified"}
+            elif step_status == "pending" and _has_subactor_action(step_results[sid]):
+                log_st, log_sg = resolve_hil_status_stage("started")
+                log_actor = "executor:subactor"
+                hil_meta = {"hil_status": "started", "hil_stage": "dispatched"}
+            elif step_status == "planned" and _has_subactor_action(step_results[sid]):
+                # The intent event already records this plan. No execution took place.
+                continue
             elif step_status == "failed":
                 log_st, log_sg = resolve_hil_status_stage("failed")
                 log_actor = "executor:cotutorial-shell" if step.kind == "write" else "verifier:cotutorial-probe"
@@ -994,6 +1079,11 @@ def execute_tutorial_uribus(
     all_rows.extend(live_events)
     mirror_res = _mirror_run(all_rows, urtlog_state_dir)
     reduced = reduce_run_state(tut.to_dict(), step_results)
+    # The generic reducer considers any machine step with satisfied dependencies
+    # ready, even if its remote execution failed or is still running.
+    if any(item.get("status") in ("failed", "pending") and _has_subactor_action(item)
+           for item in step_results.values()):
+        reduced["overall_status"] = "blocked"
     run = TutorialRun(
         run_id=run_id,
         tutorial_id=tut.id,
@@ -1088,6 +1178,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
         )
         print(json.dumps({**summary, "step_results": run.step_results}, indent=2, ensure_ascii=False))
+        if any(_has_subactor_action(item) for item in run.step_results.values()):
+            from cotutorial.cli import _run_exit_code
+
+            return _run_exit_code(run.overall_status, dry_run=args.dry_run)
         return 0
     if args.cmd == "launch-browser":
         res = launch_vm_browser_with_cdp(
