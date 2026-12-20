@@ -187,11 +187,39 @@ def assert_url_in_tab_scope(url: str, bound_host: str, extra_hosts: Sequence[str
     return safe_url
 
 
+_INVALID_CDP = "invalid_cdp_action"
+_INPUT_URIS = frozenset({"browser://cdp/input", "browser://cdp/page/input"})
+
+
+def _browser_input(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Translate only plain CDP input. Secret relay has its own explicit fill format."""
+    selector, value = payload.get("selector"), payload.get("value")
+    if (set(payload) - {"selector", "value", "redacted"}
+            or payload.get("redacted", False) is not False
+            or not isinstance(selector, str) or not selector.strip()
+            or not isinstance(value, str) or not value):
+        return {"action": _INVALID_CDP}
+    field = selector.casefold().replace("-", "_")
+    sensitive = ("password", "passwd", "haslo", "hasło", "pw_", "otp", "2fa", "mfa",
+                 "api_key", "private_key", "secret", "token")
+    if any(key in field for key in sensitive) or redact_text_or_empty(value) != value:
+        return {"action": _INVALID_CDP}
+    return {"action": "fill", "selector": selector, "value": value}
+
+
 def _coerce_action_from_dict(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    if "action" in entry and str(entry.get("action") or "").strip():
-        return dict(entry)
     uri = str(entry.get("uri") or "").strip().lower()
     payload = dict(entry.get("payload") or {}) if isinstance(entry.get("payload"), dict) else {}
+    if uri.startswith("browser://cdp/"):
+        # A second operation must never override the one declared by the URI.
+        if entry.get("action") or entry.get("cmd") or "action" in payload or "command" in payload:
+            return {"action": _INVALID_CDP}
+        if uri.removesuffix("/") in _INPUT_URIS:
+            return _browser_input(payload)
+        if uri.partition("?")[0].partition("#")[0].rstrip("/") in _INPUT_URIS:
+            return {"action": _INVALID_CDP}
+    if "action" in entry and str(entry.get("action") or "").strip():
+        return dict(entry)
     for prefix in ("browser://cdp/page/", "browser://cdp/", "twinerd://tab/", "twinerd://", "kvm://", "proc://twinerd/"):
         if uri.startswith(prefix):
             act_name = uri[len(prefix) :].strip("/").replace("/", "_")
@@ -211,7 +239,8 @@ def parse_twinerd_step_actions(step: TutorialStep) -> List[Dict[str, Any]]:
     for entry in step.actions or []:
         if not isinstance(entry, dict):
             continue
-        cmd_str = str(entry.get("cmd") or (entry.get("payload") or {}).get("command") or "").strip()
+        payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
+        cmd_str = str(entry.get("cmd") or payload.get("command") or "").strip()
         act = _coerce_action_from_dict(entry)
         if act is not None:
             if cmd_str:
@@ -821,7 +850,7 @@ def classify_read_step_actions(step: TutorialStep) -> Tuple[List[Dict[str, Any]]
         name = str(act.get("action") or "").strip().lower()
         if name in READ_ONLY_ACTION_NAMES:
             allowed.append(act)
-        elif name in CDP_ACTION_NAMES or name in KVM_ACTION_NAMES:
+        elif name == _INVALID_CDP or name in CDP_ACTION_NAMES or name in KVM_ACTION_NAMES:
             mutating.append(name)
     return allowed, mutating
 
@@ -1012,6 +1041,9 @@ def execute_twinerd_step(
 ) -> Dict[str, Any]:
     """Execute one `TutorialStep` strictly within `session` (CDP/KVM actions, or allowlisted shell fallback)."""
     actions = parse_twinerd_step_actions(step)
+    if any(action.get("action") == _INVALID_CDP for action in actions):
+        return {"status": "failed", "executor": "twinerd", "actions": [],
+                "message": "Ambiguous browser action or unsupported CDP input. No actions executed."}
     if not actions:
         from cotutorial.runner import _declared_step_commands, _execute_step_commands
 
