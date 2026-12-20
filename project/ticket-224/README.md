@@ -81,6 +81,14 @@ The closing evidence window comprises the first ten ticks after restart
 through 13:45:59 UTC. The ten matched waits include the six above.
 All ten unique orders had a successful Planfile receipt despite the
 saved run waiting for a human. No order was retried or changed by the test.
+
+The user requested continued verification. Portal ticket 155 added a
+local CoTutorial preview to signed-in text chat. Two completed Twinerd
+sessions repeated 20 messages in opposite orders, checking the actual
+submitted text, the visible response, planner calls and side effects.
+The installed planner still supplied no typed Subactor target. A separate
+read-only window after another restart confirmed two further successful
+receipts for unfinished CoTutorial runs by run identifier and plan hash.
 The installed Willmux HTML matched its lock. Its generic act rule matched
 the five high-risk browser messages. Four of those messages required
 clarification from the local CoTutorial planner. Source locations and

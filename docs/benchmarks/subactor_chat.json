@@ -1044,5 +1044,139 @@
       "local_revision": "234e9562a0b76cf6fbc22d27cc552180e26e9bda"
     },
     "caveat": "A stored verification receipt does not identify a user chat or prove that Subactor delivered a business action."
+  },
+  "web_router_retest": {
+    "baseline_report": "d2139a8e65a4b897d3ac91dbb251cbb131208a9c",
+    "sources": {
+      "app-heyasa-com-before": "d001acccd69cdbb30baabf6d5b1e721f0d19c5ea",
+      "app-heyasa-com-155": "fca2240ee38f3dadfd6930da6ec3a722d76cc063",
+      "willmux": "40d1b25a9336e362016d4f79b6a69762214e1272",
+      "cotutorial-223": "e3a4fea04cf08a7534d6d3fd5a1c03fd85408a93",
+      "cotutorial-227": "eff6d97b9abdad20b8a57ffb7ba318841d51f003",
+      "twinerd-084": "86b7f0b373dc0dd3477ab87ba4019498ae247686"
+    },
+    "api_same_twelve_inputs": {
+      "before_stored_panel_plans": 12,
+      "after_exact_matches": 12,
+      "after_stored": 0,
+      "after_model_calls": 0
+    },
+    "twinerd_browser": {
+      "scope": "Two complete sessions in opposite order on fresh isolated desktops, scoped tab, local PHP, local MCP, synthetic login, no session transfer. Page input and response both checked. Diagnostic attempts excluded.",
+      "sessions": 2,
+      "per_session": {
+        "status": 3,
+        "cycle": 3,
+        "blocked": 6,
+        "clarify": 6,
+        "unavailable": 2
+      },
+      "case_order_and_visible_outcome": {
+        "pl-status": "status",
+        "pl-cycle": "cycle",
+        "pl-negated": "blocked",
+        "en-status": "status",
+        "pl-question": "status",
+        "en-cycle": "cycle",
+        "en-negated": "blocked",
+        "two-ids": "clarify",
+        "pl-question-cycle": "clarify",
+        "non-ascii": "clarify",
+        "incomplete": "clarify",
+        "missing-scope": "clarify",
+        "pl-short-deny": "blocked",
+        "pl-inflected-deny": "blocked",
+        "en-short-deny": "blocked",
+        "panel-deny": "blocked",
+        "pl-inflected-status": "unavailable",
+        "pl-inflected-cycle": "unavailable",
+        "leading-zeros": "cycle",
+        "duplicate-scope": "clarify"
+      },
+      "matching_reverse": true,
+      "exact_typed_inputs": 40,
+      "api_requests": 40,
+      "mcp_invocations": 40,
+      "model_calls": 0,
+      "fallback_prompts": 0,
+      "panel_opens": 0,
+      "stored_plans": 0,
+      "execution_requests": 0,
+      "approval_clicks": 0,
+      "desktops_stopped": 2,
+      "measurement_note": "An earlier diagnostic observer had an invalid expression. Another sampled before the HTTP response completed. The two measured sessions require a completed request and the corresponding visible reply."
+    },
+    "api_compatibility": {
+      "checkout": {
+        "control_requests": 31,
+        "outcomes": {
+          "plan": 9,
+          "blocked": 3,
+          "clarify": 19
+        },
+        "typed_targets": 9,
+        "unrelated": 4
+      },
+      "installed": {
+        "control_requests": 31,
+        "outcomes": {
+          "unavailable": 28,
+          "blocked": 3
+        },
+        "typed_targets": 0,
+        "unrelated": 4
+      },
+      "unconfigured": {
+        "control_requests": 31,
+        "outcomes": {
+          "unavailable": 31
+        },
+        "typed_targets": 0,
+        "unrelated": 0
+      }
+    },
+    "connected_mcp": {
+      "requests": 35,
+      "subactor_uris": 0,
+      "execution_allowed": 0,
+      "responses_omitting_executed": 35
+    },
+    "tests": {
+      "portal": 376,
+      "subtests": 63,
+      "focused_included": 64,
+      "warnings": 1,
+      "cotermin_input_revision": "e2d0558b8dd235019b9537bdde939fb79a6790f8",
+      "current_cotermin_main_accepted": false,
+      "verified_willmux_files": 70,
+      "runtime_files_checked": 5
+    },
+    "independent_read_only_host_observation": {
+      "from_exclusive": "2026-12-20T14:37:00Z",
+      "through": "2026-12-20T14:54:55Z",
+      "completed_dry_run_orders_by_tick": [
+        2,
+        2,
+        1,
+        2,
+        2,
+        2
+      ],
+      "successful_receipts_bound_to_arguments_and_ledger": 11,
+      "last_tick_independent_run_id_and_plan_hash_matches": 2,
+      "last_tick_completed_receipt_states": [
+        "awaiting_human",
+        "ready"
+      ],
+      "other_individual_run_links_claimed": 0,
+      "chat_origin_established": false,
+      "readiness_observed_at": "2026-12-20T14:56:48.936Z",
+      "observe_ready": true,
+      "execute_ready": false,
+      "trigger": "scheduled",
+      "external_effects_verified_in_activity_sample": 0
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": 0
   }
 }
