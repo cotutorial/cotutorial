@@ -8,9 +8,11 @@ import ssl
 import time
 import urllib.parse
 import urllib.request
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+import threading
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from cotutorial.auth import list_lockerless_metadata, list_lockerless_stale
 from cotutorial.models import Tutorial, TutorialStep
@@ -452,35 +454,64 @@ def run_watch_loop(
     urtlog_state_dir: Optional[str] = None,
     save_portal: bool = False,
     api_base: Optional[str] = None,
+    stop_event: Optional[threading.Event] = None,
+    retain_ticks: int = 100,
+    on_tick: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
-    """Run one watch tick (`once=True`) or up to `max_ticks` bounded polling ticks."""
+    """Run one watch tick (`once=True`), bounded ticks (`max_ticks > 0`), or unbounded continuous ticks (`max_ticks <= 0`).
+
+    Retains at most `retain_ticks` recent tick summaries in RAM so continuous
+    multi-hour loops keep O(1) memory usage.
+    """
+    unbounded = (not once) and int(max_ticks) <= 0
     eff_ticks = 1 if once else max(1, int(max_ticks))
-    ticks: List[Dict[str, Any]] = []
-    for i in range(eff_ticks):
-        ticks.append(
-            run_watch_tick(
-                tls_targets=tls_targets,
-                http_targets=http_targets,
-                check_lockerless=check_lockerless,
-                check_twinerd=check_twinerd,
-                warn_days=warn_days,
-                max_age_days=max_age_days,
-                tutorial_override=tutorial_override,
-                uribus_log=uribus_log,
-                urtlog_state_dir=urtlog_state_dir,
-                save_portal=save_portal,
-                api_base=api_base,
-            )
+    recent_ticks: deque[Dict[str, Any]] = deque(maxlen=max(1, int(retain_ticks)))
+    ticks_count = 0
+    triggered_ticks = 0
+
+    while True:
+        if stop_event is not None and stop_event.is_set():
+            break
+        if not unbounded and ticks_count >= eff_ticks:
+            break
+        tick = run_watch_tick(
+            tls_targets=tls_targets,
+            http_targets=http_targets,
+            check_lockerless=check_lockerless,
+            check_twinerd=check_twinerd,
+            warn_days=warn_days,
+            max_age_days=max_age_days,
+            tutorial_override=tutorial_override,
+            uribus_log=uribus_log,
+            urtlog_state_dir=urtlog_state_dir,
+            save_portal=save_portal,
+            api_base=api_base,
         )
-        if i + 1 < eff_ticks:
-            time.sleep(max(0.1, float(interval_seconds)))
-    if len(ticks) == 1:
-        return ticks[0]
-    triggered_ticks = sum(1 for t in ticks if t.get("overall_status") == "triggered")
+        ticks_count += 1
+        if tick.get("overall_status") == "triggered":
+            triggered_ticks += 1
+        recent_ticks.append(tick)
+        if on_tick is not None:
+            try:
+                on_tick(tick)
+            except Exception:
+                pass
+        if not unbounded and ticks_count >= eff_ticks:
+            break
+        wait_s = max(0.05, float(interval_seconds))
+        if stop_event is not None:
+            if stop_event.wait(wait_s):
+                break
+        else:
+            time.sleep(wait_s)
+
+    if ticks_count == 1 and len(recent_ticks) == 1:
+        return recent_ticks[0]
     return {
         "schema": "cotutorial.watch-loop/v1",
         "overall_status": "triggered" if triggered_ticks else "healthy",
-        "ticks_count": len(ticks),
+        "ticks_count": ticks_count,
         "triggered_ticks": triggered_ticks,
-        "ticks": ticks,
+        "retained_ticks": len(recent_ticks),
+        "ticks": list(recent_ticks),
     }
