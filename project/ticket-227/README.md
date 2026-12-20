@@ -42,6 +42,28 @@ job per synthetic order across two polls of an isolated Planfile service.
 Only the explicit status planning request completed. The separate Twinerd
 browser test observed one input and one click for an authorized UI step.
 
+## Extended matrix
+
+The continued chat test also compares bare ticket references, short
+refusals and DNS names with the direct decision. Two requests in the
+35-message matrix lost their clarification during tutorial generation.
+Cover direct and producer-wrapped forms. Keep queue names and the source
+ticket separate from the requested action and preserve unrelated topics.
+
+All 47 synthetic messages returned the same tutorial ID directly and
+through a producer envelope. The 41 control cases had only a manual step
+and no action. The 20-order Planfile trial completed only one status plan.
+Six orders were blocked, six required clarification and seven waited for
+review. A second poll started no new worker. With model generation enabled,
+18 control inputs made zero connection attempts. The five-poll Twinerd
+test placed a newly ready panel request after a refusal and a waiting
+cycle. One input and one click opened the panel. Updating only the cycle
+description triggered one new review and no repeated action.
+
+The expanded standalone suite passed 755 tests. The combined local sources
+passed 1000 tests and the additional check with upstream ticket 226 passed
+1017. These runs overlap. No local candidate was activated on the host.
+
 ## Tracking boundary
 
 This directory contains the minimal reviewed intent. Optional participant prose

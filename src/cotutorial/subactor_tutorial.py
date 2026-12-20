@@ -7,9 +7,10 @@ from typing import Any
 from cotutorial.models import Tutorial
 from cotutorial.nl_plan import recommendation
 
-_TOPIC = re.compile(r"\bsubactor\b", re.I)
+_TOPIC = re.compile(r"(?<![\w.])subactor\b(?!\.\w)|\bsubactor\.control\.execute", re.I)
 _OPERATION = re.compile(
-    r"\b(?:autonom\w*|status|stan|cykl\w*|cycles?|execute[- _]once)\b|subactor://(?:control|shell)/", re.I
+    r"\b(?:autonom\w*|status|stan|cykl\w*|cycles?|execute[- _]once|p[lł]f)\b"
+    r"|subactor(?:://(?:control|shell)/|\.control\.execute)", re.I
 )
 _TITLE = re.compile(r"(PLF-[1-9][0-9]*) \[[a-zA-Z0-9._-]{1,64}\] ([^\r\n]+)")
 _STATUS = "subactor://shell/scope?kind=autonomy&node=current"
@@ -33,9 +34,12 @@ def _proposal(decision: dict[str, Any]) -> tuple[str, str] | None:
         action, uri, risk, name = "subactor.control.execute_once", _CYCLE + scope, 3, "cycle-" + scope
     else:
         return None
-    if (decision.get("handoff") != {"engine": "heyasa", "action_id": action}
+    proposal = decision.get("decision")
+    if (not isinstance(proposal, dict) or proposal.get("execution_allowed") is not False
+            or type(proposal.get("risk_score")) is not int or proposal != recommendation(uri=uri, risk=risk)
+            or decision.get("handoff") != {"engine": "heyasa", "action_id": action}
             or decision.get("selected_uri") != uri or type(decision.get("risk_score")) is not int
-            or decision["risk_score"] != risk or decision.get("decision") != recommendation(uri=uri, risk=risk)):
+            or decision["risk_score"] != risk):
         return None
     return name, uri
 
@@ -66,22 +70,26 @@ def subactor_tutorial(problem: str, decision: dict[str, Any], *,
     """Keep ambiguous control text out of generic scenario and model selection."""
     if decision.get("decision_source") == "diagnostic-catalog":
         return None
-    if not (_TOPIC.search(problem) and _OPERATION.search(problem)):
+    # Queue names and source identifiers are not words in the user's request.
+    matched = _TITLE.fullmatch(problem)
+    request = matched[2] if matched else problem
+    if not _TOPIC.search(request):
         return None
     if decision.get("negated") or decision.get("state") == "blocked":
         return _review("blocked")
+    if not _OPERATION.search(request):
+        return None
     if transcript:
         return _review("clarify")
 
     if source_ticket_id is not None:
         # The producer prefixes a separate source ID and queue. Neither of
         # them can provide the target of an execute-once operation.
-        matched = _TITLE.fullmatch(problem)
         if not matched or matched[1] != source_ticket_id:
             return _review("clarify")
         from cotutorial.decision import decide_action_uri
 
-        decision = decide_action_uri(matched[2], use_remote=False)
+        decision = decide_action_uri(request, use_remote=False)
         if decision.get("negated") or decision.get("state") == "blocked":
             return _review("blocked")
     proposal = _proposal(decision)

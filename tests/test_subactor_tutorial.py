@@ -146,6 +146,75 @@ def test_only_approved_decisions_use_the_projection(monkeypatch):
     assert oqllm_bridge.generate_tutorial(STATUS, template_id=explicit["id"]).id == explicit["id"]
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("query,expected", [
+    ("Run Subactor for PLF-2", "clarify"),
+    ("Run a Subactor ticket PLF-9", "clarify"),
+    ("Subactor PŁF-009001", "clarify"),
+    ("Run subactor.control.execute", "clarify"),
+    ("Nie sprawdzaj Subactor dla PLF-3", "blocked"),
+    ("Do not change Subactor PLF-2", "blocked"),
+    ("Nie uruchamiaj Subactor", "blocked"),
+])
+def test_short_control_text_never_falls_through_to_a_model(monkeypatch, query, expected, wrapped):
+    def forbidden(*args, **kwargs):
+        pytest.fail("A short control command reached model or template selection")
+
+    for name in ("_chat_completion_json", "select_best_template"):
+        monkeypatch.setattr(oqllm_bridge, name, forbidden)
+    review = oqllm_bridge.generate_tutorial(
+        PREFIX + query if wrapped else query, source_ticket_id=SOURCE if wrapped else None,
+        use_llm=True, api_key="fixture",
+    )
+    _manual(review, "subactor-" + expected)
+
+
+@pytest.mark.parametrize("query", [
+    "Show DNS status for subactor.example.org",
+    "Check status for app.subactor.example",
+    "Pokaż panel Subactor w Heyasa",
+])
+@pytest.mark.parametrize("prefix", ["", PREFIX, SOURCE + " [subactor] "])
+def test_source_and_domains_are_not_control_commands(query, prefix):
+    tutorial = oqllm_bridge.generate_tutorial(
+        prefix + query, source_ticket_id=SOURCE if prefix else None, use_llm=False,
+    )
+    assert tutorial.generator != "subactor-preview"
+
+
+def test_queue_name_cannot_supply_a_missing_topic():
+    tutorial = oqllm_bridge.generate_tutorial(
+        SOURCE + " [subactor] Check database status", source_ticket_id=SOURCE, use_llm=False,
+    )
+    assert tutorial.generator != "subactor-preview"
+
+
+@pytest.mark.parametrize("detail", [
+    "also run a cycle for PLF-2",
+    "run a second operation",
+])
+def test_producer_description_is_never_discarded(monkeypatch, detail):
+    seen = []
+
+    def decide(query, **kwargs):
+        seen.append(query)
+        return _decision("cycle" if query == CYCLE else "clarify")
+
+    _offline(monkeypatch, decide)
+    request = CYCLE + ": " + detail
+    tutorial = oqllm_bridge.generate_tutorial(PREFIX + request, source_ticket_id=SOURCE)
+    assert seen == [PREFIX + request, request]
+    _manual(tutorial, "subactor-clarify")
+
+
+@pytest.mark.parametrize("field,value", [("execution_allowed", 0), ("risk_score", True)])
+def test_recommendation_requires_exact_types(monkeypatch, field, value):
+    wrong = _decision("status")
+    wrong["decision"][field] = value
+    _offline(monkeypatch, lambda *a, **k: wrong)
+    _manual(oqllm_bridge.generate_tutorial(STATUS, use_llm=False), "subactor-clarify")
+
+
 def test_mandatory_model_is_not_reported_as_used(monkeypatch):
     _offline(monkeypatch, lambda *a, **kw: _decision("status"))
     with pytest.raises(oqllm_bridge.OqllmGenerationError):
