@@ -565,5 +565,257 @@
     },
     "deployed": false,
     "live_orders_mutated_by_test": false
+  },
+  "extended": {
+    "baseline_report": "e380d1d56b51cfe4d4747cdb5151782251de6e6f",
+    "sources": {
+      "cotutorial-227": "eff6d97b9abdad20b8a57ffb7ba318841d51f003",
+      "heyasa-1256": "234e9562a0b76cf6fbc22d27cc552180e26e9bda",
+      "cotutorial-base-for-compatibility": "2c3dc20354658d17821b6addce1bb90c73dddff9",
+      "heyasa-primary-observed": "995a976d9674c8a1731c12e28389234e57583569",
+      "planfile": "a122ce543229c89832240ed45210f7661087afe4",
+      "app-heyasa-com": "136cfa9ea927bdca8d53a24cbbdff4e9e9d6e528"
+    },
+    "composition": "Local worktrees imported together in isolated processes. Earlier pinned revisions apply unless superseded here. Primary source observations do not identify the installed distribution.",
+    "host_read_only": {
+      "scope": "First four post-restart ticks. Only completed CoTutorial verify orders in this interval. Input normalization and comparisons ran locally. No dispatch by the test.",
+      "from_exclusive": "2026-12-20T13:00:30Z",
+      "through_inclusive": "2026-12-20T13:22:43Z",
+      "ticks": [
+        "2026-12-20T13:07:15Z",
+        "2026-12-20T13:12:24Z",
+        "2026-12-20T13:17:45Z",
+        "2026-12-20T13:22:43Z"
+      ],
+      "unique_orders": 4,
+      "unique_saved_runs": 4,
+      "dry_run": 4,
+      "awaiting_human": 4,
+      "planfile_done": 4,
+      "recorded_success_despite_wait": 4,
+      "verification_mode_missing": 4,
+      "generic_fallback": 4,
+      "binding": "Each Planfile receipt matches the Heyasa ledger digest, target and arguments. Each saved run has a unique matching normalized input, time window and matching tutorial and run plan hashes.",
+      "seconds_between_saved_run_and_finished_order": [
+        2.59,
+        1.4,
+        2.31,
+        1.23
+      ],
+      "direct_daemon_snapshots": {
+        "ticks": [
+          1,
+          3,
+          4
+        ],
+        "model_timeout": 3,
+        "replays": 0,
+        "actual_results_rejected_by_local_verifier": 3
+      },
+      "isolated_controls": {
+        "cases": 4,
+        "otherwise_valid_preview_with_observed_wait_accepted": 0,
+        "change_only_status_to_completed_accepted_as_preview": 4,
+        "written_back": 0
+      },
+      "attribution": "These dry verification orders do not establish that a Subactor chat command or business cycle ran.",
+      "readiness_observed_at": "2026-12-20T13:20:30.248Z",
+      "observe_ready": true,
+      "execute_ready": false,
+      "bounded_autonomy_ready": false,
+      "primary_blockers": [
+        "structural_capability_gaps",
+        "unclassified_ticket_risks",
+        "lifecycle_stalls"
+      ]
+    },
+    "routing": {
+      "separate_raw_cli": {
+        "cases": 26,
+        "unexpected_read_attempts_despite_clarify": 8,
+        "per_engine": {
+          "auto": 4,
+          "subactor": 4
+        },
+        "queue": "memory-only stub",
+        "cause": "Non-ASCII ticket characters folded before lookup."
+      },
+      "connected_mcp": {
+        "requests": 35,
+        "plan": 17,
+        "clarify": 15,
+        "blocked": 3,
+        "subactor_uris": 0,
+        "execution_allowed": 0
+      },
+      "local_mcp": {
+        "requests": 35,
+        "plan": 10,
+        "clarify": 22,
+        "blocked": 3,
+        "heyasa_subactor_handoffs": 9,
+        "execution_allowed": 0
+      },
+      "direct_vs_wrapped": {
+        "pairs": 47,
+        "same_tutorial_id": 47,
+        "controls_with_no_machine_steps": 41,
+        "status": 6,
+        "cycle": 5,
+        "clarify": 24,
+        "blocked": 6,
+        "other": 6
+      },
+      "worker_comparison": {
+        "cases_per_configuration": 7,
+        "results": {
+          "primary": {
+            "awaiting_human": 3,
+            "ok": 4
+          },
+          "planner": {
+            "awaiting_human": 3,
+            "ok": 4
+          },
+          "projection": {
+            "blocked": 3,
+            "clarify": 4
+          },
+          "complete": {
+            "awaiting_human": 2,
+            "blocked": 3,
+            "clarify": 1,
+            "ok": 1
+          }
+        },
+        "keys": "primary = baseline, planner = 223 only, projection = 227 only, complete = 223 and 227. Each uses the isolated Heyasa worker.",
+        "only_success_in_complete": "generate a status review plan"
+      },
+      "model_enabled_controls": {
+        "cases": 18,
+        "model_connections": 0,
+        "manual_waits": 5,
+        "blocked": 6,
+        "clarify": 6,
+        "status_plan_only": 1
+      }
+    },
+    "producer": {
+      "scope": "Synthetic Subactor producer inputs, isolated Planfile API. Counts per independent series.",
+      "series": 2,
+      "dry_run": 20,
+      "verify": 15,
+      "generate": 5,
+      "human_mode": 5,
+      "eligible_per_poll": [
+        20,
+        19
+      ],
+      "workers_across_two_polls": 20,
+      "completed_per_poll": [
+        1,
+        0
+      ],
+      "replays": 0,
+      "plan_only_completed": 1,
+      "business_cycles": 0,
+      "open": 19,
+      "manual_waits": 7,
+      "wait_categories": {
+        "status": 2,
+        "cycle": 3,
+        "other": 2
+      },
+      "blocked": 6,
+      "clarify": 6
+    },
+    "terminal_twinerd": {
+      "languages": [
+        "pl",
+        "en"
+      ],
+      "scope": "Per language. Real typed Heyasa terminal, isolated Twinerd desktop, synthetic controller and queue, real Subactor timer started by test.",
+      "negative_controls": 5,
+      "negative_requests": 0,
+      "negative_clicks": 0,
+      "chat_clicks": 2,
+      "scheduler_clicks": 2,
+      "dispatched_per_timer_tick": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "dispatcher_cycles_on_synthetic_data": 2,
+      "rejected_failed_action_receipt": true
+    },
+    "mixed_queue": {
+      "scope": "Three bounded daemon trials, including two orderings and one final-source retest. Counts per trial. Only the Subactor lane ran against the local API and Twinerd Chrome.",
+      "eligible_by_tick": [
+        2,
+        3,
+        2,
+        2,
+        2
+      ],
+      "completed_by_tick": [
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "cumulative_workers": [
+        2,
+        3,
+        3,
+        4,
+        4
+      ],
+      "held": [
+        "cycle awaiting human",
+        "negative command blocked"
+      ],
+      "revision_after_tick": 3,
+      "revision_effect": "One new preview, no new browser events.",
+      "events": [
+        "input",
+        "click"
+      ],
+      "opened_panel": "subactor",
+      "completion_writes": 1,
+      "receipt_mode": "run",
+      "duplicate_deliveries": 0,
+      "unscoped_dispatches": 0,
+      "business_cycles": 0
+    },
+    "tests": {
+      "cotutorial_227_standalone": 755,
+      "cotutorial_220_221_222_223_225_227_joint": 1000,
+      "cotutorial_with_226": 1017,
+      "cotutorial_with_226_and_228": 1043,
+      "heyasa_scoped": 1153,
+      "heyasa_warnings": 5,
+      "heyasa_1251_1256_joint_repeat": 288,
+      "heyasa_manual_receipt_checks": 13,
+      "retry_note": "A concurrency test exceeded its time limit once. It passed alone and the combined suite passed again with the same limit.",
+      "suites_overlap": true
+    },
+    "wellman": {
+      "cotutorial_227": {
+        "errors": 0,
+        "warnings": 2
+      },
+      "heyasa_1256": {
+        "errors": 0,
+        "warnings": 4
+      },
+      "cotutorial_primary_at_2c3dc20": {
+        "distribution_errors": 10,
+        "warnings": 2
+      }
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": false
   }
 }

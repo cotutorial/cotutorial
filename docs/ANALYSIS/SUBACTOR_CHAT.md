@@ -3,7 +3,7 @@
   "schema": "wellmanifest.docs/document/v2",
   "id": "subactor-chat",
   "kind": "analysis",
-  "version": 4,
+  "version": 5,
   "title": "Autonomia Subactora w czacie Heyasy przez CoTutorial i Twinerd",
   "status": "proposed",
   "owner": "cotutorial/cotutorial",
@@ -21,69 +21,72 @@
 # Autonomia Subactora w czacie Heyasy przez CoTutorial i Twinerd
 
 <!-- docs:section summary -->
-## Cel i rezultat
+## Co działa samodzielnie
 
-**Heyasa sama pobrała gotowe zadanie. Cykl z czatu WWW wymagał zgody.**
-W Chrome na pulpicie Twinerd pytanie o stan otworzyło panel Subactora.
-Polecenie cyklu zatrzymało się na przycisku „Wykonaj”. W osobnym teście
-Subactor przekazał obsługę Heyasie. Po zmianie stanu zadania z `waiting_input`
-na gotowe demon wykonał **0, 1, 0** zadań w kolejnych przebiegach.
-Otworzył panel raz. Włączyliśmy tylko badaną część pętli na lokalnej kolejce.
+**Heyasa pobiera gotowe zadania. Pełny cykl Subactora z czatu WWW wciąż
+wymaga zgody.** W Chrome na pulpicie Twinerd pytanie o stan otworzyło
+panel Subactora. Polecenie cyklu zatrzymało się na przycisku „Wykonaj”.
+Samo otwarcie panelu nie potwierdza wykonania cyklu.
+
+**Na hoście Heyasa błędnie zamknęła w Planfile cztery różne zlecenia.**
+W pierwszych czterech przebiegach po restarcie, od 13:07 do 13:22 UTC, każde
+zbadane zlecenie weryfikacji miało `dry_run=true`. CoTutorial zapisał
+`awaiting_human`, a Heyasa potwierdziła sukces. Różnica między zapisanymi
+czasami wynosiła 1,23–2,59 s. Powiązaliśmy każde potwierdzenie z rejestrem
+Heyasy i jednym przebiegiem CoTutorial po treści wejścia, czasie i skrócie
+planu. Nie ustaliliśmy, czy te zlecenia pochodziły z czatu.
 
 <!-- docs:section details -->
 ## Rozpoznawanie poleceń
 
-- Zainstalowany `cotutorial_ask` nie dopasował polskiego cyklu ani obu pytań
-  o stan. Angielski cykl skierował do ogólnej obsługi interfejsu. Lokalny
-  router z zadania 223 w 35 próbach MCP zwrócił 10 planów, 3 blokady i 22 prośby
-  o doprecyzowanie. Wszystkie miały `execution_allowed=false`.
+- W 35 próbach zainstalowany `cotutorial_ask` nie wskazał ani jednego
+  adresu `subactor://`. Lokalny router z zadania 223 zwrócił 10 planów,
+  w tym 9 przekazań do Heyasy, 3 blokady i 22 prośby o doprecyzowanie.
+  Żadna odpowiedź MCP nie zezwalała na wykonanie.
+- Samo dodanie routera pozostawiało wszystkie siedem badanych poleceń
+  na ogólnej ścieżce obsługi zleceń. W połączeniu z zadaniem 227
+  CoTutorial rozpoznał trzy blokady, poprosił raz o doprecyzowanie,
+  dwa razy o udział człowieka i przygotował jeden plan sprawdzenia stanu.
+  W osobnej próbie 18 poleceń z włączonym modelem nie wywołało modelu.
 - W terminalu Heyasy polecenie „Wykonaj jeden cykl Subactor dla PLF-900001”
-  uruchomiło dwa kliknięcia. Po udostępnieniu drugiego zadania harmonogram
-  uruchomił kolejne dwa. Wynik powtórzył się po angielsku. Test uruchomił
-  harmonogram i połączył kolejkę w pamięci z rzeczywistymi kliknięciami
-  Twinerd przez adapter testowy.
-- W trzech próbach z ustawieniem hosta `qwen3.5:4b` CoTutorial odrzucił wynik
-  modelu i wybrał ten sam krok ręczny dla stanu, cyklu i zakazu. Po połączeniu
-  lokalnych zmian 223, 227 i 1256 osiem poleceń zachowało identyczny skrót
-  planu przed przekazaniem i po nim. Żadne nie wymagało połączenia z modelem.
+  uruchomiło dwa kliknięcia. Po dodaniu drugiego zadania harmonogram
+  uruchomił kolejne dwa bez nowej wiadomości. Wynik powtórzył się po
+  angielsku. W obu próbach pięć zakazów lub niejasnych poleceń dało zero
+  żądań i kliknięć. Test uruchomił harmonogram Subactora i użył kontrolera
+  testowego z kolejką w pamięci. Twinerd wykonywał rzeczywiste kliknięcia.
 
 <!-- docs:section validation -->
-## Weryfikacja
+## Weryfikacja wykonania
 
-Planfile dodawał `status=pending` do kroku w kopii wykonawczej. Sprawdziliśmy
-te same 12 zleceń z hosta bez ich uruchamiania. Wcześniejsza wersja 1256
-odrzuciła wszystkie, a poprawiona rozpoznała 12/12.
+Demon Heyasy w odizolowanym teście obsługiwał tylko kolejkę Subactora.
+Gdy zadanie wyszło ze stanu `waiting_input`, otworzył panel raz.
+W trzech seriach liczba zakończeń w pięciu przebiegach wyniosła **0, 1, 0,
+0, 0**. Zmiana opisu oczekującego cyklu wywołała jeden dodatkowy podgląd
+bez kolejnego kliknięcia. Zakaz pozostał zablokowany.
 
-Subactor przygotował dziewięć fikcyjnych zleceń `dry_run` dla lokalnego API
-Planfile. Po dwóch odczytach liczba uruchomień procesu spadła z 16 do 9.
-Zakończyło się wyłącznie przygotowanie planu sprawdzenia stanu. Dwa pytania
-o stan, dwa cykle i zadanie ogólne czekały na człowieka. Trzy zakazy
-pozostały zablokowane. Powtórzenie testu dało ten sam wynik.
+W dwóch osobnych seriach Subactor utworzył po 20 fikcyjnych zleceń
+`dry_run` dla lokalnego API Planfile. Zakończyło się wyłącznie przygotowanie
+planu. Siedem zleceń czekało na człowieka, sześć wymagało doprecyzowania,
+sześć pozostało zablokowanych. Drugi odczyt niczego nie powtórzył.
 
-Wcześniej Heyasa kopiowała oczekiwaną wartość do `actual`. W czterech
-z sześciu prób zapis sukcesu był sprzeczny z obserwacją w Chrome.
-Po poprawce Heyasa odrzuciła sześć nieweryfikowalnych zleceń przed wykonaniem.
-Cztery odrębne testy `tutorial/verify` sprawdziły przebieg kroków.
+Lokalna Heyasa z zadania 1256 odrzuciła trzy zachowane odpowiedzi procesu
+z hosta. Dla wszystkich czterech zleceń sprawdziliśmy też pary sztucznych
+odpowiedzi różniących się wyłącznie stanem. Tylko `completed` potwierdzał
+podgląd. Nie zmienialiśmy kolejki hosta.
 
-| Próba | Zdarzenia w Chrome | Wynik w Planfile |
-| --- | --- | --- |
-| Wysłanie tekstu | Wpis i kliknięcie, widoczny panel | Potwierdzono wykonanie kroków |
-| Podgląd | Brak | Potwierdzono symulację |
-| Brak pola | Brak | Otwarte |
-| Zgoda człowieka | Brak | Otwarte |
-
-[Wyniki i rewizje](../benchmarks/subactor_chat.json) obejmują 972 testy
-CoTutorial, 216 Twinerd, 1140 Heyasy i osobną próbę 275 testów obu zmian
-Heyasy. Zestawy częściowo się pokrywają. Dodatkowy test wykrył wcześniejsze
-przekroczenie limitu wierszy w `hud_window.py`.
+[Wyniki i rewizje](../benchmarks/subactor_chat.json) obejmują 1043 testy
+CoTutorial, 216 Twinerd, 1153 Heyasy i 288 testów połączonych zmian Heyasy.
+Zestawy częściowo się pokrywają.
 
 <!-- docs:section risks -->
 ## Ograniczenia i następny krok
 
-- Na hoście o 12:35 UTC Heyasa zakwalifikowała 15 zadań i wykonała zero.
-  Dziewięć z 12 zadań CoTutorial miało nierozstrzygnięte wykonanie,
-  a trzy zakończyły się błędem procesu. O 12:37 UTC kontroler zgłaszał
-  `execute_ready=false`. Zmiany pozostają lokalne.
-- UriBus może oznaczyć nieudane wpisywanie jako `degraded`. Heyasa zatrzymuje
-  wtedy kolejny krok. Sprawdzaj tekst u odbiorcy. Poprawnych było 12/20
-  prób przy układzie US i 20/20 przy PL.
+- O 13:20 UTC kontroler zgłaszał `observe_ready=true` i `execute_ready=false`.
+  Zmiany pozostają lokalne. Przed ponowieniem sprawdź stan czterech
+  zamkniętych zleceń u odbiorcy i uzgodnij go z Planfile.
+- W osobnej próbie terminala Heyasy 8 z 26 poleceń wywołało odczyt
+  zmienionego identyfikatora z testowej kolejki mimo decyzji `clarify`
+  w CoTutorial. Przykładowo `PŁF-009001` zmienił się w `PLF-009001`.
+  Sprawdzaj identyfikator przed normalizacją tekstu.
+- UriBus może oznaczyć nieudane wpisywanie jako `degraded`. Sprawdzaj tekst
+  u odbiorcy. Poprawnych było 12/20 prób przy układzie US i 20/20 przy PL.

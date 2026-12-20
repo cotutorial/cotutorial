@@ -51,6 +51,20 @@ one plan-only completion and eight open requests. All ten browser cases
 and three daemon polls were repeated on the updated local sources. The
 model probe used simulated input and anonymous loopback inference only.
 
+The user requested continued testing with Twinerd. The extended analysis
+matches four separate completed Planfile orders to the corresponding
+Heyasa receipts and four saved CoTutorial runs awaiting human action.
+The host was read only. Three captured worker responses failed the local
+verification check. In four offline control pairs the verifier accepted
+only the completed preview. It rejected each otherwise identical wait.
+
+The final local retest covered typed Polish and English commands,
+five scheduled polls with a mixed queue, two sets of twenty synthetic
+producer orders and four combinations of planner and tutorial sources.
+It distinguishes isolated browser actions and test controller actions
+from the host's ability to execute. The earlier raw CLI lookup discrepancy
+remains with Heyasa ticket-1251. No live order was dispatched or modified.
+
 ## Tracking boundary
 
 This directory contains the minimal reviewed intent. Optional participant prose

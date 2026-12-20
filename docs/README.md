@@ -2,7 +2,7 @@
 
 - [Overview](../README.md)
 
-- [Autonomia Subactora w czacie Heyasy przez CoTutorial i Twinerd](ANALYSIS/SUBACTOR_CHAT.md) — rozpoznawanie poleceń, zlecenia Planfile, próby w przeglądarce oraz [wyniki pomiarów](benchmarks/subactor_chat.json).
+- [Autonomia Subactora w czacie Heyasy przez CoTutorial i Twinerd](ANALYSIS/SUBACTOR_CHAT.md) — rozpoznawanie poleceń, praca w tle, błędne zamknięcia w Planfile oraz [wyniki pomiarów](benchmarks/subactor_chat.json).
 
 - [OPERATIONS.md](OPERATIONS.md) — what a green step proves: probes, allowlists, executors, receipts, the observed output of a run, and moving an env file's secrets into Lockerless
 
