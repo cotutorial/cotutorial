@@ -226,6 +226,7 @@ class QueueStore:
                         priority INTEGER NOT NULL DEFAULT 50,
                         paused INTEGER NOT NULL DEFAULT 0,
                         last_scheduled_at REAL NOT NULL DEFAULT 0.0,
+                        schedule_seq INTEGER NOT NULL DEFAULT 0,
                         created_at REAL NOT NULL,
                         metadata_json TEXT NOT NULL DEFAULT '{}'
                     );
@@ -263,6 +264,9 @@ class QueueStore:
                         ON tasks(status, lease_expires_at);
                     """
                 )
+                q_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(queues)").fetchall()}
+                if "schedule_seq" not in q_cols:
+                    conn.execute("ALTER TABLE queues ADD COLUMN schedule_seq INTEGER NOT NULL DEFAULT 0")
             finally:
                 conn.close()
 
@@ -482,7 +486,7 @@ class QueueStore:
                                 AND t.status = 'pending'
                                 AND t.next_run_at <= ?
                           )
-                        ORDER BY q.last_scheduled_at ASC, q.priority ASC, q.name ASC
+                        ORDER BY q.schedule_seq ASC, q.last_scheduled_at ASC, q.priority ASC, q.name ASC
                         LIMIT 1
                     """
                     q_row = conn.execute(q_sql, (*filter_queues, ts)).fetchone()
@@ -498,7 +502,7 @@ class QueueStore:
                                 AND t.status = 'pending'
                                 AND t.next_run_at <= ?
                           )
-                        ORDER BY q.last_scheduled_at ASC, q.priority ASC, q.name ASC
+                        ORDER BY q.schedule_seq ASC, q.last_scheduled_at ASC, q.priority ASC, q.name ASC
                         LIMIT 1
                         """,
                         (ts,),
@@ -522,9 +526,11 @@ class QueueStore:
                     conn.execute("COMMIT")
                     return None
 
+                next_seq_row = conn.execute("SELECT COALESCE(MAX(schedule_seq), 0) + 1 AS next_seq FROM queues").fetchone()
+                next_seq = int(next_seq_row["next_seq"]) if next_seq_row is not None else 1
                 conn.execute(
-                    "UPDATE queues SET last_scheduled_at = ? WHERE name = ?",
-                    (ts, chosen_queue),
+                    "UPDATE queues SET schedule_seq = ?, last_scheduled_at = ? WHERE name = ?",
+                    (next_seq, ts, chosen_queue),
                 )
                 conn.execute(
                     """
@@ -679,6 +685,56 @@ class QueueStore:
             finally:
                 conn.close()
 
+    def prune_completed(
+        self,
+        *,
+        older_than_seconds: float = 86400.0,
+        max_keep: int = 10000,
+        now: Optional[float] = None,
+        checkpoint_wal: bool = True,
+    ) -> Dict[str, int]:
+        """Prune old done/cancelled tasks and checkpoint WAL so unbounded loops stay disk-bounded."""
+        ts = float(now if now is not None else time.time())
+        cutoff = ts - max(0.0, float(older_than_seconds))
+        deleted = 0
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                cur_age = conn.execute(
+                    """
+                    DELETE FROM tasks
+                    WHERE status IN ('done', 'cancelled')
+                      AND completed_at IS NOT NULL
+                      AND completed_at <= ?
+                    """,
+                    (cutoff,),
+                )
+                deleted += int(cur_age.rowcount)
+                if max_keep >= 0:
+                    cur_cap = conn.execute(
+                        """
+                        DELETE FROM tasks
+                        WHERE task_id IN (
+                            SELECT task_id FROM tasks
+                            WHERE status IN ('done', 'cancelled')
+                            ORDER BY COALESCE(completed_at, updated_at) DESC
+                            LIMIT -1 OFFSET ?
+                        )
+                        """,
+                        (int(max_keep),),
+                    )
+                    deleted += int(cur_cap.rowcount)
+                conn.execute("COMMIT")
+                if checkpoint_wal:
+                    conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+        return {"deleted": deleted}
+
     def get_task(self, task_id: str) -> Optional[QueueTask]:
         with self._lock:
             conn = self._connect()
@@ -802,13 +858,16 @@ def ingest_planfile_payload(
                                     copy["project"] = proj_name
                                 candidates.append(copy)
 
+    top_repo = str(data.get("repository") or data.get("project") or "").strip() if isinstance(data, dict) else ""
     for idx, item in enumerate(candidates):
         ticket_id = str(item.get("ticket_id") or item.get("id") or item.get("ticket") or "").strip()
-        title = str(item.get("title") or ticket_id or f"planfile-item-{idx + 1}").strip()
+        title = str(item.get("title") or item.get("name") or ticket_id or f"planfile-item-{idx + 1}").strip()
         project = str(
-            item.get("project")
+            item.get("repository")
+            or item.get("project")
             or item.get("repo")
             or item.get("target_repo")
+            or top_repo
             or item.get("queue")
             or ""
         ).strip()
@@ -835,7 +894,12 @@ def ingest_planfile_payload(
 
         prio_raw = item.get("priority", 50)
         if isinstance(prio_raw, str):
-            prio_map = {"p0": 10, "critical": 10, "p1": 25, "high": 25, "p2": 50, "medium": 50, "p3": 75, "low": 75}
+            prio_map = {
+                "p0": 10, "critical": 10,
+                "p1": 25, "high": 25,
+                "p2": 50, "medium": 50, "normal": 50,
+                "p3": 75, "low": 75,
+            }
             prio = prio_map.get(prio_raw.strip().lower(), 50)
         else:
             try:
@@ -1227,6 +1291,18 @@ class ContinuousQueueRunner:
             return None
 
         self.counters["claimed"] += 1
+        hb_stop = threading.Event()
+        hb_interval = max(0.2, min(30.0, self.lease_seconds / 3.0))
+
+        def _heartbeat_loop() -> None:
+            while not hb_stop.wait(hb_interval):
+                try:
+                    self.store.heartbeat(task.task_id, self.worker_id, lease_seconds=self.lease_seconds)
+                except Exception:
+                    pass
+
+        hb_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+        hb_thread.start()
         try:
             result = self.executor(task)
             if not isinstance(result, TaskExecutionResult):
@@ -1249,6 +1325,9 @@ class ContinuousQueueRunner:
                 error_class=err_cls,
                 receipt={"exception": type(exc).__name__, "message": str(exc)},
             )
+        finally:
+            hb_stop.set()
+            hb_thread.join(timeout=1.0)
 
         if result.status == "done":
             updated = self.store.complete_task(task.task_id, status="done", receipt=result.receipt)

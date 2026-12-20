@@ -305,3 +305,77 @@ def test_queue_control_tutorial_schema_and_cli_roundtrip(tmp_path: Path, capsys:
     assert queue_cli_main(["--db", str(db_file), "--json", "schema"]) == 0
     out_schema = json.loads(capsys.readouterr().out)
     assert out_schema["id"] == "cotutorial-unbounded-multi-queue-control"
+
+
+def test_real_planfile_v1_schema_mapping_and_clock_immune_round_robin(tmp_path: Path) -> None:
+    """Verify exact planfile.executable-queue/v1 fields (name, repository, normal) and clock-jump-proof fairness."""
+    store = QueueStore(tmp_path / "real_pf.sqlite3")
+    real_payload = {
+        "schema": "planfile.executable-queue/v1",
+        "repository": "cotutorial/cotutorial",
+        "candidates": [
+            {
+                "id": "PLF-36521",
+                "name": "Run live staging E2E verification",
+                "priority": "high",
+                "queue": "default",
+                "repository": "cotutorial/cotutorial",
+            },
+            {
+                "id": "GITHUB-273",
+                "name": "Isolate Twinerd noVNC test",
+                "priority": "normal",
+                "queue": "default",
+                "repository": "cotutorial/cotutorial",
+            },
+        ],
+    }
+    res = ingest_planfile_payload(store, real_payload)
+    assert res["enqueued"] == 2
+    assert res["queues_touched"] == ["planfile:cotutorial/cotutorial"]
+    tasks = store.list_tasks(queue_name="planfile:cotutorial/cotutorial")
+    assert tasks[0].title == "PLF-36521: Run live staging E2E verification"
+    assert tasks[0].priority == 25
+    assert tasks[1].title == "GITHUB-273: Isolate Twinerd noVNC test"
+    assert tasks[1].priority == 50
+
+    # Clock-jump-proof fair round-robin: even with identical `now=500.0`, schedule_seq rotates queues cleanly
+    store.enqueue("q:alpha", title="a1", kind="noop")
+    store.enqueue("q:alpha", title="a2", kind="noop")
+    store.enqueue("q:beta", title="b1", kind="noop")
+    c1 = store.claim_next(worker_id="w", queue_names=["q:alpha", "q:beta"], now=500.0)
+    c2 = store.claim_next(worker_id="w", queue_names=["q:alpha", "q:beta"], now=500.0)
+    assert c1 is not None and c2 is not None
+    assert {c1.queue_name, c2.queue_name} == {"q:alpha", "q:beta"}
+
+
+def test_long_running_task_auto_heartbeat_and_prune_completed(tmp_path: Path) -> None:
+    """Verify automatic lease heartbeat keeps long tasks alive and prune_completed bounds disk growth."""
+    store = QueueStore(tmp_path / "hb.sqlite3")
+    t_long, _ = store.enqueue("q:long", title="slow job", kind="custom")
+
+    observed_expiries: List[float] = []
+
+    def slow_executor(task: QueueTask) -> TaskExecutionResult:
+        first = store.get_task(task.task_id)
+        assert first is not None and first.lease_expires_at is not None
+        observed_expiries.append(first.lease_expires_at)
+        time.sleep(0.65)
+        second = store.get_task(task.task_id)
+        assert second is not None and second.lease_expires_at is not None
+        observed_expiries.append(second.lease_expires_at)
+        return TaskExecutionResult(status="done", summary="finished slow job")
+
+    runner = ContinuousQueueRunner(store, executor=slow_executor, lease_seconds=1.0)
+    res = runner.drain()
+    assert res["counters"]["done"] == 1
+    assert observed_expiries[1] > observed_expiries[0]
+
+    # Add 10 completed tasks and prune down to max_keep=3
+    for i in range(10):
+        t, _ = store.enqueue("q:hist", title=f"hist-{i}", kind="noop")
+        store.complete_task(t.task_id, status="done")
+    pruned = store.prune_completed(older_than_seconds=999999.0, max_keep=3)
+    assert pruned["deleted"] == 8  # 11 total done -> 3 kept
+    assert store.summary()["totals"]["done"] == 3
+

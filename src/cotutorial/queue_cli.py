@@ -79,6 +79,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("recover", help="Reclaim expired worker leases")
 
+    p_prune = sub.add_parser("prune", help="Prune old completed/cancelled tasks and checkpoint SQLite WAL")
+    p_prune.add_argument("--older-than-seconds", type=float, default=86400.0, help="Delete done/cancelled tasks older than N seconds")
+    p_prune.add_argument("--max-keep", type=int, default=10000, help="Maximum recent done/cancelled tasks to retain")
+
     p_schema = sub.add_parser("schema", help="Export Co-Tutorial control schema for continuous multi-queue management")
     p_schema.add_argument("--inbox-dir", default="", help="Optional inbox directory to embed in schema")
     p_schema.add_argument("--no-fleet", action="store_true", help="Single-project schema instead of fleet")
@@ -226,6 +230,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.command == "recover":
         count = store.reclaim_expired_leases()
         _print_json({"reclaimed": count}) if args.json else print(f"reclaimed={count}")
+        return 0
+
+    if args.command == "prune":
+        res = store.prune_completed(older_than_seconds=args.older_than_seconds, max_keep=args.max_keep)
+        _print_json(res) if args.json else print(f"pruned={res['deleted']}")
         return 0
 
     if args.command == "schema":
