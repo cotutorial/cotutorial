@@ -13,6 +13,7 @@ from cotutorial.oqllm_bridge import get_template, select_best_template
 from cotutorial.ops_bridge import render_tutorial_vars
 from cotutorial.plesk_panel import (
     PleskClient,
+    PleskPanelCdpSession,
     PleskPanelError,
     _parse_web_server_settings_html,
     ensure_subdomain,
@@ -45,8 +46,8 @@ class FakePleskClient(PleskClient):
             '"additionalNginx":{"additionalNginxSettings":"location = / { return 302 /local/; }"}}'
         )
 
-    def request_json(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None):
-        self.calls.append((method, path, payload))
+    def request_json(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None, *, timeout: Optional[float] = None):
+        self.calls.append((method, path, payload, timeout))
         if method == "GET" and path.startswith("/domains?name="):
             name = path.split("=", 1)[1].lower()
             dom = self.domains.get(name)
@@ -134,7 +135,7 @@ def test_ensure_subdomain_dry_run_and_apply_idempotent() -> None:
         )
         assert dry["applied"] is False
         assert dry["subdomain"] == "app.example.com"
-        assert not any(m == "POST" for m, _, _ in client.calls)
+        assert not any(m == "POST" for m, _, _, _ in client.calls)
 
         applied = ensure_subdomain(
             client,
@@ -247,3 +248,46 @@ def test_new_plesk_panel_templates_render_and_validate() -> None:
     chosen, score = select_best_template("utwórz subdomenę w panelu plesk i wygeneruj certyfikat letsencrypt")
     assert chosen["id"] == "plesk-subdomain-letsencrypt"
     assert score > 0
+
+
+def test_nginx_readback_normalization_and_stage_exec_timeout() -> None:
+    client = FakePleskClient()
+    spaces_input = "location ^~ /local/ {\n    autoindex off;\n    try_files $uri =404;\n}\n"
+    tabs_saved = "location ^~ /local/ {\n\tautoindex off;\n\ttry_files $uri =404;\n}"
+    client.settings_html = json.dumps(
+        {
+            "nginx": {"nginxProxyMode": "true", "nginxServeStatic": "false"},
+            "additionalNginx": {"additionalNginxSettings": tabs_saved},
+        }
+    )
+
+    parsed = _parse_web_server_settings_html(client.settings_html)
+    assert parsed["additionalNginxSettingsSha256"] != ""
+    assert parsed["additionalNginxSettingsNormalizedSha256"] != parsed["additionalNginxSettingsSha256"]
+
+    inspection = manage_nginx_directives(client, domain="example.com", directives_text=spaces_input, apply=False)
+    assert inspection["normalized_matches"] is True
+
+    cdp = PleskPanelCdpSession(cdp_port=9223)
+    with patch.object(cdp, "_with_authenticated_tab", return_value={"submitted": True}):
+        applied = cdp.apply_nginx_directives(client, 100, spaces_input)
+        assert applied["ok"] is True
+        assert applied["readback"]["additionalNginxSettingsNormalizedSha256"] == applied["readback"]["expectedNormalizedSha256"]
+
+        with pytest.raises(PleskPanelError) as exc_info:
+            cdp.apply_nginx_directives(client, 100, "location = / { return 404; }\n")
+        assert exc_info.value.code == "PLS-NGINX-VERIFY"
+
+    client.calls.clear()
+    stage_and_activate_zip(
+        client,
+        domain="example.com",
+        release_id="0.17.0-dev.4",
+        zip_url="https://example.com/release.zip",
+        zip_sha256="a" * 64,
+        docroot_subpath="app/httpdocs",
+        apply=True,
+    )
+    exec_calls = [c for c in client.calls if c[0] == "POST" and c[1].endswith("/exec")]
+    assert len(exec_calls) == 1
+    assert exec_calls[0][3] is not None and exec_calls[0][3] >= 180.0

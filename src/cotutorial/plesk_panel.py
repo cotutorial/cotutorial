@@ -146,6 +146,16 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def _normalize_nginx_directives(text: str) -> str:
+    """Canonicalize whitespace so Plesk's space-to-tab & trailing-newline normalization matches."""
+    lines = [(line.lstrip(" \t").rstrip(" \t")) for line in (text or "").replace("\r\n", "\n").splitlines()]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
 def _extract_json_after_key(html: str, key: str) -> Optional[Dict[str, Any]]:
     """Decode a JSON object immediately following `"<key>":` in HTML/JS props."""
     decoder = json.JSONDecoder()
@@ -175,6 +185,7 @@ def _parse_web_server_settings_html(html: str) -> Dict[str, Any]:
         "nginxServeStatic": None,
         "additionalNginxSettings": "",
         "additionalNginxSettingsSha256": _sha256_text(""),
+        "additionalNginxSettingsNormalizedSha256": _sha256_text(""),
         "additionalNginxSettingsBytes": 0,
     }
     nginx_obj = _extract_json_after_key(html, "nginx")
@@ -188,6 +199,7 @@ def _parse_web_server_settings_html(html: str) -> Dict[str, Any]:
         directives = str(add_obj.get("additionalNginxSettings") or "")
         out["additionalNginxSettings"] = directives
         out["additionalNginxSettingsSha256"] = _sha256_text(directives)
+        out["additionalNginxSettingsNormalizedSha256"] = _sha256_text(_normalize_nginx_directives(directives))
         out["additionalNginxSettingsBytes"] = len(directives.encode("utf-8"))
     else:
         m_add = re.search(r'"additionalNginxSettings":"((?:\\.|[^"\\])*)"', html)
@@ -196,6 +208,7 @@ def _parse_web_server_settings_html(html: str) -> Dict[str, Any]:
                 directives = json.loads('"' + m_add.group(1) + '"')
                 out["additionalNginxSettings"] = directives
                 out["additionalNginxSettingsSha256"] = _sha256_text(directives)
+                out["additionalNginxSettingsNormalizedSha256"] = _sha256_text(_normalize_nginx_directives(directives))
                 out["additionalNginxSettingsBytes"] = len(directives.encode("utf-8"))
             except ValueError:
                 pass
@@ -227,7 +240,14 @@ class PleskClient:
             )
         self._api_key = key.strip()
 
-    def request_json(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        payload: Optional[Dict[str, Any]] = None,
+        *,
+        timeout: Optional[float] = None,
+    ) -> Tuple[int, Any]:
         url = self.api_base + (path if path.startswith("/") else "/" + path)
         headers = {"X-API-Key": self._api_key, "Accept": "application/json"}
         body: Optional[bytes] = None
@@ -235,8 +255,9 @@ class PleskClient:
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
+        effective_timeout = self.timeout if timeout is None else float(timeout)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return resp.status, json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
@@ -382,8 +403,9 @@ class PleskPanelCdpSession:
                 pass
 
     def apply_nginx_directives(self, client: PleskClient, domain_id: int, directives_text: str) -> Dict[str, Any]:
-        """Set Additional nginx directives in Plesk Panel UI and confirm readback SHA-256."""
-        expected_sha = _sha256_text(directives_text)
+        """Set Additional nginx directives in Plesk Panel UI and confirm normalized readback SHA-256."""
+        expected_raw_sha = _sha256_text(directives_text)
+        expected_norm_sha = _sha256_text(_normalize_nginx_directives(directives_text))
 
         def _action(rpc: Callable[[str, Optional[Dict[str, Any]]], Dict[str, Any]], base_url: str) -> Dict[str, Any]:
             def eval_js(expr: str) -> Any:
@@ -456,9 +478,10 @@ class PleskPanelCdpSession:
 
         cdp_meta = self._with_authenticated_tab(client, _action)
         readback = client.read_web_server_settings(domain_id)
-        if readback.get("additionalNginxSettingsSha256") != expected_sha:
+        actual_norm_sha = readback.get("additionalNginxSettingsNormalizedSha256")
+        if actual_norm_sha != expected_norm_sha:
             raise PleskPanelError(
-                f"Nginx directives readback SHA-256 mismatch: expected {expected_sha}, got {readback.get('additionalNginxSettingsSha256')}",
+                f"Nginx directives readback SHA-256 mismatch: expected normalized {expected_norm_sha}, got {actual_norm_sha} (raw {readback.get('additionalNginxSettingsSha256')})",
                 code="PLS-NGINX-VERIFY",
             )
         return {
@@ -470,6 +493,9 @@ class PleskPanelCdpSession:
                 "nginxProxyMode": readback.get("nginxProxyMode"),
                 "nginxServeStatic": readback.get("nginxServeStatic"),
                 "additionalNginxSettingsSha256": readback.get("additionalNginxSettingsSha256"),
+                "additionalNginxSettingsNormalizedSha256": actual_norm_sha,
+                "expectedRawSha256": expected_raw_sha,
+                "expectedNormalizedSha256": expected_norm_sha,
                 "additionalNginxSettingsBytes": readback.get("additionalNginxSettingsBytes"),
             },
         }
@@ -856,11 +882,15 @@ def manage_nginx_directives(
             "nginxProxyMode": current.get("nginxProxyMode"),
             "nginxServeStatic": current.get("nginxServeStatic"),
             "additionalNginxSettingsSha256": current.get("additionalNginxSettingsSha256"),
+            "additionalNginxSettingsNormalizedSha256": current.get("additionalNginxSettingsNormalizedSha256"),
             "additionalNginxSettingsBytes": current.get("additionalNginxSettingsBytes", 0),
         },
     }
     if directives_text is not None:
+        desired_norm = _sha256_text(_normalize_nginx_directives(directives_text))
         summary["desired_sha256"] = _sha256_text(directives_text)
+        summary["desired_normalized_sha256"] = desired_norm
+        summary["normalized_matches"] = current.get("additionalNginxSettingsNormalizedSha256") == desired_norm
         summary["desired_bytes"] = len(directives_text.encode("utf-8"))
     if not apply:
         return redact_plesk_output(summary)
@@ -939,6 +969,7 @@ def stage_and_activate_zip(
         "POST",
         f"/domains/{dom_id}/exec",
         {"command": ["bash", "-lc", script], "fail_on_error": True},
+        timeout=max(client.timeout, 180.0),
     )
     result["stage_exec"] = {
         "code": exec_res.get("code"),
