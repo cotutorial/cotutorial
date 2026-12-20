@@ -44,6 +44,13 @@ panel opening, an explicit preview, a missing input and a required human
 decision. Only the first two verification orders completed. The daemon
 consumed one newly eligible order in three passes without repeating it.
 
+The continued investigation compared twelve dry records on the same
+read-only snapshot. An isolated Planfile API received nine synthetic
+orders built by the Subactor producer. Two independent runs reproduced
+one plan-only completion and eight open requests. All ten browser cases
+and three daemon polls were repeated on the updated local sources. The
+model probe used simulated input and anonymous loopback inference only.
+
 ## Tracking boundary
 
 This directory contains the minimal reviewed intent. Optional participant prose

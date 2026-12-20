@@ -427,5 +427,143 @@
     ],
     "explicit_queue_failover": "planfile_source_changed",
     "action_count_on_other_source": 0
+  },
+  "continuation": {
+    "baseline_report": "fefdc69e610dc0194303db8e95310d6611796077",
+    "sources": {
+      "cotutorial-model-baseline": "87786170dde3a246fcac7ada1875197ad9e4a822",
+      "cotutorial-227": "18799b375f1d5e79c271ea30f35d43c8b74fe670",
+      "heyasa-1256": "84cd8dfa1bd8484d2e0a12967355afd999d7797e",
+      "app-heyasa-com": "136cfa9ea927bdca8d53a24cbbdff4e9e9d6e528"
+    },
+    "composition": "Local worktrees imported together in isolated processes. The positive review uses the planner from ticket 223. Original source revisions above apply unless overridden.",
+    "tests": {
+      "cotutorial_227_standalone": 727,
+      "cotutorial_220_221_222_223_225_227_joint": 972,
+      "heyasa_scoped": 1140,
+      "heyasa_warnings": 5,
+      "heyasa_1251_1256_joint": 275,
+      "suites_overlap": true
+    },
+    "read_only_binding": {
+      "observed_at": "2026-12-20T12:03:45Z",
+      "same_dry_orders": 12,
+      "generate": 3,
+      "verify": 9,
+      "runtime_added": {
+        "status": "pending"
+      },
+      "prior_accepted": 0,
+      "now_accepted": 12,
+      "dispatched": 0
+    },
+    "synthetic_producer": {
+      "source": "Subactor cotutorialHeyasaDelegationPayload, synthetic inputs and local Planfile API",
+      "generate": 2,
+      "verify": 7,
+      "dry_run": 9,
+      "human_mode": 3,
+      "before_source_forwarding": {
+        "clarifications": 5,
+        "plans_marked_done": 2,
+        "included_refusal": true
+      },
+      "matching_scoped_plan_hashes": 8,
+      "manual_gate_checks": 16,
+      "executable_steps_in_controls": 0,
+      "unchanged_queue_polls": 2,
+      "processes_before_wait_change": 16,
+      "processes_after_wait_change": 9,
+      "completed_per_poll": [
+        1,
+        0
+      ],
+      "status_plan_generated": 1,
+      "completion_mode": "plan",
+      "open": {
+        "subactor_status": 2,
+        "subactor_cycle": 2,
+        "blocked": 3,
+        "manual": 1
+      },
+      "business_cycles_executed": 0,
+      "independent_repeats": 2
+    },
+    "model_enabled": {
+      "model": "qwen3.5:4b",
+      "scope": "Isolated dry requests, anonymous loopback inference only",
+      "baseline": {
+        "inputs": [
+          "status-pl",
+          "cycle-en",
+          "no-pl"
+        ],
+        "connections": 3,
+        "invalid_model_responses": 3,
+        "same_generic_manual_step": 3
+      },
+      "combined": {
+        "inputs": 8,
+        "connections": 0,
+        "explicit_reviews": 4,
+        "blocked": 3,
+        "plan_generated": 1,
+        "model_claims": 0,
+        "outage_claims": 0
+      }
+    },
+    "browser_retest": {
+      "cases": 10,
+      "matches_prior_guarded_results": true,
+      "unsupported_orders_refused": 6,
+      "posts": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "events": [
+        [
+          "input",
+          "click"
+        ],
+        [],
+        [],
+        []
+      ],
+      "verification_order_sequence": [
+        "verified_steps",
+        "preview_only",
+        "failed_input",
+        "human_gate"
+      ],
+      "daemon_executions": [
+        0,
+        1,
+        0
+      ],
+      "daemon_posts": 1,
+      "duplicate_deliveries": 0
+    },
+    "host_read_only": {
+      "observed_at": "2026-12-20T12:35:30Z",
+      "eligible": 15,
+      "executed": 0,
+      "completed": 0,
+      "cotutorial_count": 12,
+      "cotutorial_reasons": {
+        "uri_effect_unverified": 3,
+        "uri_execution_unresolved": 9
+      },
+      "cotutorial_errors": {
+        "cotutorial_subprocess_failed": 3
+      },
+      "controller_observed_at": "2026-12-20T12:37:52.393Z",
+      "observe_ready": true,
+      "execute_ready": false,
+      "bounded_autonomy_ready": false
+    },
+    "deployed": false,
+    "live_orders_mutated_by_test": false
   }
 }

@@ -3,7 +3,7 @@
   "schema": "wellmanifest.docs/document/v2",
   "id": "subactor-chat",
   "kind": "analysis",
-  "version": 3,
+  "version": 4,
   "title": "Autonomia Subactora w czacie Heyasy przez CoTutorial i Twinerd",
   "status": "proposed",
   "owner": "cotutorial/cotutorial",
@@ -23,15 +23,15 @@
 <!-- docs:section summary -->
 ## Cel i rezultat
 
-**Heyasa sama pobrała nowe zadanie. Pełnego wykonania z czatu WWW nie potwierdziliśmy.**
-W przeglądarce polecenie sprawdzenia stanu otworzyło panel, a cykl czekał na zgodę. Planfile zapisał sukces sprzeczny
-z obserwacją w czterech z sześciu prób granicznych. Po lokalnej poprawce
-Heyasa odmówiła wszystkich sześciu zleceń przed wykonaniem, ponieważ nie
-umiała potwierdzić żądanych skutków. Sprawdziliśmy też cztery zadania
-z obsługiwanym warunkiem weryfikacji.
+**Heyasa sama pobrała gotowe zadanie. Cykl z czatu WWW wymagał zgody.**
+W Chrome na pulpicie Twinerd pytanie o stan otworzyło panel Subactora.
+Polecenie cyklu zatrzymało się na przycisku „Wykonaj”. W osobnym teście
+Subactor przekazał obsługę Heyasie. Po zmianie stanu zadania z `waiting_input`
+na gotowe demon wykonał **0, 1, 0** zadań w kolejnych przebiegach.
+Otworzył panel raz. Włączyliśmy tylko badaną część pętli na lokalnej kolejce.
 
 <!-- docs:section details -->
-## Zakres i rozwiązanie
+## Rozpoznawanie poleceń
 
 - Zainstalowany `cotutorial_ask` nie dopasował polskiego cyklu ani obu pytań
   o stan. Angielski cykl skierował do ogólnej obsługi interfejsu. Lokalny
@@ -42,50 +42,48 @@ z obsługiwanym warunkiem weryfikacji.
   uruchomił kolejne dwa. Wynik powtórzył się po angielsku. Test uruchomił
   harmonogram i połączył kolejkę w pamięci z rzeczywistymi kliknięciami
   Twinerd przez adapter testowy.
-- W osobnej próbie Subactor zostawił zadanie Heyasie
-  (`external_executor_pending`). Po zmianie z `waiting_input` na gotowe
-  pętla Heyasy odnotowała **0, 1, 0** wykonań w kolejnych przebiegach. Panel otworzył się raz.
-  Pracowała wyłącznie badana część pętli.
+- W trzech próbach z ustawieniem hosta `qwen3.5:4b` CoTutorial odrzucił wynik
+  modelu i wybrał ten sam krok ręczny dla stanu, cyklu i zakazu. Po połączeniu
+  lokalnych zmian 223, 227 i 1256 osiem poleceń zachowało identyczny skrót
+  planu przed przekazaniem i po nim. Żadne nie wymagało połączenia z modelem.
 
 <!-- docs:section validation -->
 ## Weryfikacja
 
-Każde zadanie miało własny lokalny magazyn Planfile. Porównaliśmy zdarzenia
-Chrome na pulpicie Twinerd z zapisem na dysku i odczytem API.
-Przed poprawką `proc://cotutorial/scenario/run/v1` dało sześć wpisów
-`done`. Drugi przebieg pominął wszystkie zadania.
+Planfile dodawał `status=pending` do kroku w kopii wykonawczej. Sprawdziliśmy
+te same 12 zleceń z hosta bez ich uruchamiania. Wcześniejsza wersja 1256
+odrzuciła wszystkie, a poprawiona rozpoznała 12/12.
 
-| Próba | Potwierdzenie | Obserwacja przed poprawką | Zgodność |
-| --- | --- | --- | --- |
-| Stan autonomii | Otwarty panel | Widoczny panel Subactor | Tak |
-| Jeden cykl | Wykonano jeden | Czeka na „Wykonaj” | Nie |
-| Zakaz cyklu | Zero cykli | Propozycja otwarcia panelu | Tak |
-| `dry_run` | Wysłano tekst | Brak wpisu i kliknięcia | Nie |
-| Brak pola | Wysłano tekst | Błąd wpisu, potem kliknięcie | Nie |
-| Zgoda człowieka | Udzielona | `awaiting_human` | Nie |
+Subactor przygotował dziewięć fikcyjnych zleceń `dry_run` dla lokalnego API
+Planfile. Po dwóch odczytach liczba uruchomień procesu spadła z 16 do 9.
+Zakończyło się wyłącznie przygotowanie planu sprawdzenia stanu. Dwa pytania
+o stan, dwa cykle i zadanie ogólne czekały na człowieka. Trzy zakazy
+pozostały zablokowane. Powtórzenie testu dało ten sam wynik.
 
-Wcześniej Heyasa kopiowała oczekiwaną wartość do `actual`. Po zmianie w zadaniu
-1256 Heyasa sprawdza dowody z każdego kroku. W czterech dodatkowych próbach `tutorial/verify` warunek
-`cotutorial-verify-completed` dotyczył weryfikacji kroków. Otwarty panel
-dał potwierdzenie `run`, a symulacja `preview` bez zdarzeń w interfejsie.
-Przy braku pola lub oczekiwaniu na człowieka nie było kliknięć ani zamknięcia
-zadania. Ponowienie kolejki nie powtórzyło akcji.
+Wcześniej Heyasa kopiowała oczekiwaną wartość do `actual`. W czterech
+z sześciu prób zapis sukcesu był sprzeczny z obserwacją w Chrome.
+Po poprawce Heyasa odrzuciła sześć nieweryfikowalnych zleceń przed wykonaniem.
+Cztery odrębne testy `tutorial/verify` sprawdziły przebieg kroków.
 
-[Wyniki i rewizje](../benchmarks/subactor_chat.json) obejmują 938 testów
-CoTutorial, 216 testów Twinerd, 838 testów Heyasy i osobną próbę 226
-testów obu zmian Heyasy. W dodatkowym zestawie Heyasy przeszły 162 testy.
-Jeden wykrył wcześniejsze przekroczenie limitu wierszy w `hud_window.py`.
+| Próba | Zdarzenia w Chrome | Wynik w Planfile |
+| --- | --- | --- |
+| Wysłanie tekstu | Wpis i kliknięcie, widoczny panel | Potwierdzono wykonanie kroków |
+| Podgląd | Brak | Potwierdzono symulację |
+| Brak pola | Brak | Otwarte |
+| Zgoda człowieka | Brak | Otwarte |
+
+[Wyniki i rewizje](../benchmarks/subactor_chat.json) obejmują 972 testy
+CoTutorial, 216 Twinerd, 1140 Heyasy i osobną próbę 275 testów obu zmian
+Heyasy. Zestawy częściowo się pokrywają. Dodatkowy test wykrył wcześniejsze
+przekroczenie limitu wierszy w `hud_window.py`.
 
 <!-- docs:section risks -->
-## Ryzyka i następny krok
+## Ograniczenia i następny krok
 
-- Bez modelu sześć poleceń PL i EN trafiło do tej samej procedury
-  `awaiting_human`. Poprawka usunęła błędne zgłoszenie sukcesu.
-  Wywołanie `tutorial/verify` nie korzysta automatycznie z planu `cotutorial_ask`.
-- UriBus nadal może oznaczyć nieudane wpisywanie jako `degraded`.
-  Heyasa zatrzymuje wtedy kolejny krok. Tekst wymaga sprawdzenia u odbiorcy.
-  Poprawnych było 12/20 prób przy układzie US i 20/20 przy PL.
-- Na hoście o 11:42 UTC Heyasa zakwalifikowała 15 zadań i wykonała zero.
+- Na hoście o 12:35 UTC Heyasa zakwalifikowała 15 zadań i wykonała zero.
   Dziewięć z 12 zadań CoTutorial miało nierozstrzygnięte wykonanie,
-  a trzy zakończyły się błędem procesu. O 11:45 UTC kontroler zgłaszał `execute_ready=false`.
-  Nie ponawialiśmy pracy na hoście. Zmiany pozostają lokalne.
+  a trzy zakończyły się błędem procesu. O 12:37 UTC kontroler zgłaszał
+  `execute_ready=false`. Zmiany pozostają lokalne.
+- UriBus może oznaczyć nieudane wpisywanie jako `degraded`. Heyasa zatrzymuje
+  wtedy kolejny krok. Sprawdzaj tekst u odbiorcy. Poprawnych było 12/20
+  prób przy układzie US i 20/20 przy PL.
