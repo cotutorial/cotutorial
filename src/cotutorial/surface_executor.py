@@ -348,6 +348,32 @@ def _check_expect(
     return None
 
 
+def _matches_input_receipt(reply: Any, tool: str, args: Dict[str, Any]) -> bool:
+    """Recognize only the complete text receipt produced by TwinerdMcpClient.
+
+    The Twinerd server acknowledges input with a string, without an ok/status
+    field. This verifies dispatch of the requested input, never a chat reply.
+    All representations must agree. Keep unrelated free text ambiguous.
+    """
+    if not isinstance(reply, dict) or reply.get("isError") is not False or not args.get("target_id"):
+        return False
+    if tool == "text_insert" and isinstance(args.get("text"), str) and args["text"]:
+        expected = f"Inserted text ({len(args['text'])} chars)"
+    elif tool == "keyboard_press" and args.get("key"):
+        expected = f"Pressed key '{args['key']}'"
+    else:
+        return False
+    return reply == {
+        "tool": tool,
+        "data": expected,
+        "texts": [expected],
+        "images": [],
+        "isError": False,
+        "structuredContent": {"result": expected},
+        "content": [{"type": "text", "text": expected}],
+    }
+
+
 def _mcp_action(
     surface: str, action: str, env: str, tool: str, args: Dict[str, Any],
     mcp_client: Optional[Any], timeout: float, expect_text: Optional[str] = None,
@@ -357,6 +383,13 @@ def _mcp_action(
 
     def invoke(client: Any) -> str:
         nonlocal launch_attempted
+        outgoing = args
+        if tool == "keyboard_press":
+            key = args.get("key", args.get("combo"))
+            if not isinstance(key, str) or not key.strip() or args.get("combo", key) != key:
+                return "error"
+            outgoing = {k: v for k, v in args.items() if k != "combo"}
+            outgoing["key"] = key
         # Keep the identity check and the effect on the same connection. Read-only
         # inventory and status requests do not open a desktop or send input.
         if "target_id" in args and tool != "target_status":
@@ -368,9 +401,13 @@ def _mcp_action(
                 _require_target(_target_rows(inventory), args["target_id"], args.get("display"))
             except ValueError:
                 return "ambiguous"
+        if tool == "text_insert" and (not isinstance(args.get("text"), str) or not args["text"]):
+            return "error"
         launch_attempted = tool == "app_launch"
-        reply = client.call_tool(tool, args)
+        reply = client.call_tool(tool, outgoing)
         verdict = mcp_outcome(reply, tool)
+        if verdict == "ambiguous" and _matches_input_receipt(reply, tool, outgoing):
+            verdict = "success"
         if verdict == "success" and expect_text and str(expect_text) not in json.dumps(reply, ensure_ascii=False):
             return "expectation_failed"
         return verdict
@@ -434,12 +471,18 @@ def _execute_tui_pty_or_mux(
         }
 
     if action_name in ("terminal_type", "tui_twinerd") or env in TWINERD_COMPAT_ENVS:
+        # A misspelled terminal command must never become implicit text input.
+        if action_name not in ("terminal_type", "tui_twinerd", "text_insert", "keyboard_press"):
+            return {
+                "surface": "tui", "env": env, "action": action_name, "status": "failed",
+                "backend": "twinerd_mcp", "outcome": "error", "message": "Unsupported Twinerd TUI action",
+            }
         tool = "keyboard_press" if action_name == "keyboard_press" else "text_insert"
         args: Dict[str, Any] = {"target_id": str(action_dict.get("target_id", env_target) or "")}
         if tool == "keyboard_press":
-            args["combo"] = str(action_dict.get("combo") or "Return")
+            args.update({k: action_dict[k] for k in ("key", "combo") if k in action_dict})
         else:
-            args["text"] = str(action_dict.get("text") or "")
+            args["text"] = action_dict.get("text")
         return _mcp_action("tui", action_name, env, tool, args, mcp_client, timeout, action_dict.get("expect_text"))
 
     if action_name.startswith("tmux_"):
