@@ -66,7 +66,12 @@ def test_bang_mapping_and_kvm_uris_route_like_the_executor(use_tui):
 @pytest.mark.parametrize("use_tui", [True, False])
 @pytest.mark.parametrize("surface", ["gui", "vui", "tui"])
 def test_surface_commands_stay_on_surface_backend(surface, use_tui):
-    command = encode_surface_action(surface, {"action": "text_insert", "text": "private-message-123"})
+    payloads = {
+        "gui": {"action": "text_insert", "text": "private-message-123"},
+        "tui": {"action": "terminal_type", "text": "private-message-123"},
+        "vui": {"action": "voice_dispatch", "utterance": "wpisz private-message-123"},
+    }
+    command = encode_surface_action(surface, payloads[surface])
     dec = routes(step_for([{"cmd": command}]), use_tui, "docker-novnc")
     assert dec["executor"] == "surface" and not dec["human_gate_required"]
     assert "private-message-123" not in json.dumps(dec)
@@ -123,7 +128,8 @@ def test_auto_read_checks_reach_the_browser_and_decide_the_result(monkeypatch, o
 def test_failed_browser_check_is_not_hidden_by_passing_probe(monkeypatch, tmp_path):
     p = tmp_path / "present"
     p.write_text("exists")
-    step = step_for([CHECK], kind="read", probe={"type": "file_contains", "path": str(p), "contains": "exists"})
+    step = step_for([CHECK], kind="read", probe={"type": "file_contains", "path": str(p), "text": "exists"})
+    assert runner.execute_read_probe(step.probe)["status"] == "passed"
     result, calls = run_auto(monkeypatch, step, outcome="failed")
     assert result["status"] == "failed" and calls == ["assert_text"]
 
@@ -156,11 +162,15 @@ def test_unknown_or_mixed_actions_never_run_a_partial_step(monkeypatch):
         assert not calls and result["status"] == "awaiting_human"
 
 
-def test_routed_check_and_probe_must_both_pass(monkeypatch, tmp_path):
-    step = step_for([CHECK], kind="read", probe={"type": "file_contains",
-                                                "path": str(tmp_path / "missing"), "contains": "ready"})
+@pytest.mark.parametrize("exists", [True, False])
+def test_routed_check_and_probe_must_both_pass(monkeypatch, tmp_path, exists):
+    p = tmp_path / "result"
+    if exists:
+        p.write_text("ready")
+    step = step_for([CHECK], kind="read", probe={"type": "file_contains", "path": str(p), "text": "ready"})
     result, calls = run_auto(monkeypatch, step)
-    assert result["status"] != "passed" and calls == ["assert_text"]
+    assert result["status"] == ("passed" if exists else "failed")
+    assert calls == ["assert_text"]
 
 
 def test_raw_payload_is_not_sent_to_the_adapter_selector(monkeypatch):

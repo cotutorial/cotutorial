@@ -26,12 +26,14 @@ checks in auto mode. Local tests use isolated desktops and test data.
 
 ## Verification
 
-The local suite passed 773 cases with an isolated home directory. The one
+The local suite passed 774 cases with an isolated home directory. The one
 case requiring the companion UrtLog checkout passed separately. A real Chrome
 tab on a test Twinerd desktop used automatic selection for Heyasa fill, click
 and read actions. Both status phrases opened the Subactor panel. A missing
 assertion blocked the tutorial. The browser's generic cycle plan still requires
-operator approval. No production task ran.
+operator approval. No production task ran. A separate regression pairs a
+verified file probe with a failing browser assertion and exercises both a
+present and a missing file after a successful browser assertion.
 
 The terminal surface exposed a separate wire format issue. The MCP client
 receives a character count and a key name as text. Matching these receipts
