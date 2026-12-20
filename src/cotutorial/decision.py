@@ -16,6 +16,7 @@ from cotutorial.contracts import COTUTORIAL_OPERATIONS, load_lockerless_contract
 from cotutorial.diagnostic_catalog import DiagnosticCatalog, preview_diagnostic
 from cotutorial.models import Tutorial
 from cotutorial.nl_plan import benchmark_fallback, dns_plan, recommendation
+from cotutorial.subactor_plan import subactor_plan
 
 SYSTEM_ONE_DECISION_SCHEMA = "cotutorial.decision/v1"
 
@@ -269,6 +270,11 @@ def decide_action_uri(
             }
     if catalog is not None:
         return _decide_catalog(query, catalog, candidates)
+
+    # A scoped chat request must never become an unrelated generic "run".
+    preview = subactor_plan(query or "", candidates)
+    if preview is not None:
+        return preview
 
     from cotutorial.oqllm_bridge import (
         DEFAULT_LOCAL_OQLLM,
