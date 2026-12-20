@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-229",
+  "summary": "Add Plesk panel subdomain, Let's Encrypt and nginx publication support",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-229/**",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "src/cotutorial/nl_plan.py",
+    "src/cotutorial/plesk_panel.py",
+    "tests/test_integration_routing.py",
+    "tests/test_plesk_panel.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

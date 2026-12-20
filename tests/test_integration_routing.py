@@ -61,6 +61,20 @@ def test_plesk_key_rotation_points_to_the_scenario(query):
 
 
 @pytest.mark.parametrize("query", [
+    "utwórz subdomenę w panelu plesk i wygeneruj certyfikat letsencrypt",
+    "create a subdomain in Plesk and issue a Let's Encrypt certificate",
+])
+def test_plesk_subdomain_and_letsencrypt_points_to_the_scenario(query):
+    result = decide_action_uri(query, use_remote=False)
+    assert result["state"] == "clarify"
+    assert result["reason"] == "plesk_subdomain_letsencrypt_template"
+    assert result["selected_uri"] == ""
+    assert result["execution_allowed"] is False
+    assert "plesk-subdomain-letsencrypt" in result["clarification"]
+    assert "cotutorial.plesk_panel" in result["clarification"]
+
+
+@pytest.mark.parametrize("query", [
     "wykonaj zadanie koru",
     "run the next koru queue task",
 ])

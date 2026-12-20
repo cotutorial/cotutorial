@@ -1713,6 +1713,189 @@
           ]
         }
       ]
+    },
+    {
+      "id": "plesk-subdomain-letsencrypt",
+      "title": "Ensure a Plesk subdomain, DNS A record, and exact-SAN Let's Encrypt certificate",
+      "summary": "Probes parent domain, existing subdomain and delegated authoritative DNS on {{plesk_host}}, pauses for owner approval, creates or updates {{subdomain}}.{{parent_domain}} (API or Panel UI) and its DNS A record, then issues an exact-SAN Let's Encrypt certificate via SSL It! with PLS-TLS-003 pre-check.",
+      "tags": [
+        "plesk",
+        "subdomain",
+        "subdomena",
+        "letsencrypt",
+        "ssl",
+        "sslit",
+        "tls",
+        "panel",
+        "dns",
+        "cloudflare",
+        "certyfikat"
+      ],
+      "steps": [
+        {
+          "id": "step-1-probe-subdomain-and-dns",
+          "title": "Probe parent domain, subdomain docroot, and DNS for {{subdomain}}.{{parent_domain}}",
+          "actor": "machine",
+          "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "subdomain and DNS probe requires operator-supplied plesk_host, vault_entry, parent_domain and subdomain"
+          },
+          "description": "Runs dry-run subdomain and DNS inspection via Lockerless lease without mutating Plesk.",
+          "bang_commands": [
+            "lockerless exec --name {{vault_entry}} --origin https://{{plesk_host}}:8443 --field api_key --as PLESK_KEY -- python3 -m cotutorial.plesk_panel subdomain-ensure --host {{plesk_host}} --parent-domain {{parent_domain}} --subdomain {{subdomain}} --docroot {{docroot}} --origin-ip {{origin_ip}}"
+          ]
+        },
+        {
+          "id": "step-2-owner-approves-subdomain-and-tls",
+          "title": "Owner approves subdomain {{subdomain}}.{{parent_domain}} and exact-SAN Let's Encrypt scope",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "depends_on": [
+            "step-1-probe-subdomain-and-dns"
+          ],
+          "boundary_code": "plesk_subdomain_tls_approval",
+          "description": "Review target FQDN {{subdomain}}.{{parent_domain}}, relative docroot {{docroot}}, DNS A record {{origin_ip}}, and exact-SAN Let's Encrypt issuance (no implicit wildcard or mail SANs)."
+        },
+        {
+          "id": "step-3-ensure-subdomain-and-dns",
+          "title": "Create or update subdomain {{subdomain}}.{{parent_domain}} and DNS A record",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": [
+            "step-2-owner-approves-subdomain-and-tls"
+          ],
+          "description": "Idempotently ensures the subdomain (REST API or Panel UI mode) and DNS A record in Plesk, then verifies authoritative nameservers.",
+          "bang_commands": [
+            "lockerless exec --name {{vault_entry}} --origin https://{{plesk_host}}:8443 --field api_key --as PLESK_KEY -- python3 -m cotutorial.plesk_panel subdomain-ensure --host {{plesk_host}} --parent-domain {{parent_domain}} --subdomain {{subdomain}} --docroot {{docroot}} --origin-ip {{origin_ip}} --apply"
+          ]
+        },
+        {
+          "id": "step-4-issue-letsencrypt-exact-san",
+          "title": "Issue exact-SAN Let's Encrypt certificate for {{subdomain}}.{{parent_domain}}",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": [
+            "step-3-ensure-subdomain-and-dns"
+          ],
+          "description": "Verifies public DNS alignment (PLS-TLS-003) and issues an exact-SAN Let's Encrypt certificate via Plesk SSL It! CLI or Panel UI.",
+          "bang_commands": [
+            "lockerless exec --name {{vault_entry}} --origin https://{{plesk_host}}:8443 --field api_key --as PLESK_KEY -- python3 -m cotutorial.plesk_panel letsencrypt-issue --host {{plesk_host}} --domain {{subdomain}}.{{parent_domain}} --origin-ip {{origin_ip}} --apply"
+          ]
+        },
+        {
+          "id": "step-5-verify-public-https-and-tls",
+          "title": "Verify authoritative DNS, TLS certificate, and public HTTPS for {{subdomain}}.{{parent_domain}}",
+          "actor": "machine",
+          "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "live DNS and TLS verification requires operator-supplied subdomain and parent_domain"
+          },
+          "depends_on": [
+            "step-4-issue-letsencrypt-exact-san"
+          ],
+          "description": "Confirms public TLS certificate SANs, issuer, expiry, and HTTPS response after issuance.",
+          "bang_commands": [
+            "python3 -m cotutorial.plesk_panel probe-tls --domain {{subdomain}}.{{parent_domain}}"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plesk-panel-nginx-publish",
+      "title": "Stage verified ZIP release, apply Plesk Panel nginx directives, and verify HTTPS headers",
+      "summary": "Reads current Plesk docroot and Apache & nginx Settings on {{plesk_host}}, pauses for owner approval, stages and verifies {{zip_url}} ({{zip_sha256}}) before atomic docroot switch, applies {{nginx_conf_file}} via Plesk Panel CDP with readback check, and probes public HTTPS.",
+      "tags": [
+        "plesk",
+        "publish",
+        "publikuj",
+        "nginx",
+        "panel",
+        "stage",
+        "release",
+        "httpdocs",
+        "wasm",
+        "coop",
+        "coep"
+      ],
+      "steps": [
+        {
+          "id": "step-1-probe-domain-and-nginx",
+          "title": "Probe live docroot and Apache & nginx Settings for {{domain}}",
+          "actor": "machine",
+          "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "live Plesk domain and nginx inspection requires operator-supplied plesk_host, vault_entry and domain"
+          },
+          "description": "Runs dry-run release staging and Panel nginx settings inspection via Lockerless lease without mutating {{domain}}.",
+          "bang_commands": [
+            "lockerless exec --name {{vault_entry}} --origin https://{{plesk_host}}:8443 --field api_key --as PLESK_KEY -- python3 -m cotutorial.plesk_panel site-stage-activate --host {{plesk_host}} --domain {{domain}} --release-id {{release_id}} --zip-url {{zip_url}} --zip-sha256 {{zip_sha256}} --docroot-subpath {{docroot_subpath}}",
+            "lockerless exec --name {{vault_entry}} --origin https://{{plesk_host}}:8443 --field api_key --as PLESK_KEY -- python3 -m cotutorial.plesk_panel nginx-directives --host {{plesk_host}} --domain {{domain}} --directives-file {{nginx_conf_file}}"
+          ]
+        },
+        {
+          "id": "step-2-owner-approves-release-activation",
+          "title": "Owner approves release {{release_id}} activation and nginx directives for {{domain}}",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "depends_on": [
+            "step-1-probe-domain-and-nginx"
+          ],
+          "boundary_code": "plesk_release_activation_approval",
+          "description": "Confirm release {{release_id}} ZIP SHA-256 ({{zip_sha256}}), target docroot subpath {{docroot_subpath}}, preserved rollback docroot, and nginx directives file {{nginx_conf_file}}."
+        },
+        {
+          "id": "step-3-stage-and-activate-release",
+          "title": "Stage, SHA-256 verify, and atomically activate {{release_id}} on {{domain}}",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": [
+            "step-2-owner-approves-release-activation"
+          ],
+          "description": "Downloads and verifies {{zip_url}} inside releases/{{release_id}}, runs integrity checks, and switches Plesk www_root atomically while keeping the previous docroot for rollback.",
+          "bang_commands": [
+            "lockerless exec --name {{vault_entry}} --origin https://{{plesk_host}}:8443 --field api_key --as PLESK_KEY -- python3 -m cotutorial.plesk_panel site-stage-activate --host {{plesk_host}} --domain {{domain}} --release-id {{release_id}} --zip-url {{zip_url}} --zip-sha256 {{zip_sha256}} --docroot-subpath {{docroot_subpath}} --apply"
+          ]
+        },
+        {
+          "id": "step-4-apply-nginx-directives-panel",
+          "title": "Apply {{nginx_conf_file}} in Plesk Panel Apache & nginx Settings via CDP",
+          "actor": "machine",
+          "kind": "write",
+          "requires_grant": true,
+          "depends_on": [
+            "step-3-stage-and-activate-release"
+          ],
+          "description": "Opens an authenticated Plesk Panel session in Chrome CDP, saves additionalNginxSettings, and verifies readback SHA-256.",
+          "bang_commands": [
+            "lockerless exec --name {{vault_entry}} --origin https://{{plesk_host}}:8443 --field api_key --as PLESK_KEY -- python3 -m cotutorial.plesk_panel nginx-directives --host {{plesk_host}} --domain {{domain}} --directives-file {{nginx_conf_file}} --apply"
+          ]
+        },
+        {
+          "id": "step-5-verify-public-site-and-headers",
+          "title": "Verify public HTTPS, COOP/COEP headers, MIME types, and TLS for {{domain}}",
+          "actor": "machine",
+          "kind": "read",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "public HTTPS verification requires operator-supplied domain"
+          },
+          "depends_on": [
+            "step-4-apply-nginx-directives-panel"
+          ],
+          "description": "Verifies public HTTPS status, isolation/MIME headers, and TLS certificate on {{domain}}.",
+          "bang_commands": [
+            "python3 -m cotutorial.plesk_panel probe-tls --domain {{domain}}"
+          ]
+        }
+      ]
     }
   ]
 }
