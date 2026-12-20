@@ -15,6 +15,7 @@ import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
+from cotutorial import heyasa_worker
 from cotutorial.nl_plan import recommendation
 
 HOST = "apk.heyasa.com"
@@ -94,10 +95,14 @@ def release_plan(query, candidates=None):
 def _fetch(path):
     conn = http.client.HTTPSConnection(HOST, timeout=4, context=ssl.create_default_context())
     try:
-        conn.request("GET", path, headers={"Accept-Encoding": "identity", "Connection": "close"})
+        conn.request("GET", path, headers={
+            "Accept-Encoding": "identity", "Connection": "close", "Cache-Control": "no-cache, no-store",
+        })
         res = conn.getresponse()
-        body = res.read(LIMIT + 1) if res.status == 200 and path != "/private/book" else b""
-        return res.status, body
+        body = res.read(LIMIT + 1) if res.status == 200 and path in ("/", "/api/health") else b""
+        names = ("Content-Type", "Cache-Control", "Age", heyasa_worker.HEADER, "Last-Modified")
+        # getheader joins duplicate fields. A joined digest will fail the strict check.
+        return res.status, body, {k: v for k in names if (v := res.getheader(k)) is not None}
     finally:
         conn.close()
 
@@ -120,13 +125,14 @@ def _check_response(name, code, body):
     return "passed" if healthy else "invalid"
 
 
-def inspect_release(protocol="cli"):
+def inspect_release(protocol="cli", *, require_version=False):
     """Read only fixed public routes. Never log response bodies, cookies or identities."""
     start = time.monotonic()
     checks = {"dns": "unknown", "tls": "unknown", "login": "unknown",
               "health": "unknown", "private": "unknown"}
     codes = {}
     failed = ""
+    health = None
     try:
         if not socket.getaddrinfo(HOST, 443, type=socket.SOCK_STREAM):
             raise socket.gaierror()
@@ -138,7 +144,7 @@ def inspect_release(protocol="cli"):
     if not failed:
         for name, path in (("login", "/"), ("health", "/api/health"), ("private", "/private/book")):
             try:
-                code, body = _fetch(path)
+                code, body, headers = _fetch(path)
             except ssl.SSLError:
                 checks[name] = "tls_failed"
                 checks["tls"] = "failed"
@@ -153,6 +159,8 @@ def inspect_release(protocol="cli"):
             checks["tls"] = "passed"
             codes[name] = code
             checks[name] = _check_response(name, code, body)
+            if name == "health" and checks[name] == "passed":
+                health = (body, headers)
     ok = all(v == "passed" for v in checks.values())
     state = failed or ("public_checks_passed" if ok else "activation_pending")
     result = {
@@ -161,6 +169,13 @@ def inspect_release(protocol="cli"):
         "data": {"host": HOST, "uri": URI, "urn": URN, "state": state, "checks": checks,
                  "http": codes, "authenticated_session": "not_tested"},
     }
+    if protocol in ("cli", "mcp"):
+        worker = heyasa_worker.inspect_worker(HOST, health, _fetch, _read_file)
+        result["data"]["worker"] = worker
+        if ok and require_version and worker["state"] != "worker_verified":
+            result["success"] = False
+            result["data"]["state"] = worker["state"]
+            result["error"] = {"code": worker["state"], "message": "Running release has not been verified."}
     if not ok:
         result["error"] = {"code": state, "message": "Public readiness has not been verified."}
     result["data"]["evidence_sha256"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()

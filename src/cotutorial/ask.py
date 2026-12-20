@@ -1,7 +1,7 @@
 """Shared inert request parser for CLI, A2A and stdio MCP."""
 from __future__ import annotations
 
-from cotutorial import redact_secrets
+from cotutorial import heyasa_worker, redact_secrets
 from cotutorial.diagnostic_catalog import DiagnosticCatalog
 from cotutorial.heyasa_publish import (
     HOST,
@@ -57,7 +57,8 @@ def run_cli(query: str, *, plan_only: bool, catalog: DiagnosticCatalog | None = 
     if result["selected_uri"] == PREFLIGHT:
         observation = preflight(scope=result["slots"]["scope"])
     elif result["selected_uri"] == URI:
-        observation = inspect_release()
+        observation = inspect_release(require_version=bool(heyasa_worker.VERSION.search(query)))
+        result["title"] += "\n" + heyasa_worker.summary(observation["data"]["worker"])
     else:
         return result
     result.pop("next_tool", None)

@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-226",
+  "summary": "Report the live Heyasa\u00b2 release in CoTutorial CLI and local MCP (PLF-36519)",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-226/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/ask.py",
+    "src/cotutorial/heyasa_publish.py",
+    "src/cotutorial/heyasa_worker.py",
+    "tests/test_ask_server.py",
+    "tests/test_heyasa_worker.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
