@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-223",
+  "summary": "Recognize bounded Subactor chat intents in the offline CoTutorial planner",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-223/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/decision.py",
+    "src/cotutorial/subactor_plan.py",
+    "tests/test_subactor_plan.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
