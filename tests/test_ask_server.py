@@ -87,7 +87,7 @@ def test_checks_are_independent(monkeypatch, page, urn, private, ok):
         "/api/health": (200, json.dumps({"ok": True, "private": True, "urn": urn}).encode()),
         "/private/book": (private, b"private-contents"),
     }
-    monkeypatch.setattr(release, "_fetch", routes.pop)
+    monkeypatch.setattr(release, "_fetch", lambda path: (*routes.pop(path), {}))
     out = rpc("cotutorial_heyasa_status")["result"]["structuredContent"]
     assert out["success"] is ok and not routes and out["protocol"] == "mcp"
     assert out["data"]["state"] == ("public_checks_passed" if ok else "activation_pending")
@@ -213,8 +213,8 @@ def test_unavailable_login_still_checks_api_and_private_access(monkeypatch):
         if path == "/":
             raise TimeoutError("login timed out")
         if path == "/api/health":
-            return 200, b'{"ok":true,"private":true,"urn":"urn:heyasa:app:heyasa2"}'
-        return 200, b""
+            return 200, b'{"ok":true,"private":true,"urn":"urn:heyasa:app:heyasa2"}', {}
+        return 200, b"", {}
     monkeypatch.setattr(release, "_fetch", fetch)
     report = rpc("cotutorial_heyasa_status")["result"]["structuredContent"]
     assert report["error"]["code"] == "https_unavailable" and not report["success"]
