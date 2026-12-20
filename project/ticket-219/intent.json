@@ -1,0 +1,79 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-219",
+  "summary": "Recognize Twinerd desktop notification results",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-219/**",
+    "src/cotutorial/mcp_outcome.py",
+    "tests/test_twinerd_guards.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "c65e124313a63e8e0b0f997eff5b3333b36c8cfd",
+    "targetBranch": "main",
+    "outcome": "CoTutorial Twinerd guides open after desktop_notify returns sent: true and stop on failed or ambiguous notifications.",
+    "nonGoals": [
+      "Change Twinerd server semantics",
+      "Grant access, merge, or deploy"
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Recognize the boolean sent acknowledgment only for desktop_notify, using the existing MCP result parser and failure precedence.",
+      "components": [
+        {
+          "name": "CoTutorial Twinerd guide",
+          "paths": [
+            "src/cotutorial/mcp_outcome.py",
+            "tests/test_twinerd_guards.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the scoped CoTutorial source and regression test change."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest tests/test_twinerd_guards.py"
+        ],
+        "evidence": "Direct and enveloped acknowledgments, false and malformed sent values, and precedence of errors."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest tests/test_twinerd_guards.py"
+        ],
+        "evidence": "Guide opens the selected target after positive acknowledgment and stops on a failed notification."
+      }
+    ]
+  }
+}

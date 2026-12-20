@@ -309,3 +309,90 @@ def test_later_command_pause_cannot_repeat_launch(monkeypatch, tmp_path):
     _, resumed = runner.run_tutorial(**options, resume_run_id=run.run_id)
     assert client.calls == ["targets_list", "app_launch"]
     assert "held on resume" in resumed.step_results["launch"]["message"]
+
+
+@pytest.mark.parametrize("reply,expected", [
+    ({"sent": True, "method": "notify-send", "target_id": "default"}, "success"),
+    ({"structuredContent": {"result": {"sent": True, "method": "notify-send"}}}, "success"),
+    ({"content": [{"type": "text", "text": '{"sent": true, "method": "notify-send"}'}]}, "success"),
+    ({"isError": False, "data": {"sent": True}}, "success"),
+    ({"sent": False, "error": "notification unavailable"}, "error"),
+    ({"sent": False}, "error"),
+    ({"sent": False, "ok": True}, "error"),
+    ({"sent": "true"}, "ambiguous"),
+    ({"sent": 1}, "ambiguous"),
+    ({"sent": None}, "ambiguous"),
+    ({"sent": True, "isError": True}, "error"),
+    ({"sent": True, "error": "boom"}, "error"),
+    ({"data": {"sent": True}, "status": "denied"}, "denied"),
+    ({"data": {"sent": True}, "content": [{"type": "text", "text": "timeout"}]}, "timeout"),
+])
+def test_desktop_notify_sent_acknowledgment_is_tool_specific(reply, expected):
+    assert bridge.mcp_outcome(reply, "desktop_notify") == expected
+    assert bridge.mcp_outcome({"sent": True, "method": "notify-send"}, "desktop_click") == "ambiguous"
+
+
+def test_twinerd_guide_opens_after_sent_notification_and_stops_on_failure(monkeypatch, tmp_path):
+    class GuideClient(Client):
+        def __init__(self, notify_reply):
+            super().__init__(notify_reply)
+
+        def call_tool(self, name, arguments=None):
+            self.calls.append(name)
+            if name == "targets_list":
+                return {"data": ROWS}
+            if name == "app_launch":
+                return {"launched": True, "pid": 42}
+            return self.reply
+
+    monkeypatch.setattr(bridge, "_default_guide_dir", lambda: tmp_path)
+    tut = Tutorial(
+        id="notify-guide",
+        title="Notify guide",
+        summary="Human gate after OSD notification",
+        steps=[
+            TutorialStep(
+                id="decide",
+                title="Owner decision",
+                actor="human",
+                kind="decision",
+                description="Approve",
+                bang_commands=[],
+            )
+        ],
+    )
+
+    ok_client = GuideClient({"sent": True, "method": "notify-send", "target_id": "left"})
+    res = bridge.run_twinerd_guide(
+        tut,
+        target_id="left",
+        open_browser=True,
+        use_kasm=False,
+        mcp_client=ok_client,
+    )
+    assert res["osd_sent"] is True
+    assert res["browser_launched"] is True
+    assert ok_client.calls == ["targets_list", "desktop_notify", "app_launch"]
+    assert (tmp_path / f"{res['run_id']}.html").exists()
+
+    err_client = GuideClient({"sent": False, "error": "notification unavailable"})
+    with pytest.raises(RuntimeError, match="desktop_notify returned error"):
+        bridge.run_twinerd_guide(
+            tut,
+            target_id="left",
+            open_browser=True,
+            use_kasm=False,
+            mcp_client=err_client,
+        )
+    assert err_client.calls == ["targets_list", "desktop_notify"]
+
+    amb_client = GuideClient({"sent": "yes"})
+    with pytest.raises(RuntimeError, match="desktop_notify returned ambiguous"):
+        bridge.run_twinerd_guide(
+            tut,
+            target_id="left",
+            open_browser=True,
+            use_kasm=False,
+            mcp_client=amb_client,
+        )
+    assert amb_client.calls == ["targets_list", "desktop_notify"]

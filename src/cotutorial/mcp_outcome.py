@@ -75,6 +75,13 @@ def mcp_outcome(reply: Any, tool: str) -> str:
                 signals.add("success")
             else:
                 signals.add("ambiguous")
+        if tool == "desktop_notify" and "sent" in value:
+            if value["sent"] is False:
+                signals.add("error")
+            elif value["sent"] is True:
+                signals.add("success")
+            else:
+                signals.add("ambiguous")
         if "status" in value:
             status(value["status"])
         for key in ("structuredContent", "result", "data"):
