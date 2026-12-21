@@ -42,6 +42,29 @@ TASK_STATUSES = frozenset({
     "cancelled",
 })
 
+NON_RUNNABLE_EXECUTORS = frozenset({
+    "human",
+    "bot",
+    "operator",
+    "manual",
+})
+
+NON_RUNNABLE_LABELS = frozenset({
+    "needs-human",
+    "human-only",
+    "manual-only",
+    "operator-only",
+})
+
+NON_RUNNABLE_ITEM_STATUSES = frozenset({
+    "blocked",
+    "awaiting_human",
+    "paused",
+    "cancelled",
+    "done",
+    "closed",
+})
+
 TRANSIENT_ERROR_MARKERS = (
     "timeout",
     "timed out",
@@ -822,6 +845,26 @@ class QueueStore:
         }
 
 
+def _is_non_runnable_planfile_item(item: Mapping[str, Any], title: str) -> bool:
+    """Return True when a Planfile item targets a human/external executor or closed/blocked state."""
+    executor = str(item.get("executor") or "").strip().lower()
+    if executor in NON_RUNNABLE_EXECUTORS:
+        return True
+    status = str(item.get("status") or "").strip().lower()
+    if status in NON_RUNNABLE_ITEM_STATUSES:
+        return True
+    if title.lstrip().upper().startswith("[OPERATOR]"):
+        return True
+    labels_raw = item.get("labels")
+    if isinstance(labels_raw, (list, tuple, set, frozenset)):
+        labels = {str(lbl).strip().lower() for lbl in labels_raw if str(lbl).strip()}
+    elif isinstance(labels_raw, str) and labels_raw.strip():
+        labels = {part.strip().lower() for part in labels_raw.split(",") if part.strip()}
+    else:
+        labels = set()
+    return bool(labels & NON_RUNNABLE_LABELS)
+
+
 def ingest_planfile_payload(
     store: QueueStore,
     data: Any,
@@ -829,6 +872,7 @@ def ingest_planfile_payload(
     default_queue: str = "planfile:default",
     max_attempts: int = 3,
     exclude_sprints: Sequence[str] = (),
+    include_non_runnable: bool = False,
 ) -> Dict[str, Any]:
     """Ingest Planfile executable-queue JSON (single project or fleet) into per-project queues."""
     enqueued = 0
@@ -869,6 +913,9 @@ def ingest_planfile_payload(
             continue
         ticket_id = str(item.get("ticket_id") or item.get("id") or item.get("ticket") or "").strip()
         title = str(item.get("title") or item.get("name") or ticket_id or f"planfile-item-{idx + 1}").strip()
+        if not include_non_runnable and _is_non_runnable_planfile_item(item, title):
+            skipped_non_runnable += 1
+            continue
         project = str(
             item.get("repository")
             or item.get("project")
@@ -953,6 +1000,7 @@ def ingest_planfile_cli(
     fleet: bool = False,
     sprint: str = "active",
     timeout: float = 30.0,
+    include_non_runnable: bool = False,
 ) -> Dict[str, Any]:
     """Invoke `planfile executable-queue --format json` and ingest results into QueueStore."""
     exe = shutil.which("planfile")
@@ -979,7 +1027,13 @@ def ingest_planfile_cli(
         return {"ok": False, "error": f"Invalid planfile JSON: {exc}", "enqueued": 0}
     default_q = f"planfile:{Path(project_dir).name}" if project_dir else "planfile:default"
     exclude_sprints = ("backlog",) if str(sprint or "").strip().lower() in {"active", "current"} else ()
-    res = ingest_planfile_payload(store, data, default_queue=default_q, exclude_sprints=exclude_sprints)
+    res = ingest_planfile_payload(
+        store,
+        data,
+        default_queue=default_q,
+        exclude_sprints=exclude_sprints,
+        include_non_runnable=include_non_runnable,
+    )
     res["ok"] = True
     return res
 
