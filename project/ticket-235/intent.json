@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-235",
+  "summary": "Optimize idle CPU with mtime-gated planfile intake, auto-pruning, and subcommand --json",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-235/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/queue_cli.py",
+    "src/cotutorial/queue_engine.py",
+    "tests/test_queue_engine.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

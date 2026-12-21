@@ -1182,6 +1182,34 @@ def default_task_executor(task: QueueTask) -> TaskExecutionResult:
     raise SchemaTaskError(f"Unknown task kind: {kind}")
 
 
+def _planfile_fingerprint(project_dir: str) -> Optional[Tuple[int, int]]:
+    """Cheap O(entries) mtime/count fingerprint of `<project>/.planfile` to avoid idle subprocess spawns."""
+    pf_dir = Path(project_dir).expanduser() / ".planfile"
+    if not pf_dir.is_dir():
+        return None
+    max_mtime_ns = 0
+    count = 0
+    for target in (pf_dir, pf_dir / "sprints", pf_dir / "events"):
+        if not target.is_dir():
+            continue
+        try:
+            st = target.stat()
+            if st.st_mtime_ns > max_mtime_ns:
+                max_mtime_ns = st.st_mtime_ns
+            with os.scandir(target) as it:
+                for entry in it:
+                    count += 1
+                    try:
+                        est = entry.stat(follow_symlinks=False)
+                        if est.st_mtime_ns > max_mtime_ns:
+                            max_mtime_ns = est.st_mtime_ns
+                    except OSError:
+                        pass
+        except OSError:
+            continue
+    return (max_mtime_ns, count)
+
+
 class ContinuousQueueRunner:
     """Fault-isolated, constant-memory continuous multi-queue runner."""
 
@@ -1199,6 +1227,10 @@ class ContinuousQueueRunner:
         planfile_projects: Sequence[str] = (),
         planfile_fleet: bool = False,
         intake_interval_seconds: float = 15.0,
+        planfile_force_refresh_seconds: float = 600.0,
+        prune_interval_seconds: float = 0.0,
+        prune_older_than_seconds: float = 86400.0,
+        prune_max_keep: int = 10000,
         queue_names: Optional[Sequence[str]] = None,
         recent_limit: int = 100,
     ) -> None:
@@ -1213,8 +1245,14 @@ class ContinuousQueueRunner:
         self.planfile_projects = [str(p) for p in planfile_projects if str(p).strip()]
         self.planfile_fleet = bool(planfile_fleet)
         self.intake_interval_seconds = max(0.1, float(intake_interval_seconds))
+        self.planfile_force_refresh_seconds = max(1.0, float(planfile_force_refresh_seconds))
+        self.prune_interval_seconds = max(0.0, float(prune_interval_seconds))
+        self.prune_older_than_seconds = max(0.0, float(prune_older_than_seconds))
+        self.prune_max_keep = int(prune_max_keep)
         self.queue_names = list(queue_names) if queue_names else None
         self._last_intake_at = 0.0
+        self._last_prune_at = 0.0
+        self._planfile_fingerprints: Dict[str, Tuple[Optional[Tuple[int, int]], float]] = {}
         self._recent_outcomes: deque[Dict[str, Any]] = deque(maxlen=max(1, int(recent_limit)))
         self.counters: Dict[str, int] = {
             "cycles": 0,
@@ -1225,6 +1263,8 @@ class ContinuousQueueRunner:
             "quarantined": 0,
             "reclaimed": 0,
             "intake_enqueued": 0,
+            "intake_skipped_unchanged": 0,
+            "pruned": 0,
         }
 
     def _emit_uribus(self, task: QueueTask, *, status: str, summary: str, metadata: Optional[Mapping[str, Any]] = None) -> None:
@@ -1265,15 +1305,44 @@ class ContinuousQueueRunner:
         elif self.planfile_projects:
             proj_results = []
             for proj in self.planfile_projects:
+                fp = _planfile_fingerprint(proj)
+                prev = self._planfile_fingerprints.get(proj)
+                if (
+                    not force
+                    and prev is not None
+                    and fp is not None
+                    and prev[0] == fp
+                    and (now - prev[1]) < self.planfile_force_refresh_seconds
+                ):
+                    self.counters["intake_skipped_unchanged"] += 1
+                    proj_results.append({"project": proj, "ok": True, "skipped": True, "enqueued": 0})
+                    continue
                 res = ingest_planfile_cli(self.store, project_dir=proj)
+                if res.get("ok"):
+                    self._planfile_fingerprints[proj] = (fp, now)
                 total_enqueued += int(res.get("enqueued", 0))
                 proj_results.append({"project": proj, **res})
             details["planfile_projects"] = proj_results
         self.counters["intake_enqueued"] += total_enqueued
         return {"skipped": False, "enqueued": total_enqueued, "details": details}
 
+    def maybe_prune(self) -> int:
+        if self.prune_interval_seconds <= 0.0:
+            return 0
+        now = time.monotonic()
+        if (now - self._last_prune_at) < self.prune_interval_seconds:
+            return 0
+        self._last_prune_at = now
+        res = self.store.prune_completed(
+            older_than_seconds=self.prune_older_than_seconds,
+            max_keep=self.prune_max_keep,
+        )
+        deleted = int(res.get("deleted", 0))
+        self.counters["pruned"] += deleted
+        return deleted
+
     def step_once(self) -> Optional[Dict[str, Any]]:
-        """Reclaim expired leases, run due intake, claim one task fairly, and execute it safely."""
+        """Reclaim expired leases, run due intake/pruning, claim one task fairly, and execute it safely."""
         self.counters["cycles"] += 1
         reclaimed = self.store.reclaim_expired_leases(
             backoff_base_seconds=self.backoff_base_seconds,
@@ -1281,6 +1350,7 @@ class ContinuousQueueRunner:
         )
         self.counters["reclaimed"] += reclaimed
         self.run_intake(force=False)
+        self.maybe_prune()
 
         task = self.store.claim_next(
             worker_id=self.worker_id,

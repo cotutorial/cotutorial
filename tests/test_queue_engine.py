@@ -379,3 +379,66 @@ def test_long_running_task_auto_heartbeat_and_prune_completed(tmp_path: Path) ->
     assert pruned["deleted"] == 8  # 11 total done -> 3 kept
     assert store.summary()["totals"]["done"] == 3
 
+
+def test_mtime_gated_planfile_intake_auto_prune_and_post_subcommand_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify idle CPU savings via mtime gating, periodic auto-pruning, and post-subcommand --json."""
+    import cotutorial.queue_engine as qe
+
+    proj = tmp_path / "demo-repo"
+    pf_sprints = proj / ".planfile" / "sprints"
+    pf_sprints.mkdir(parents=True)
+    sprint_file = pf_sprints / "current.yaml"
+    sprint_file.write_text("tickets: []\n", encoding="utf-8")
+
+    cli_calls = {"count": 0}
+
+    def fake_ingest(_store: QueueStore, *, project_dir: str = "", **_kwargs: object) -> Dict[str, object]:
+        cli_calls["count"] += 1
+        return {"ok": True, "enqueued": 0, "project": project_dir}
+
+    monkeypatch.setattr(qe, "ingest_planfile_cli", fake_ingest)
+
+    store = QueueStore(tmp_path / "opt.sqlite3")
+    runner = ContinuousQueueRunner(
+        store,
+        planfile_projects=[str(proj)],
+        intake_interval_seconds=0.1,
+        planfile_force_refresh_seconds=600.0,
+        prune_interval_seconds=0.1,
+        prune_older_than_seconds=999999.0,
+        prune_max_keep=2,
+    )
+    # First intake calls CLI once
+    runner.run_intake(force=True)
+    assert cli_calls["count"] == 1
+    # Second intake with unchanged .planfile mtime skips CLI subprocess
+    runner._last_intake_at = 0.0
+    runner.run_intake(force=False)
+    assert cli_calls["count"] == 1
+    assert runner.counters["intake_skipped_unchanged"] == 1
+    # Mutating .planfile triggers fresh CLI ingest
+    time.sleep(0.02)
+    sprint_file.write_text("tickets: [PLF-1]\n", encoding="utf-8")
+    runner._last_intake_at = 0.0
+    runner.run_intake(force=False)
+    assert cli_calls["count"] == 2
+
+    # Periodic auto-pruning via step_once
+    for i in range(5):
+        t, _ = store.enqueue("q:auto", title=f"done-{i}", kind="noop")
+        store.complete_task(t.task_id, status="done")
+    runner.step_once()
+    assert runner.counters["pruned"] == 3
+    assert store.summary()["totals"]["done"] == 2
+
+    # Post-subcommand --json works identically to pre-subcommand --json
+    db_file = tmp_path / "opt.sqlite3"
+    assert queue_cli_main(["--db", str(db_file), "status", "--json"]) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["totals"]["done"] == 2
+
+
