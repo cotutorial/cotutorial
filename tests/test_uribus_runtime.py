@@ -409,3 +409,93 @@ def test_launch_vm_browser_cdp_proxy_and_tunnel_diagnostics(tmp_path: Path, monk
     assert pending["status"] == "launched_cdp_pending"
     assert "ssh -N -L 9222:127.0.0.1:9222" in pending["cdp_diagnostics"]["cdp_proxy_tunnel_cmd"]
     assert pending["cdp_diagnostics"]["probed_urls"] == ["http://127.0.0.1:9222"]
+
+
+def test_dispatch_uri_action_shell_uses_command_timeout_fallback(monkeypatch) -> None:
+    calls = []
+
+    def _fake_run(cmd, capture_output, text, timeout):
+        calls.append(timeout)
+
+        class _Proc:
+            returncode = 0
+            stdout = "ok"
+            stderr = ""
+
+        return _Proc()
+
+    monkeypatch.setattr("cotutorial.uribus_runtime.subprocess.run", _fake_run)
+
+    r_default = dispatch_uri_action({"uri": "shell://local/exec", "payload": {"command": "echo 1"}}, yes=True)
+    r_override = dispatch_uri_action(
+        {"uri": "shell://local/exec", "payload": {"command": "echo 2"}},
+        yes=True,
+        command_timeout=180,
+    )
+    r_payload_wins = dispatch_uri_action(
+        {"uri": "shell://local/exec", "payload": {"command": "echo 3", "timeout_seconds": 42}},
+        yes=True,
+        command_timeout=180,
+    )
+    assert r_default["status"] == "passed"
+    assert r_override["status"] == "passed"
+    assert r_payload_wins["status"] == "passed"
+    assert calls == [15.0, 180.0, 42.0]
+
+
+def test_execute_tutorial_uribus_forwards_command_timeout(tmp_path: Path, monkeypatch) -> None:
+    import cotutorial.uribus_runtime as ur_mod
+    from cotutorial.models import Tutorial
+
+    seen = {}
+
+    def _fake_step_cmds(step, *, global_allowed, per_step, command_timeout=30):
+        seen["cmd_timeout"] = command_timeout
+        return {"status": "passed", "executor": "shell", "message": "ok", "commands": []}
+
+    def _fake_dispatch(act, *, vm="default", cdp_port=9222, dry_run=False, yes=False, command_timeout=None):
+        seen["uri_timeout"] = command_timeout
+        return {"status": "passed", "uri": act.get("uri"), "message": "ok"}
+
+    monkeypatch.setattr(ur_mod, "_execute_step_commands", _fake_step_cmds)
+    monkeypatch.setattr(ur_mod, "dispatch_uri_action", _fake_dispatch)
+    monkeypatch.setattr(ur_mod, "evaluate_urirun_acceptance", lambda _t: {"schema": "urirun.decision-loop.v1", "accepted": True, "violations": [], "execution": {"status": "ready"}})
+
+    tut_cmd = Tutorial.from_dict({
+        "id": "cmd-timeout-test",
+        "title": "Cmd timeout forward",
+        "steps": [{
+            "id": "s1",
+            "title": "Cmd",
+            "actor": "machine",
+            "kind": "write",
+            "actions": [{"cmd": "echo hi"}],
+        }],
+    })
+    execute_tutorial_uribus(
+        tut_cmd,
+        uribus_path=tmp_path / "cmd.uribus.jsonl",
+        yes=True,
+        allowed_commands=("echo hi",),
+        command_timeout=240,
+    )
+    assert seen["cmd_timeout"] == 240
+
+    tut_uri = Tutorial.from_dict({
+        "id": "uri-timeout-test",
+        "title": "URI timeout forward",
+        "steps": [{
+            "id": "s1",
+            "title": "Shell URI",
+            "actor": "machine",
+            "kind": "write",
+            "actions": [{"uri": "shell://local/exec", "payload": {"command": "echo hi"}}],
+        }],
+    })
+    execute_tutorial_uribus(
+        tut_uri,
+        uribus_path=tmp_path / "uri.uribus.jsonl",
+        yes=True,
+        command_timeout=240,
+    )
+    assert seen["uri_timeout"] == 240
