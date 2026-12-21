@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ing = sub.add_parser("ingest-planfile", parents=[sub_common], help="Ingest pending tickets from `planfile executable-queue`")
     p_ing.add_argument("--project", default="", help="Single project directory")
     p_ing.add_argument("--fleet", action="store_true", help="Ingest across all fleet repositories")
-    p_ing.add_argument("--sprint", default="all", help="Planfile sprint scope (default: all)")
+    p_ing.add_argument("--sprint", default="active", help="Planfile sprint scope (default: active)")
 
     p_inbox = sub.add_parser("ingest-inbox", parents=[sub_common], help="Ingest live .json/.jsonl task files from an inbox directory")
     p_inbox.add_argument("inbox_dir", help="Directory containing live task files")

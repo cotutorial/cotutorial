@@ -442,3 +442,55 @@ def test_mtime_gated_planfile_intake_auto_prune_and_post_subcommand_json(
     assert parsed["totals"]["done"] == 2
 
 
+def test_planfile_ingest_defaults_to_active_sprint_and_excludes_backlog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import cotutorial.queue_engine as qe
+    from cotutorial.queue_engine import ingest_planfile_cli
+
+    payload = {
+        "projects": [
+            {
+                "project": "heyasa/willman",
+                "candidates": [
+                    {"ticket_id": "PLF-001", "title": "Backlog item", "sprint": "backlog"},
+                    {"ticket_id": "PLF-002", "title": "Active item", "sprint": "current"},
+                ],
+            }
+        ]
+    }
+    store = QueueStore(tmp_path / "sprint.sqlite3")
+    filtered = ingest_planfile_payload(store, payload, exclude_sprints=("backlog",))
+    assert filtered["enqueued"] == 1
+    assert filtered["skipped_non_runnable"] == 1
+    assert [t.payload["ticket_id"] for t in store.list_tasks()] == ["PLF-002"]
+
+    seen_cmds: List[List[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmds.append(list(cmd))
+
+        class _Proc:
+            returncode = 0
+            stdout = json.dumps(payload)
+            stderr = ""
+
+        return _Proc()
+
+    monkeypatch.setattr(qe.shutil, "which", lambda _name: "/usr/bin/planfile")
+    monkeypatch.setattr(qe.subprocess, "run", fake_run)
+
+    cli_store = QueueStore(tmp_path / "cli-sprint.sqlite3")
+    res_active = ingest_planfile_cli(cli_store, project_dir="/tmp/demo")
+    assert "--sprint" in seen_cmds[0] and seen_cmds[0][seen_cmds[0].index("--sprint") + 1] == "active"
+    assert res_active["enqueued"] == 1
+    assert res_active["skipped_non_runnable"] == 1
+
+    res_all = ingest_planfile_cli(cli_store, project_dir="/tmp/demo", sprint="all")
+    assert "--sprint" in seen_cmds[1] and seen_cmds[1][seen_cmds[1].index("--sprint") + 1] == "all"
+    assert res_all["enqueued"] == 1
+    assert {t.payload["ticket_id"] for t in cli_store.list_tasks()} == {"PLF-001", "PLF-002"}
+
+
+
