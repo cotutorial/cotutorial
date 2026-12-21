@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-240",
+  "summary": "fix(queue): classify koru infrastructure_error with bounded retry and escalation",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-240/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/queue_autonomous.py",
+    "tests/test_queue_autonomous.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

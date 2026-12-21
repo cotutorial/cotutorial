@@ -90,3 +90,83 @@ def test_normalize_ignores_non_koru_results() -> None:
     res = TaskExecutionResult(status="done", summary="ok", receipt={"dispatcher": "willman", "stdout": "koru queue: status=waiting_input"})
     out = normalize_koru_result(res)
     assert out.status == "done"
+
+
+def test_parse_and_normalize_infrastructure_error_bounded_retry_and_escalation() -> None:
+    assert parse_koru_queue_status("koru queue: status=infrastructure_error ticket=PLF-030") == "infrastructure_error"
+
+    base_res = TaskExecutionResult(
+        status="retry",
+        summary="koru exited 1",
+        error="ModuleNotFoundError: foo",
+        error_class="execution_error",
+        receipt={
+            "dispatcher": "koru",
+            "returncode": 1,
+            "stdout": "koru queue: status=infrastructure_error ticket=PLF-030\n",
+        },
+    )
+    first = normalize_koru_result(base_res, attempt=1, max_infra_retries=2)
+    assert first.status == "retry"
+    assert first.error_class == "infrastructure_error"
+    assert first.receipt["koru_status"] == "infrastructure_error"
+    assert first.receipt["infrastructure_escalation"] is False
+
+    second = normalize_koru_result(base_res, attempt=2, max_infra_retries=2)
+    assert second.status == "quarantined"
+    assert second.error_class == "infrastructure_error"
+    assert second.receipt["infrastructure_escalation"] is True
+
+
+def test_continuous_runner_retries_then_escalates_infrastructure_error(tmp_path: Path) -> None:
+    store = QueueStore(tmp_path / "infra.sqlite3")
+    pf_payload = {
+        "schema": "planfile.executable-queue/v1",
+        "repository": "heyasa/heyasa",
+        "candidates": [
+            {"id": "PLF-030", "name": "Broken env", "priority": "high", "repository": "heyasa/heyasa"},
+        ],
+    }
+    first_ingest = ingest_planfile_payload(store, pf_payload)
+    assert first_ingest["enqueued"] == 1
+
+    def fake_inner(task: QueueTask) -> TaskExecutionResult:
+        return TaskExecutionResult(
+            status="retry",
+            summary="koru exited 1",
+            error="missing module",
+            error_class="execution_error",
+            receipt={
+                "dispatcher": "koru",
+                "returncode": 1,
+                "stdout": "koru queue: status=infrastructure_error ticket=PLF-030\n",
+            },
+        )
+
+    runner = ContinuousQueueRunner(
+        store,
+        executor=make_normalized_autonomous_executor(max_infra_retries=2, inner_executor=fake_inner),
+        backoff_base_seconds=0.0,
+        backoff_max_seconds=0.0,
+    )
+    first_run = runner.drain(max_tasks=1)
+    assert first_run["counters"]["retried"] == 1
+    assert first_run["counters"]["quarantined"] == 0
+    task_after_1 = store.list_tasks(queue_name="planfile:heyasa/heyasa")[0]
+    assert task_after_1.status == "pending"
+    assert task_after_1.attempts == 1
+    assert task_after_1.error_class == "infrastructure_error"
+
+    import time
+    time.sleep(0.02)
+
+    second_run = runner.drain(max_tasks=1)
+    assert second_run["counters"]["quarantined"] == 1
+    task_after_2 = store.list_tasks(queue_name="planfile:heyasa/heyasa")[0]
+    assert task_after_2.status == "quarantined"
+    assert task_after_2.attempts == 2
+    assert task_after_2.error_class == "infrastructure_error"
+
+    reingest = ingest_planfile_payload(store, pf_payload)
+    assert reingest["enqueued"] == 0
+    assert reingest["deduplicated"] == 1
