@@ -32,8 +32,15 @@ from cotutorial.queue_engine import (
 
 _KORU_STATUS_RE = re.compile(r"koru\s+queue:\s+status=([a-zA-Z0-9_-]+)", re.IGNORECASE)
 
+DEFAULT_MAX_INFRA_RETRIES = 2
 HUMAN_WAIT_STATUSES = frozenset({"waiting_input", "human_required", "awaiting_human", "needs_input"})
 NON_RUNNABLE_STATUSES = frozenset({"target_not_runnable", "no_runnable_tickets", "not_runnable"})
+INFRASTRUCTURE_ERROR_STATUSES = frozenset({
+    "infrastructure_error",
+    "environment_error",
+    "import_error",
+    "dependency_error",
+})
 
 
 def parse_koru_queue_status(stdout: str = "", stderr: str = "") -> Optional[str]:
@@ -47,8 +54,13 @@ def parse_koru_queue_status(stdout: str = "", stderr: str = "") -> Optional[str]
     return None
 
 
-def normalize_koru_result(result: TaskExecutionResult) -> TaskExecutionResult:
-    """Reclassify Koru exit-0 waiting_input and exit-1 target_not_runnable accurately."""
+def normalize_koru_result(
+    result: TaskExecutionResult,
+    *,
+    attempt: Optional[int] = None,
+    max_infra_retries: int = DEFAULT_MAX_INFRA_RETRIES,
+) -> TaskExecutionResult:
+    """Reclassify Koru waiting_input, target_not_runnable, and infrastructure_error outcomes."""
     receipt = dict(result.receipt or {})
     if receipt.get("dispatcher") != "koru":
         return result
@@ -77,6 +89,25 @@ def normalize_koru_result(result: TaskExecutionResult) -> TaskExecutionResult:
             error_class="target_not_runnable",
             receipt=receipt,
         )
+    if koru_status in INFRASTRUCTURE_ERROR_STATUSES:
+        retry_cap = max(1, int(max_infra_retries))
+        if attempt is not None and attempt >= retry_cap:
+            receipt["infrastructure_escalation"] = True
+            return TaskExecutionResult(
+                status="quarantined",
+                summary=f"koru status={koru_status}: escalated after {attempt} attempt(s)",
+                error=result.error or f"koru status={koru_status}",
+                error_class="infrastructure_error",
+                receipt=receipt,
+            )
+        receipt["infrastructure_escalation"] = False
+        return TaskExecutionResult(
+            status="retry",
+            summary=f"koru status={koru_status}: bounded infrastructure retry",
+            error=result.error or f"koru status={koru_status}",
+            error_class="infrastructure_error",
+            receipt=receipt,
+        )
     return TaskExecutionResult(
         status=result.status,
         summary=result.summary,
@@ -96,6 +127,7 @@ def make_normalized_autonomous_executor(
     willman_timeout: float = 60.0,
     enqueue_only: bool = True,
     dry_run: bool = False,
+    max_infra_retries: int = DEFAULT_MAX_INFRA_RETRIES,
     inner_executor: Optional[Callable[[QueueTask], TaskExecutionResult]] = None,
 ) -> Callable[[QueueTask], TaskExecutionResult]:
     """Build an autonomous executor that normalizes Koru queue outcomes."""
@@ -111,7 +143,11 @@ def make_normalized_autonomous_executor(
     )
 
     def _execute(task: QueueTask) -> TaskExecutionResult:
-        return normalize_koru_result(delegate(task))
+        return normalize_koru_result(
+            delegate(task),
+            attempt=task.attempts,
+            max_infra_retries=max_infra_retries,
+        )
 
     return _execute
 
