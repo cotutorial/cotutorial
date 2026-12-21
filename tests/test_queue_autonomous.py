@@ -170,3 +170,67 @@ def test_continuous_runner_retries_then_escalates_infrastructure_error(tmp_path:
     reingest = ingest_planfile_payload(store, pf_payload)
     assert reingest["enqueued"] == 0
     assert reingest["deduplicated"] == 1
+
+
+def test_normalize_unsupported_executor_quarantines_on_attempt_1() -> None:
+    res = normalize_koru_result(
+        TaskExecutionResult(
+            status="retry",
+            summary="koru exited 1",
+            error="unsupported executor",
+            error_class="execution_error",
+            receipt={
+                "dispatcher": "koru",
+                "returncode": 1,
+                "stdout": "koru queue: status=unsupported_executor ticket=PLF-28414 executor=-\n",
+            },
+        ),
+        attempt=1,
+    )
+    assert res.status == "quarantined"
+    assert res.error_class == "target_not_runnable"
+
+
+def test_triage_quarantined_tasks_dry_run_reclassify_and_selective_retire(tmp_path: Path, capsys) -> None:
+    import json
+    from cotutorial.queue_autonomous import main as auto_main, triage_quarantined_tasks
+
+    db_path = tmp_path / "triage.sqlite3"
+    store = QueueStore(db_path)
+
+    # 1) Legacy misclassified koru:target_not_runnable in backlog
+    t_nr, _ = store.enqueue("planfile:heyasa/willman", title="PLF-1: backlog", kind="planfile_ticket", payload={"ticket_id": "PLF-1", "ticket": {"sprint": "backlog"}})
+    store.complete_task(t_nr.task_id, status="quarantined", error="not runnable", error_class="execution_error", receipt={"dispatcher": "koru", "stdout": "koru queue: status=target_not_runnable ticket=PLF-1"})
+
+    # 2) Legacy misclassified koru:infrastructure_error
+    t_infra, _ = store.enqueue("planfile:subactor/supervisor", title="PLF-2: infra", kind="planfile_ticket", payload={"ticket_id": "PLF-2", "ticket": {"sprint": "current"}})
+    store.complete_task(t_infra.task_id, status="quarantined", error="env fail", error_class="execution_error", receipt={"dispatcher": "koru", "stdout": "koru queue: status=infrastructure_error ticket=PLF-2"})
+
+    # 3) Real shell execution_error (must stay quarantined!)
+    t_shell, _ = store.enqueue("live:oqlos", title="check plesk", kind="shell", payload={"command": "false"})
+    store.complete_task(t_shell.task_id, status="quarantined", error="exit 1", error_class="execution_error", receipt={"kind": "shell", "returncode": 1})
+
+    dry = triage_quarantined_tasks(store, apply=False)
+    assert dry["applied"] is False
+    assert dry["total_quarantined"] == 3
+    assert dry["misclassified_legacy"] == 2
+    assert dry["retirable_non_runnable"] == 1
+    assert dry["by_category"] == {"koru_infrastructure_error": 1, "koru_non_runnable": 1, "shell_execution_error": 1}
+
+    backup = tmp_path / "backup.json"
+    reclass = triage_quarantined_tasks(store, apply=True, retire_non_runnable=False, backup_path=backup)
+    assert reclass["reclassified"] == 2 and reclass["retired"] == 0 and backup.is_file()
+    assert store.get_task(t_nr.task_id).error_class == "target_not_runnable"
+    assert store.get_task(t_nr.task_id).status == "quarantined"
+    assert store.get_task(t_infra.task_id).error_class == "infrastructure_error"
+
+    retired = triage_quarantined_tasks(store, apply=True, retire_non_runnable=True, backup_path=backup)
+    assert retired["retired"] == 1
+    assert store.get_task(t_nr.task_id).status == "cancelled"
+    assert store.get_task(t_infra.task_id).status == "quarantined"
+    assert store.get_task(t_shell.task_id).status == "quarantined"
+
+    assert auto_main(["--db", str(db_path), "triage-quarantine", "--json"]) == 0
+    cli_report = json.loads(capsys.readouterr().out)
+    assert cli_report["schema"] == "cotutorial.quarantine-triage/v1"
+    assert cli_report["total_quarantined"] == 2

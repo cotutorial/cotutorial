@@ -828,11 +828,14 @@ def ingest_planfile_payload(
     *,
     default_queue: str = "planfile:default",
     max_attempts: int = 3,
+    exclude_sprints: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """Ingest Planfile executable-queue JSON (single project or fleet) into per-project queues."""
     enqueued = 0
     deduplicated = 0
     quarantined_inputs = 0
+    skipped_non_runnable = 0
+    excluded = {str(s).strip().lower() for s in exclude_sprints if str(s).strip()}
     queues_touched: set[str] = set()
 
     candidates: List[Dict[str, Any]] = []
@@ -860,6 +863,10 @@ def ingest_planfile_payload(
 
     top_repo = str(data.get("repository") or data.get("project") or "").strip() if isinstance(data, dict) else ""
     for idx, item in enumerate(candidates):
+        sprint_val = str(item.get("sprint") or "").strip().lower()
+        if excluded and sprint_val in excluded:
+            skipped_non_runnable += 1
+            continue
         ticket_id = str(item.get("ticket_id") or item.get("id") or item.get("ticket") or "").strip()
         title = str(item.get("title") or item.get("name") or ticket_id or f"planfile-item-{idx + 1}").strip()
         project = str(
@@ -934,6 +941,7 @@ def ingest_planfile_payload(
         "enqueued": enqueued,
         "deduplicated": deduplicated,
         "quarantined_inputs": quarantined_inputs,
+        "skipped_non_runnable": skipped_non_runnable,
         "queues_touched": sorted(queues_touched),
     }
 
@@ -943,7 +951,7 @@ def ingest_planfile_cli(
     *,
     project_dir: Optional[str] = None,
     fleet: bool = False,
-    sprint: str = "all",
+    sprint: str = "active",
     timeout: float = 30.0,
 ) -> Dict[str, Any]:
     """Invoke `planfile executable-queue --format json` and ingest results into QueueStore."""
@@ -970,7 +978,8 @@ def ingest_planfile_cli(
     except Exception as exc:
         return {"ok": False, "error": f"Invalid planfile JSON: {exc}", "enqueued": 0}
     default_q = f"planfile:{Path(project_dir).name}" if project_dir else "planfile:default"
-    res = ingest_planfile_payload(store, data, default_queue=default_q)
+    exclude_sprints = ("backlog",) if str(sprint or "").strip().lower() in {"active", "current"} else ()
+    res = ingest_planfile_payload(store, data, default_queue=default_q, exclude_sprints=exclude_sprints)
     res["ok"] = True
     return res
 
@@ -1226,6 +1235,7 @@ class ContinuousQueueRunner:
         inbox_dir: Optional[Path | str] = None,
         planfile_projects: Sequence[str] = (),
         planfile_fleet: bool = False,
+        planfile_sprint: str = "active",
         intake_interval_seconds: float = 15.0,
         planfile_force_refresh_seconds: float = 600.0,
         prune_interval_seconds: float = 0.0,
@@ -1244,6 +1254,7 @@ class ContinuousQueueRunner:
         self.inbox_dir = Path(inbox_dir).expanduser() if inbox_dir else None
         self.planfile_projects = [str(p) for p in planfile_projects if str(p).strip()]
         self.planfile_fleet = bool(planfile_fleet)
+        self.planfile_sprint = str(planfile_sprint or "active").strip() or "active"
         self.intake_interval_seconds = max(0.1, float(intake_interval_seconds))
         self.planfile_force_refresh_seconds = max(1.0, float(planfile_force_refresh_seconds))
         self.prune_interval_seconds = max(0.0, float(prune_interval_seconds))
@@ -1299,7 +1310,7 @@ class ContinuousQueueRunner:
             except Exception as exc:
                 details["inbox_error"] = f"{type(exc).__name__}: {exc}"
         if self.planfile_fleet:
-            res = ingest_planfile_cli(self.store, fleet=True)
+            res = ingest_planfile_cli(self.store, fleet=True, sprint=self.planfile_sprint)
             total_enqueued += int(res.get("enqueued", 0))
             details["planfile_fleet"] = res
         elif self.planfile_projects:
@@ -1317,7 +1328,7 @@ class ContinuousQueueRunner:
                     self.counters["intake_skipped_unchanged"] += 1
                     proj_results.append({"project": proj, "ok": True, "skipped": True, "enqueued": 0})
                     continue
-                res = ingest_planfile_cli(self.store, project_dir=proj)
+                res = ingest_planfile_cli(self.store, project_dir=proj, sprint=self.planfile_sprint)
                 if res.get("ok"):
                     self._planfile_fingerprints[proj] = (fp, now)
                 total_enqueued += int(res.get("enqueued", 0))

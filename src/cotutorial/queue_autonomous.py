@@ -10,10 +10,13 @@ Wraps `cotutorial.queue_dispatchers` so that:
 
 from __future__ import annotations
 
+import argparse
+from collections import Counter
 import json
 import re
 import signal
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -34,7 +37,7 @@ _KORU_STATUS_RE = re.compile(r"koru\s+queue:\s+status=([a-zA-Z0-9_-]+)", re.IGNO
 
 DEFAULT_MAX_INFRA_RETRIES = 2
 HUMAN_WAIT_STATUSES = frozenset({"waiting_input", "human_required", "awaiting_human", "needs_input"})
-NON_RUNNABLE_STATUSES = frozenset({"target_not_runnable", "no_runnable_tickets", "not_runnable"})
+NON_RUNNABLE_STATUSES = frozenset({"target_not_runnable", "no_runnable_tickets", "not_runnable", "unsupported_executor"})
 INFRASTRUCTURE_ERROR_STATUSES = frozenset({
     "infrastructure_error",
     "environment_error",
@@ -152,12 +155,168 @@ def make_normalized_autonomous_executor(
     return _execute
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def classify_quarantined_task(task: QueueTask) -> Dict[str, Any]:
+    """Classify one quarantined task into its deterministic root-cause category."""
+    receipt = task.receipt if isinstance(task.receipt, dict) else {}
+    payload = task.payload if isinstance(task.payload, dict) else {}
+    ticket = payload.get("ticket") if isinstance(payload.get("ticket"), dict) else {}
+    sprint = str(ticket.get("sprint") or "").strip() or None
+    koru_status = (
+        parse_koru_queue_status(str(receipt.get("stdout") or ""), str(receipt.get("stderr") or ""))
+        if receipt.get("dispatcher") == "koru"
+        else None
+    )
+    if koru_status in NON_RUNNABLE_STATUSES or task.error_class == "target_not_runnable":
+        category, canonical, retirable = "koru_non_runnable", "target_not_runnable", True
+    elif koru_status in INFRASTRUCTURE_ERROR_STATUSES or task.error_class == "infrastructure_error":
+        category, canonical, retirable = "koru_infrastructure_error", "infrastructure_error", False
+    elif task.error_class == "schema_error":
+        category, canonical, retirable = "schema_error", "schema_error", False
+    elif task.error_class == "transient_comm_error":
+        category, canonical, retirable = "transient_comm_error", "transient_comm_error", False
+    elif task.kind == "shell":
+        category, canonical, retirable = "shell_execution_error", task.error_class or "execution_error", False
+    else:
+        category, canonical, retirable = "other_execution_error", task.error_class or "execution_error", False
+    return {
+        "task_id": task.task_id,
+        "queue_name": task.queue_name,
+        "kind": task.kind,
+        "sprint": sprint,
+        "current_error_class": task.error_class,
+        "canonical_error_class": canonical,
+        "koru_status": koru_status,
+        "category": category,
+        "retirable": retirable,
+        "misclassified": task.error_class != canonical,
+    }
+
+
+def triage_quarantined_tasks(
+    store: QueueStore,
+    *,
+    apply: bool = False,
+    retire_non_runnable: bool = False,
+    backup_path: Optional[Path] = None,
+    queue_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Audit, reclassify, and optionally retire non-runnable quarantined tasks with JSON backup."""
+    tasks = store.list_tasks(queue_name=queue_name or None, status="quarantined", limit=10000)
+    by_category: Counter[str] = Counter()
+    by_sprint: Counter[str] = Counter()
+    plan: List[tuple[QueueTask, Dict[str, Any], bool]] = []
+    misclassified = 0
+    retirable_count = 0
+
+    for task in tasks:
+        info = classify_quarantined_task(task)
+        by_category[info["category"]] += 1
+        by_sprint[info["sprint"] or "none"] += 1
+        if info["misclassified"]:
+            misclassified += 1
+        if info["retirable"]:
+            retirable_count += 1
+        retire_this = bool(retire_non_runnable and info["retirable"])
+        if info["misclassified"] or retire_this:
+            plan.append((task, info, retire_this))
+
+    reclassified = 0
+    retired = 0
+    written_backup: Optional[str] = None
+    if apply and plan:
+        dest = Path(backup_path).expanduser() if backup_path else store.db_path.with_name(
+            f"{store.db_path.stem}.triage-backup-{int(time.time())}.json"
+        )
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        snapshot = [
+            {
+                "task_id": t.task_id,
+                "queue_name": t.queue_name,
+                "status": t.status,
+                "attempts": t.attempts,
+                "last_error": t.last_error,
+                "error_class": t.error_class,
+                "payload": t.payload,
+                "receipt": t.receipt,
+                "classification": info,
+            }
+            for t, info, _ in plan
+        ]
+        dest.write_text(json.dumps({"tasks": snapshot}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        written_backup = str(dest)
+        for task, info, retire_this in plan:
+            receipt = dict(task.receipt or {})
+            receipt["triage"] = {
+                "category": info["category"],
+                "previous_error_class": task.error_class,
+                "retired": retire_this,
+            }
+            store.complete_task(
+                task.task_id,
+                status="cancelled" if retire_this else "quarantined",
+                error=task.last_error,
+                error_class=info["canonical_error_class"],
+                receipt=receipt,
+            )
+            if info["misclassified"]:
+                reclassified += 1
+            if retire_this:
+                retired += 1
+
+    return {
+        "schema": "cotutorial.quarantine-triage/v1",
+        "applied": bool(apply),
+        "retire_non_runnable": bool(retire_non_runnable),
+        "total_quarantined": len(tasks),
+        "by_category": dict(sorted(by_category.items())),
+        "by_sprint": dict(sorted(by_sprint.items())),
+        "misclassified_legacy": misclassified,
+        "retirable_non_runnable": retirable_count,
+        "reclassified": reclassified,
+        "retired": retired,
+        "backup_path": written_backup,
+    }
+
+
+def _build_autonomous_parser() -> argparse.ArgumentParser:
     parser = _base_build_parser()
     parser.prog = "python -m cotutorial.queue_autonomous"
+    sub_action = next(
+        action for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+    )
+    run_parser = sub_action.choices.get("run")
+    if run_parser is not None:
+        run_parser.add_argument("--planfile-sprint", default="active", help="Planfile sprint scope (default: active)")
+    p_triage = sub_action.add_parser("triage-quarantine", help="Audit, reclassify, or retire non-runnable quarantined tasks")
+    p_triage.add_argument("--queue", default="", help="Restrict triage to one queue name")
+    p_triage.add_argument("--apply", action="store_true", help="Persist classification updates and optional retirements")
+    p_triage.add_argument("--retire-non-runnable", action="store_true", help="Transition koru_non_runnable tasks to cancelled after JSON backup")
+    p_triage.add_argument("--backup", default="", help="Path for reversible pre-triage JSON backup")
+    p_triage.add_argument("--json", action="store_true", help="Emit JSON report")
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = _build_autonomous_parser()
     args = parser.parse_args(argv)
     db_path = Path(args.db).expanduser() if args.db else default_queue_db_path()
     store = QueueStore(db_path)
+
+    if args.command == "triage-quarantine":
+        out = triage_quarantined_tasks(
+            store,
+            apply=bool(args.apply),
+            retire_non_runnable=bool(args.retire_non_runnable),
+            backup_path=(Path(args.backup).expanduser() if args.backup else None),
+            queue_name=args.queue or None,
+        )
+        print(json.dumps(out, indent=2, ensure_ascii=False)) if args.json else print(
+            f"total={out['total_quarantined']} misclassified={out['misclassified_legacy']} "
+            f"retirable={out['retirable_non_runnable']} reclassified={out['reclassified']} retired={out['retired']}"
+        )
+        return 0
+
     executor = make_normalized_autonomous_executor(
         mode=args.dispatcher,
         willman_hub=args.willman_hub,
@@ -202,6 +361,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 inbox_dir=args.inbox_dir or None if idx == 0 else None,
                 planfile_projects=args.planfile_project if idx == 0 else (),
                 planfile_fleet=bool(args.planfile_fleet) if idx == 0 else False,
+                planfile_sprint=str(getattr(args, "planfile_sprint", "active") or "active"),
                 intake_interval_seconds=args.intake_interval,
                 planfile_force_refresh_seconds=args.planfile_refresh_seconds,
                 prune_interval_seconds=args.prune_interval if idx == 0 else 0.0,
