@@ -27,6 +27,7 @@ from cotutorial.ops_bridge import dispatch_ecosystem_uri
 from cotutorial.oqllm_bridge import generate_tutorial, resolve_oqllm_base
 from cotutorial.run_receipt import build_run_receipt, write_run_receipt
 from cotutorial.runner import (
+    DEFAULT_SHELL_COMMAND_TIMEOUT,
     _execute_step_commands,
     _parse_command_allowlist,
     execute_read_probe,
@@ -351,6 +352,7 @@ def dispatch_uri_action(
     cdp_port: int = 9222,
     dry_run: bool = False,
     yes: bool = False,
+    command_timeout: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Dispatch a single step action declared by canonical URI (`vm://`, `browser://`, `shell://`, `tui://`, `gui://`, `vui://`, `secret://`, `human://`)."""
     uri_raw = str(action.get("uri") or "").strip()
@@ -565,11 +567,12 @@ def dispatch_uri_action(
             return {"status": "planned", "uri": uri_raw, "result": {"command": cmd}, "message": f"Dry-run shell command: {cmd}"}
         if not cmd:
             return {"status": "failed", "uri": uri_raw, "message": "Missing shell payload command"}
-        timeout_raw = payload.get("timeout_seconds", payload.get("timeout", 15))
+        fallback_timeout = 15.0 if command_timeout is None else max(1.0, min(float(command_timeout), 3600.0))
+        timeout_raw = payload.get("timeout_seconds", payload.get("timeout", fallback_timeout))
         try:
             timeout_seconds = max(1.0, min(float(timeout_raw), 3600.0))
         except (TypeError, ValueError):
-            timeout_seconds = 15.0
+            timeout_seconds = fallback_timeout
         try:
             if payload.get("shell") or "\n" in cmd:
                 proc = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout_seconds)
@@ -700,6 +703,7 @@ def execute_tutorial_uribus(
     allow_shell_probes: bool = False,
     urtlog_state_dir: Optional[Path] = None,
     on_step_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+    command_timeout: int = DEFAULT_SHELL_COMMAND_TIMEOUT,
 ) -> Tuple[Tutorial, TutorialRun, Dict[str, Any]]:
     """Run a Tutorial step-by-step via UriBus with urirun acceptance gate, resume, and live urtlog mirror."""
     import secrets as py_secrets
@@ -960,7 +964,7 @@ def execute_tutorial_uribus(
                         step_results[sid] = {"status": "awaiting_human", "message": "Mutating step paused (pass --yes to authorize execution).", "bang_commands": step.bang_commands}
                         _emit_finish(step, step_results[sid], idx)
                         continue
-                    cmd_res = measured("shell", _execute_step_commands, step, global_allowed=global_allowed, per_step=per_step_allowed)
+                    cmd_res = measured("shell", _execute_step_commands, step, global_allowed=global_allowed, per_step=per_step_allowed, command_timeout=command_timeout)
                     step_results[sid] = cmd_res
                     step_status = str(cmd_res.get("status") or "passed")
                 else:
@@ -969,7 +973,7 @@ def execute_tutorial_uribus(
                         if scheme == "subactor" and step_status != "passed":
                             break
                         out = measured(scheme, dispatch_uri_action, act, vm=vm, cdp_port=cdp_port,
-                                       dry_run=dry_run, yes=yes)
+                                       dry_run=dry_run, yes=yes, command_timeout=command_timeout)
                         action_outcomes.append(out)
                         step_msg_parts.append(str(out.get("message") or ""))
                         if out.get("sensor_status"):
@@ -1148,6 +1152,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_run.add_argument("--yes", action="store_true")
     p_run.add_argument("--grant", default=None)
     p_run.add_argument("--human-done", action="store_true")
+    p_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=DEFAULT_SHELL_COMMAND_TIMEOUT)
 
     p_cdp = sub.add_parser("launch-browser", help="Build or launch VM Chrome with --remote-debugging-port")
     p_cdp.add_argument("--vm", default="default")
@@ -1176,6 +1181,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             tut_obj, uribus_path=args.uribus_log, vm=args.vm, cdp_port=args.cdp_port,
             dry_run=args.dry_run, yes=args.yes, grant_receipt=args.grant,
             resume_run_id=args.resume_run_id, mark_human_done=args.human_done,
+            command_timeout=args.command_timeout,
         )
         print(json.dumps({**summary, "step_results": run.step_results}, indent=2, ensure_ascii=False))
         if any(_has_subactor_action(item) for item in run.step_results.values()):
