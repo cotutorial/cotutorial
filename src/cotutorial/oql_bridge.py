@@ -203,6 +203,179 @@ def _parse_expect_clause(tokens: List[str]) -> Dict[str, Any]:
     return {key: value}
 
 
+def _pick_lang(is_pl: bool, pl: str, en: str) -> str:
+    return pl if is_pl else en
+
+
+def _append_if_note(notes: List[str], note: Optional[str]) -> None:
+    if note is not None:
+        notes.append(note)
+
+
+def _cmd_arg_or_token(
+    args: Dict[str, Any], toks: List[Any], arg_key: str, tok_idx: int, default: str = "",
+) -> str:
+    val = args.get(arg_key)
+    if not val:
+        val = toks[tok_idx] if len(toks) > tok_idx else default
+    return str(val) if val else default
+
+
+def _format_probe_cmd(
+    c: Dict[str, Any], toks: List[Any], is_pl: bool, probe_decl: Dict[str, Any],
+) -> Optional[str]:
+    parsed = _parse_probe_clause(toks)
+    probe_decl.update(parsed)
+    if not parsed:
+        return None
+    ptype = parsed.get("type")
+    return _pick_lang(
+        is_pl,
+        f"Weryfikacja maszynowa (PROBE {ptype}): {c['raw']}",
+        f"Machine verification (PROBE {ptype}): {c['raw']}",
+    )
+
+
+def _format_expect_cmd(
+    toks: List[Any], is_pl: bool, expect_decl: Dict[str, Any],
+) -> Optional[str]:
+    parsed = _parse_expect_clause(toks)
+    expect_decl.update(parsed)
+    if not parsed:
+        return None
+    key = next(iter(parsed))
+    return _pick_lang(
+        is_pl,
+        f"Oczekiwanie {key} = {parsed[key]!r}",
+        f"Expectation {key} = {parsed[key]!r}",
+    )
+
+
+def _format_pressure_note(args: Dict[str, Any], toks: List[Any], is_pl: bool) -> str:
+    sensor = _cmd_arg_or_token(args, toks, "sensor", 0, "PI1")
+    target = _cmd_arg_or_token(args, toks, "target", 1, "")
+    tol = args.get("tolerance")
+    tol_txt = f" (±{tol})" if tol else ""
+    return _pick_lang(
+        is_pl,
+        f"Zamknięta pętla regulacji ciśnienia {sensor} -> {target}{tol_txt}.",
+        f"Closed-loop pressure regulation on {sensor} -> {target}{tol_txt}.",
+    )
+
+
+def _format_delta_note(args: Dict[str, Any], toks: List[Any], is_pl: bool) -> str:
+    sensor = _cmd_arg_or_token(args, toks, "sensor", 0, "PI1")
+    operator = _cmd_arg_or_token(args, toks, "operator", 1, "<")
+    thr = _cmd_arg_or_token(args, toks, "threshold", 2, "")
+    win = _cmd_arg_or_token(args, toks, "window_s", 3, "")
+    return _pick_lang(
+        is_pl,
+        f"Kontrola zmiany bezwzględnej |Δ{sensor}| {operator} {thr} w oknie czasu {win} s.",
+        f"Monitor |Δ{sensor}| {operator} {thr} within {win} s window.",
+    )
+
+
+def _format_simple_cmd_note(
+    op: str, c: Dict[str, Any], toks: List[Any], is_pl: bool,
+) -> Optional[str]:
+    if op in ("RANGE", "MIN", "MAX"):
+        return _pick_lang(is_pl, f"Kryterium {op}: {c['raw']}", f"Criterion {op}: {c['raw']}")
+    if op == "SET" and len(toks) >= 2:
+        return f"SET {toks[0]} = {toks[1]}"
+    if op == "TIMER" and toks:
+        return _pick_lang(is_pl, f"Oczekiwanie {toks[0]}", f"Wait {toks[0]}")
+    if op in ("PASS", "FAIL") and toks:
+        return f"{op}: {toks[-1]}"
+    return None
+
+
+def _format_actuation_cmd_note(
+    op: str,
+    c: Dict[str, Any],
+    args: Dict[str, Any],
+    toks: List[Any],
+    is_pl: bool,
+    prompts: List[str],
+) -> Optional[str]:
+    if op == "PROMPT":
+        fallback = toks[0] if toks else c["raw"]
+        msg = str(args.get("message") or fallback)
+        prompts.append(msg)
+        return _pick_lang(is_pl, f"Ocena operatora (PROMPT): {msg}", f"Operator prompt: {msg}")
+    if op == "CALIBRATE_PRESSURE":
+        sensor = _cmd_arg_or_token(args, toks, "sensor", 0, "PI1")
+        return _pick_lang(
+            is_pl,
+            f"Kalibracja charakterystyki pneumatycznej toru i założonej maski dla sensora {sensor}.",
+            f"Calibrate pneumatic response and attached mask characteristics on {sensor}.",
+        )
+    if op == "PRESSURE":
+        return _format_pressure_note(args, toks, is_pl)
+    if op == "IF_DELTA_IN":
+        return _format_delta_note(args, toks, is_pl)
+    return _format_simple_cmd_note(op, c, toks, is_pl)
+
+
+def _process_block_command(
+    c: Dict[str, Any],
+    is_pl: bool,
+    notes: List[str],
+    prompts: List[str],
+    probe_decl: Dict[str, Any],
+    expect_decl: Dict[str, Any],
+) -> bool:
+    op = c["cmd"]
+    toks = c.get("tokens") or []
+    args = c.get("args") or {}
+    if op == "PROBE" and toks:
+        _append_if_note(notes, _format_probe_cmd(c, toks, is_pl, probe_decl))
+        return False
+    if op == "EXPECT" and toks:
+        _append_if_note(notes, _format_expect_cmd(toks, is_pl, expect_decl))
+        return False
+    _append_if_note(notes, _format_actuation_cmd_note(op, c, args, toks, is_pl, prompts))
+    return op in _HARDWARE_CMDS
+
+
+def _build_block_summary_dict(
+    btype: str,
+    name: str,
+    cmd_names: List[str],
+    notes: List[str],
+    is_human: bool,
+    actuates_hw: bool,
+    probe_decl: Dict[str, Any],
+    expect_decl: Dict[str, Any],
+    is_pl: bool,
+) -> Dict[str, Any]:
+    if not notes:
+        notes.append(
+            _pick_lang(
+                is_pl,
+                f"Wykonaj blok {btype}: {name} ({', '.join(cmd_names[:6])}).",
+                f"Run {btype}: {name}.",
+            )
+        )
+    if probe_decl and expect_decl:
+        probe_decl = dict(probe_decl, expect=dict(expect_decl))
+    if is_human:
+        actor, kind, boundary = "human", "manual", "operator_oql_prompt"
+    else:
+        actor, boundary = "machine", None
+        kind = "write" if actuates_hw else "read"
+    return {
+        "name": name,
+        "type": btype,
+        "actor": actor,
+        "kind": kind,
+        "requires_grant": bool(actuates_hw and not is_human),
+        "boundary_code": boundary,
+        "description": " ".join(notes),
+        "commands": cmd_names,
+        "probe": probe_decl or None,
+    }
+
+
 def _describe_block_human(block: Dict[str, Any], lang: str = "pl") -> Dict[str, Any]:
     """Build deterministic human-readable explanation and actor classification for an OQL block."""
     btype = block["type"]
@@ -218,84 +391,12 @@ def _describe_block_human(block: Dict[str, Any], lang: str = "pl") -> Dict[str, 
     expect_decl: Dict[str, Any] = {}
 
     for c in cmds:
-        op = c["cmd"]
-        toks = c.get("tokens") or []
-        args = c.get("args") or {}
-        if op == "PROBE" and toks:
-            parsed_probe = _parse_probe_clause(toks)
-            probe_decl.update(parsed_probe)
-            if parsed_probe:
-                notes.append(
-                    (f"Weryfikacja maszynowa (PROBE {parsed_probe.get('type')}): {c['raw']}")
-                    if is_pl else f"Machine verification (PROBE {parsed_probe.get('type')}): {c['raw']}"
-                )
-            continue
-        if op == "EXPECT" and toks:
-            parsed_expect = _parse_expect_clause(toks)
-            expect_decl.update(parsed_expect)
-            if parsed_expect:
-                expect_key = next(iter(parsed_expect))
-                notes.append(
-                    (f"Oczekiwanie {expect_key} = {parsed_expect[expect_key]!r}")
-                    if is_pl else f"Expectation {expect_key} = {parsed_expect[expect_key]!r}"
-                )
-            continue
-        if op in _HARDWARE_CMDS:
+        if _process_block_command(c, is_pl, notes, prompts, probe_decl, expect_decl):
             actuates_hw = True
-        if op == "PROMPT":
-            msg = str(args.get("message") or (toks[0] if toks else c["raw"]))
-            prompts.append(msg)
-            notes.append((f"Ocena operatora (PROMPT): {msg}") if is_pl else f"Operator prompt: {msg}")
-        elif op == "CALIBRATE_PRESSURE":
-            sensor = str(args.get("sensor") or (toks[0] if toks else "PI1"))
-            notes.append(
-                f"Kalibracja charakterystyki pneumatycznej toru i założonej maski dla sensora {sensor}."
-                if is_pl else f"Calibrate pneumatic response and attached mask characteristics on {sensor}."
-            )
-        elif op == "PRESSURE":
-            sensor = str(args.get("sensor") or (toks[0] if toks else "PI1"))
-            target = str(args.get("target") or (toks[1] if len(toks) > 1 else ""))
-            tol = args.get("tolerance")
-            tol_txt = f" (±{tol})" if tol else ""
-            notes.append(
-                f"Zamknięta pętla regulacji ciśnienia {sensor} -> {target}{tol_txt}."
-                if is_pl else f"Closed-loop pressure regulation on {sensor} -> {target}{tol_txt}."
-            )
-        elif op == "IF_DELTA_IN":
-            sensor = str(args.get("sensor") or (toks[0] if toks else "PI1"))
-            operator = str(args.get("operator") or (toks[1] if len(toks) > 1 else "<"))
-            thr = str(args.get("threshold") or (toks[2] if len(toks) > 2 else ""))
-            win = str(args.get("window_s") or (toks[3] if len(toks) > 3 else ""))
-            notes.append(
-                f"Kontrola zmiany bezwzględnej |Δ{sensor}| {operator} {thr} w oknie czasu {win} s."
-                if is_pl else f"Monitor |Δ{sensor}| {operator} {thr} within {win} s window."
-            )
-        elif op in ("RANGE", "MIN", "MAX"):
-            notes.append((f"Kryterium {op}: {c['raw']}") if is_pl else f"Criterion {op}: {c['raw']}")
-        elif op == "SET" and len(toks) >= 2:
-            notes.append(f"SET {toks[0]} = {toks[1]}")
-        elif op == "TIMER" and toks:
-            notes.append((f"Oczekiwanie {toks[0]}") if is_pl else f"Wait {toks[0]}")
-        elif op in ("PASS", "FAIL") and toks:
-            notes.append(f"{op}: {toks[-1]}")
 
-    if not notes:
-        notes.append((f"Wykonaj blok {btype}: {name} ({', '.join(cmd_names[:6])}).") if is_pl else f"Run {btype}: {name}.")
-
-    is_human = bool(prompts)
-    if probe_decl and expect_decl:
-        probe_decl = dict(probe_decl, expect=dict(expect_decl))
-    return {
-        "name": name,
-        "type": btype,
-        "actor": "human" if is_human else "machine",
-        "kind": "manual" if is_human else ("write" if actuates_hw else "read"),
-        "requires_grant": bool(actuates_hw and not is_human),
-        "boundary_code": "operator_oql_prompt" if is_human else None,
-        "description": " ".join(notes),
-        "commands": cmd_names,
-        "probe": probe_decl or None,
-    }
+    return _build_block_summary_dict(
+        btype, name, cmd_names, notes, bool(prompts), actuates_hw, probe_decl, expect_decl, is_pl,
+    )
 
 
 def _enrich_with_oqllm(
@@ -325,6 +426,217 @@ def _enrich_with_oqllm(
         return None
 
 
+def _collect_required_commands(runnable: List[Dict[str, Any]]) -> List[str]:
+    all_cmds: set[str] = set()
+    for b in runnable:
+        for c in b.get("cmds") or ():
+            all_cmds.add(c["cmd"])
+    return [c for c in ("CALIBRATE_PRESSURE", "PRESSURE", "IF_DELTA_IN") if c in all_cmds]
+
+
+def _resolve_api_url(
+    scenarios_api_url: Optional[str], connect_url: Optional[str], sid: str,
+) -> str:
+    if scenarios_api_url:
+        return scenarios_api_url
+    return derive_scenarios_api_url(connect_url, sid) if connect_url else ""
+
+
+def _extract_runnable_blocks(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
+    runnable = [b for b in parsed["blocks"] if b["type"] in ("TASK", "TEST_STEP", "TEST", "GOAL")]
+    if not runnable:
+        raise ValueError("OQL scenario contains no TASK or TEST_STEP blocks")
+    return runnable
+
+
+def _build_oql_store_probe_step(
+    sid: str, api_url: str, connect_url: Optional[str], req_cmds: List[str], is_pl: bool,
+) -> TutorialStep:
+    shown_cmds = req_cmds or ["VERSION: 6"]
+    return TutorialStep(
+        id="step-0-oql-store-probe",
+        title=_pick_lang(is_pl, f"Zweryfikuj scenariusz '{sid}' w API oql-store", f"Verify '{sid}' in oql-store API"),
+        actor="machine",
+        kind="read",
+        description=_pick_lang(
+            is_pl,
+            f"Sprawdza endpoint {api_url} pod kątem obecności scenariusza i komend {shown_cmds}.",
+            f"Probes {api_url} for scenario DSL and required commands {shown_cmds}.",
+        ),
+        probe={"type": "oql_scenario_store", "url": api_url, "required_commands": req_cmds},
+        bang_links=[connect_url] if connect_url else [api_url],
+        bang_commands=[f"curl -sf {api_url} | head -c 300"],
+    )
+
+
+def _build_twinerd_vm_probe_step(prev_deps: List[str], is_pl: bool) -> TutorialStep:
+    return TutorialStep(
+        id="step-0b-twinerd-vm",
+        title=_pick_lang(is_pl, "Wykryj aktywną VM Twinerd (noVNC / KVM)", "Discover active Twinerd VM (noVNC / KVM)"),
+        actor="machine",
+        kind="read",
+        depends_on=list(prev_deps),
+        description=_pick_lang(
+            is_pl,
+            "Sprawdza dostępność pulpitu noVNC i łącznika KVM do pokazu na żywo w VM.",
+            "Probes Twinerd noVNC workspace and KVM readiness for live VM execution.",
+        ),
+        probe={"type": "twinerd_vm_probe"},
+        bang_commands=["cotutorial twinerd status"],
+    )
+
+
+def _build_initial_probe_steps(
+    sid: str,
+    api_url: str,
+    connect_url: Optional[str],
+    req_cmds: List[str],
+    include_twinerd_probe: bool,
+    is_pl: bool,
+) -> tuple[List[TutorialStep], List[str]]:
+    steps: List[TutorialStep] = []
+    prev_deps: List[str] = []
+    if api_url:
+        probe_step = _build_oql_store_probe_step(sid, api_url, connect_url, req_cmds, is_pl)
+        steps.append(probe_step)
+        prev_deps = [probe_step.id]
+    if include_twinerd_probe:
+        vm_step = _build_twinerd_vm_probe_step(prev_deps, is_pl)
+        steps.append(vm_step)
+        prev_deps = [vm_step.id]
+    return steps, prev_deps
+
+
+def _enrich_if_requested(
+    source: str,
+    block_specs: List[Dict[str, Any]],
+    lang: str,
+    explain_via_oqllm: bool,
+    oqllm_base: Optional[str],
+    oqllm_api_key: Optional[str],
+) -> Optional[Dict[str, Any]]:
+    if not explain_via_oqllm:
+        return None
+    return _enrich_with_oqllm(source, block_specs, lang=lang, base_url=oqllm_base, api_key=oqllm_api_key)
+
+
+def _resolve_llm_steps_and_summary(
+    llm_data: Optional[Dict[str, Any]],
+    version: Any,
+    sid: str,
+    block_count: int,
+    is_pl: bool,
+) -> tuple[Dict[str, Any], str]:
+    data = llm_data if isinstance(llm_data, dict) else {}
+    raw_steps = data.get("step_explanations")
+    llm_steps = raw_steps if isinstance(raw_steps, dict) else {}
+    raw_summary = str(data.get("summary") or "").strip()
+    default_summary = _pick_lang(
+        is_pl,
+        f"Interaktywny przewodnik Co-Tutorial wygenerowany z OQL v{version} ({sid}, {block_count} bloków).",
+        f"Interactive Co-Tutorial compiled from OQL v{version} ({sid}, {block_count} blocks).",
+    )
+    return llm_steps, raw_summary or default_summary
+
+
+def _build_single_block_step(
+    idx: int,
+    spec: Dict[str, Any],
+    llm_steps: Dict[str, Any],
+    prev_deps: List[str],
+    used_ids: set[str],
+    sid: str,
+    connect_url: Optional[str],
+    include_twinerd_probe: bool,
+) -> TutorialStep:
+    base_id = f"step-{idx}-{_slug(spec['name'], fallback=spec['type'].lower())}"
+    step_id = base_id if base_id not in used_ids else f"{base_id}-{idx}"
+    used_ids.add(step_id)
+    human_desc = str(llm_steps.get(spec["name"]) or "").strip() or spec["description"]
+    bang_cmds = (
+        [f"cotutorial twinerd demo oql-{_slug(sid)} --dry-run"]
+        if (include_twinerd_probe and spec["actor"] == "machine")
+        else []
+    )
+    return TutorialStep(
+        id=step_id,
+        title=f"[{spec['type']}] {spec['name']}",
+        actor=spec["actor"],
+        kind=spec["kind"],
+        depends_on=list(prev_deps),
+        description=human_desc,
+        boundary_code=spec["boundary_code"],
+        requires_grant=spec["requires_grant"],
+        probe=spec.get("probe"),
+        bang_links=[connect_url] if connect_url else [],
+        bang_commands=bang_cmds,
+    )
+
+
+def _build_block_tutorial_steps(
+    block_specs: List[Dict[str, Any]],
+    llm_steps: Dict[str, Any],
+    prev_deps: List[str],
+    used_ids: set[str],
+    sid: str,
+    connect_url: Optional[str],
+    include_twinerd_probe: bool,
+) -> tuple[List[TutorialStep], List[str]]:
+    built: List[TutorialStep] = []
+    deps = list(prev_deps)
+    for idx, spec in enumerate(block_specs, start=1):
+        step = _build_single_block_step(
+            idx, spec, llm_steps, deps, used_ids, sid, connect_url, include_twinerd_probe,
+        )
+        built.append(step)
+        deps = [step.id]
+    return built, deps
+
+
+def _has_safe_pump_off(runnable: List[Dict[str, Any]]) -> bool:
+    for b in runnable[-2:]:
+        for c in b.get("cmds") or ():
+            raw = c["raw"].lower()
+            if c["cmd"] == "SET" and "pump" in raw and "off" in raw:
+                return True
+    return False
+
+
+def _build_final_safety_step(
+    runnable: List[Dict[str, Any]],
+    version: Any,
+    prev_deps: List[str],
+    connect_url: Optional[str],
+    is_pl: bool,
+) -> TutorialStep:
+    safe_end = _has_safe_pump_off(runnable)
+    tail_pl = (
+        "Widoczne wyłączenie pompy na końcu scenariusza."
+        if safe_end
+        else "Uwaga: zweryfikuj ręcznie wyłączenie pompy i zamknięcie zaworów po teście."
+    )
+    tail_en = (
+        "Pump switch-off observed at end of scenario."
+        if safe_end
+        else "Warning: verify pump off and valve closure manually."
+    )
+    desc = _pick_lang(
+        is_pl,
+        f"Zakończono {len(runnable)} bloków OQL v{version}. {tail_pl}",
+        f"Completed {len(runnable)} OQL v{version} blocks. {tail_en}",
+    )
+    return TutorialStep(
+        id="step-final-safety-review",
+        title=_pick_lang(is_pl, "Potwierdzenie stanu bezpiecznego i raportu", "Confirm safe end-state and protocol report"),
+        actor="human",
+        kind="manual",
+        boundary_code="final_safety_review",
+        depends_on=list(prev_deps),
+        description=desc,
+        bang_links=[connect_url] if connect_url else [],
+    )
+
+
 def oql_to_tutorial(
     source: str,
     *,
@@ -345,113 +657,26 @@ def oql_to_tutorial(
     title_base = meta.get("scenario") or sid
     is_pl = lang.lower().startswith("pl")
 
-    api_url = scenarios_api_url or (derive_scenarios_api_url(connect_url, sid) if connect_url else "")
-    runnable = [b for b in parsed["blocks"] if b["type"] in ("TASK", "TEST_STEP", "TEST", "GOAL")]
-    if not runnable:
-        raise ValueError("OQL scenario contains no TASK or TEST_STEP blocks")
-
-    all_cmds = sorted({c["cmd"] for b in runnable for c in (b.get("cmds") or [])})
-    req_cmds = [c for c in ("CALIBRATE_PRESSURE", "PRESSURE", "IF_DELTA_IN") if c in all_cmds]
-
-    steps: List[TutorialStep] = []
-    prev_deps: List[str] = []
-
-    if api_url:
-        sid_probe = "step-0-oql-store-probe"
-        steps.append(
-            TutorialStep(
-                id=sid_probe,
-                title=f"Zweryfikuj scenariusz '{sid}' w API oql-store" if is_pl else f"Verify '{sid}' in oql-store API",
-                actor="machine",
-                kind="read",
-                description=(
-                    f"Sprawdza endpoint {api_url} pod kątem obecności scenariusza i komend {req_cmds or ['VERSION: 6']}."
-                    if is_pl else f"Probes {api_url} for scenario DSL and required commands {req_cmds or ['VERSION: 6']}."
-                ),
-                probe={"type": "oql_scenario_store", "url": api_url, "required_commands": req_cmds},
-                bang_links=[connect_url] if connect_url else [api_url],
-                bang_commands=[f"curl -sf {api_url} | head -c 300"],
-            )
-        )
-        prev_deps = [sid_probe]
-
-    if include_twinerd_probe:
-        sid_vm = "step-0b-twinerd-vm"
-        steps.append(
-            TutorialStep(
-                id=sid_vm,
-                title="Wykryj aktywną VM Twinerd (noVNC / KVM)" if is_pl else "Discover active Twinerd VM (noVNC / KVM)",
-                actor="machine",
-                kind="read",
-                depends_on=list(prev_deps),
-                description=(
-                    "Sprawdza dostępność pulpitu noVNC i łącznika KVM do pokazu na żywo w VM."
-                    if is_pl else "Probes Twinerd noVNC workspace and KVM readiness for live VM execution."
-                ),
-                probe={"type": "twinerd_vm_probe"},
-                bang_commands=["cotutorial twinerd status"],
-            )
-        )
-        prev_deps = [sid_vm]
+    runnable = _extract_runnable_blocks(parsed)
+    req_cmds = _collect_required_commands(runnable)
+    api_url = _resolve_api_url(scenarios_api_url, connect_url, sid)
+    steps, prev_deps = _build_initial_probe_steps(
+        sid, api_url, connect_url, req_cmds, include_twinerd_probe, is_pl,
+    )
 
     block_specs = [_describe_block_human(b, lang=lang) for b in runnable]
-    llm_data = _enrich_with_oqllm(
-        source, block_specs, lang=lang, base_url=oqllm_base, api_key=oqllm_api_key,
-    ) if explain_via_oqllm else None
-    llm_steps = (llm_data or {}).get("step_explanations") if isinstance((llm_data or {}).get("step_explanations"), dict) else {}
-
-    used_ids = {s.id for s in steps}
-    for idx, spec in enumerate(block_specs, start=1):
-        base_id = f"step-{idx}-{_slug(spec['name'], fallback=spec['type'].lower())}"
-        step_id = base_id if base_id not in used_ids else f"{base_id}-{idx}"
-        used_ids.add(step_id)
-        human_desc = str(llm_steps.get(spec["name"]) or "").strip() or spec["description"]
-        steps.append(
-            TutorialStep(
-                id=step_id,
-                title=f"[{spec['type']}] {spec['name']}",
-                actor=spec["actor"],
-                kind=spec["kind"],
-                depends_on=list(prev_deps),
-                description=human_desc,
-                boundary_code=spec["boundary_code"],
-                requires_grant=spec["requires_grant"],
-                probe=spec.get("probe"),
-                bang_links=[connect_url] if connect_url else [],
-                bang_commands=(
-                    [f"cotutorial twinerd demo oql-{_slug(sid)} --dry-run"]
-                    if (include_twinerd_probe and spec["actor"] == "machine")
-                    else []
-                ),
-            )
-        )
-        prev_deps = [step_id]
-
-    last_cmds = runnable[-1].get("cmds") or []
-    safe_end = any(c["cmd"] == "SET" and "pump" in c["raw"].lower() and "off" in c["raw"].lower() for b in runnable[-2:] for c in (b.get("cmds") or []))
-    steps.append(
-        TutorialStep(
-            id="step-final-safety-review",
-            title="Potwierdzenie stanu bezpiecznego i raportu" if is_pl else "Confirm safe end-state and protocol report",
-            actor="human",
-            kind="manual",
-            boundary_code="final_safety_review",
-            depends_on=list(prev_deps),
-            description=(
-                f"Zakończono {len(runnable)} bloków OQL v{parsed['version']}. "
-                + ("Widoczne wyłączenie pompy na końcu scenariusza." if safe_end else "Uwaga: zweryfikuj ręcznie wyłączenie pompy i zamknięcie zaworów po teście.")
-                if is_pl else
-                f"Completed {len(runnable)} OQL v{parsed['version']} blocks. "
-                + ("Pump switch-off observed at end of scenario." if safe_end else "Warning: verify pump off and valve closure manually.")
-            ),
-            bang_links=[connect_url] if connect_url else [],
-        )
+    llm_data = _enrich_if_requested(
+        source, block_specs, lang, explain_via_oqllm, oqllm_base, oqllm_api_key,
     )
-
-    summary = str((llm_data or {}).get("summary") or "").strip() or (
-        f"Interaktywny przewodnik Co-Tutorial wygenerowany z OQL v{parsed['version']} ({sid}, {len(runnable)} bloków)."
-        if is_pl else f"Interactive Co-Tutorial compiled from OQL v{parsed['version']} ({sid}, {len(runnable)} blocks)."
+    llm_steps, summary = _resolve_llm_steps_and_summary(
+        llm_data, parsed["version"], sid, len(runnable), is_pl,
     )
+    block_steps, prev_deps = _build_block_tutorial_steps(
+        block_specs, llm_steps, prev_deps, {s.id for s in steps}, sid, connect_url, include_twinerd_probe,
+    )
+    steps.extend(block_steps)
+    steps.append(_build_final_safety_step(runnable, parsed["version"], prev_deps, connect_url, is_pl))
+
     tut = Tutorial(
         id=f"oql-{_slug(sid, fallback='scenario')}",
         title=title_base,
