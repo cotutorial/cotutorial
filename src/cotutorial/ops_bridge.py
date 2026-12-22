@@ -58,6 +58,17 @@ def parse_var_entries(entries: Sequence[str]) -> Dict[str, str]:
 
 def _replace_vars(obj: Any, variables: Mapping[str, str], unresolved: set[str]) -> Any:
     if isinstance(obj, str):
+        prefix = "twinerd-action "
+        if obj.startswith(prefix):
+            payload_raw = obj[len(prefix):]
+            try:
+                payload_obj = json.loads(payload_raw)
+            except ValueError:
+                payload_obj = None
+            if payload_obj is not None:
+                rendered_payload = _replace_vars(payload_obj, variables, unresolved)
+                return prefix + json.dumps(rendered_payload, ensure_ascii=False, separators=(",", ":"))
+
         def _sub(match: re.Match[str]) -> str:
             name = match.group(1).strip()
             if name in variables:
@@ -80,10 +91,13 @@ def render_tutorial_vars(
     fail_on_unresolved: bool = True,
 ) -> Tutorial:
     """Render `{{key}}` placeholders recursively and recompute `plan_hash`."""
+    effective_vars = dict(variables)
+    if "login_url" not in effective_vars and "origin" in effective_vars:
+        effective_vars["login_url"] = effective_vars["origin"]
     unresolved: set[str] = set()
     raw = tut.to_dict()
     raw.pop("plan_hash", None)
-    rendered = _replace_vars(raw, variables, unresolved)
+    rendered = _replace_vars(raw, effective_vars, unresolved)
     if fail_on_unresolved and unresolved:
         raise ValueError("Unresolved tutorial template variable(s): " + ", ".join(sorted(unresolved)))
     rendered.pop("plan_hash", None)
