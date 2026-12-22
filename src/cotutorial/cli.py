@@ -130,6 +130,16 @@ def _browser_connector(parser: argparse.ArgumentParser) -> None:
                         help="Open the selected Twinerd viewer locally on attach (curllm)")
 
 
+def _positive_command_timeout(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid integer value: {raw!r}") from exc
+    if value <= 0:
+        raise argparse.ArgumentTypeError("--command-timeout must be a positive integer")
+    return value
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cotutorial",
@@ -255,7 +265,7 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Target execution environment for --executor surface (default: local)")
     p_run.add_argument("--env-target", dest="env_target", default=None,
                        help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
-    p_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
+    p_run.add_argument("--command-timeout", dest="command_timeout", type=_positive_command_timeout, default=30,
                        help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_run.add_argument("--max-workers", dest="max_workers", type=int, default=None,
                        help="Max parallel workers for independent machine steps within a wave (default: 1 or COTUTORIAL_MAX_WORKERS)")
@@ -594,7 +604,7 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Target execution environment for --executor surface (default: local)")
     p_reg_run.add_argument("--env-target", dest="env_target", default=None,
                            help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
-    p_reg_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
+    p_reg_run.add_argument("--command-timeout", dest="command_timeout", type=_positive_command_timeout, default=30,
                            help="Per-command timeout in seconds for --executor shell (default: 30)")
     p_reg_run.add_argument("--max-workers", dest="max_workers", type=int, default=None,
                            help="Max parallel workers for independent machine steps within a wave (default: 1 or COTUTORIAL_MAX_WORKERS)")
@@ -1197,6 +1207,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 receipt_out=args.receipt_out,
                 allowed_commands=tuple(args.cmd),
                 allow_shell_probes=args.allow_shell_probes,
+                command_timeout=args.command_timeout,
                 urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
                 on_step_event=(live_renderer.handle_event if live_renderer else None),
             )
@@ -2195,6 +2206,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     yes=args.yes,
                     grant_receipt=args.grant_receipt,
                     mark_human_done=args.human_done,
+                    command_timeout=args.command_timeout,
                     urtlog_state_dir=(Path(args.urtlog_state).expanduser() if args.urtlog_state else None),
                     on_step_event=(live_renderer.handle_event if live_renderer else None),
                 )
