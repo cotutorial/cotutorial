@@ -677,6 +677,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_surf.add_argument("--target", default="default")
     p_surf.add_argument("--json", action="store_true")
 
+    from cotutorial.queue_cli import configure_queue_parser
+
+    p_queue = sub.add_parser(
+        "queue",
+        help="Manage continuous unbounded multi-queue tickets and live operational tasks",
+    )
+    configure_queue_parser(p_queue, command_dest="queue_command")
+
     return parser
 
 
@@ -2356,6 +2364,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(f"Saved registry tutorial: {effective_id} ({args.visibility})")
                 print(f"!cotutorial run {effective_id}")
             return 0
+
+    if args.command == "queue":
+        from cotutorial.queue_cli import dispatch_queue
+
+        return dispatch_queue(args, command_attr="queue_command")
 
     if args.command == "surfaces":
         from cotutorial.surface_executor import discover_surfaces

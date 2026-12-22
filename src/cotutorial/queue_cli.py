@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import threading
@@ -24,16 +25,36 @@ def _print_json(data: Any) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="python -m cotutorial.queue_cli",
-        description="Co-Tutorial continuous unbounded multi-queue ticket & live-task engine",
+def resolve_queue_db_path(raw_db: str = "", base: Optional[Path] = None) -> Path:
+    """Resolve the queue SQLite path, preferring an existing queues-live.sqlite3 over an absent default."""
+    if raw_db:
+        return Path(raw_db).expanduser()
+    custom = os.environ.get("COTUTORIAL_QUEUE_DB", "").strip()
+    if custom:
+        return Path(custom).expanduser()
+    default_db = default_queue_db_path(base=base)
+    live_db = default_db.with_name("queues-live.sqlite3")
+    if live_db.exists() and not default_db.exists():
+        return live_db
+    return default_db
+
+
+def configure_queue_parser(
+    parser: argparse.ArgumentParser,
+    *,
+    command_dest: str = "command",
+) -> argparse.ArgumentParser:
+    """Attach queue CLI flags and subcommands onto an argparse parser."""
+    parser.add_argument(
+        "--db",
+        default="",
+        help="Path to SQLite WAL queue database (default: repo queues-live.sqlite3 if present, else queues.sqlite3)",
     )
-    parser.add_argument("--db", default="", help="Path to SQLite WAL queue database (default: repo .subactor/recovery/cotutorial/queues.sqlite3)")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
     sub_common = argparse.ArgumentParser(add_help=False)
+    sub_common.add_argument("--db", default=argparse.SUPPRESS, help="Path to SQLite WAL queue database")
     sub_common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit machine-readable JSON output")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest=command_dest, required=True)
 
     p_enq = sub.add_parser("enqueue", parents=[sub_common], help="Enqueue a live/ad-hoc task into any named queue (auto-created)")
     p_enq.add_argument("--queue", required=True, help="Queue name (e.g. live:ops, planfile:oqlos)")
@@ -94,13 +115,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    db_path = Path(args.db).expanduser() if args.db else default_queue_db_path()
+def build_parser() -> argparse.ArgumentParser:
+    """Build standalone parser for ``python -m cotutorial.queue_cli``."""
+    parser = argparse.ArgumentParser(
+        prog="python -m cotutorial.queue_cli",
+        description="Co-Tutorial continuous unbounded multi-queue ticket & live-task engine",
+    )
+    return configure_queue_parser(parser, command_dest="command")
+
+
+def dispatch_queue(args: argparse.Namespace, *, command_attr: str = "command") -> int:
+    """Dispatch parsed ``queue`` arguments using ``resolve_queue_db_path``."""
+    cmd = getattr(args, command_attr)
+    db_path = resolve_queue_db_path(getattr(args, "db", ""))
     store = QueueStore(db_path)
 
-    if args.command == "enqueue":
+    if cmd == "enqueue":
         try:
             payload = json.loads(args.payload)
             if not isinstance(payload, dict):
@@ -121,7 +151,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _print_json(out) if args.json else print(f"{'enqueued' if created else 'deduplicated'} {task.task_id} in {task.queue_name}")
         return 0
 
-    if args.command == "ingest-planfile":
+    if cmd == "ingest-planfile":
         res = ingest_planfile_cli(
             store,
             project_dir=args.project or None,
@@ -131,12 +161,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _print_json(res) if args.json else print(f"planfile ingest: ok={res.get('ok')} enqueued={res.get('enqueued')} dedup={res.get('deduplicated', 0)}")
         return 0 if res.get("ok") else 1
 
-    if args.command == "ingest-inbox":
+    if cmd == "ingest-inbox":
         res = ingest_inbox_dir(store, args.inbox_dir)
         _print_json(res) if args.json else print(f"inbox ingest: files={res['files_processed']} enqueued={res['enqueued']} malformed={res['malformed']}")
         return 0
 
-    if args.command == "status":
+    if cmd == "status":
         summary = store.summary()
         if args.json:
             _print_json(summary)
@@ -152,7 +182,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"  - {q['queue_name']}: pending={c.get('pending', 0)} running={c.get('running', 0)} done={c.get('done', 0)} human={c.get('awaiting_human', 0)} quarantined={c.get('quarantined', 0)}")
         return 0
 
-    if args.command == "list":
+    if cmd == "list":
         tasks = store.list_tasks(
             queue_name=args.queue or None,
             status=args.status or None,
@@ -165,7 +195,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"{t.task_id} [{t.queue_name}] {t.status} ({t.attempts}/{t.max_attempts}) {t.title}")
         return 0
 
-    if args.command == "drain":
+    if cmd == "drain":
         runner = ContinuousQueueRunner(
             store,
             inbox_dir=args.inbox_dir or None,
@@ -175,7 +205,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _print_json(res) if args.json else print(f"drained={res['processed']} done={res['counters']['done']} quarantined={res['counters']['quarantined']} awaiting_human={res['counters']['awaiting_human']}")
         return 0
 
-    if args.command == "run":
+    if cmd == "run":
         stop_event = threading.Event()
 
         def _handle_sig(_signum: int, _frame: Any) -> None:
@@ -225,7 +255,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _print_json(payload) if args.json else print(f"stopped workers={worker_count} summary={store.summary()['totals']}")
         return 0
 
-    if args.command == "requeue":
+    if cmd == "requeue":
         count = store.requeue(
             task_id=args.task_id or None,
             queue_name=args.queue or None,
@@ -233,17 +263,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _print_json({"requeued": count}) if args.json else print(f"requeued={count}")
         return 0
 
-    if args.command == "recover":
+    if cmd == "recover":
         count = store.reclaim_expired_leases()
         _print_json({"reclaimed": count}) if args.json else print(f"reclaimed={count}")
         return 0
 
-    if args.command == "prune":
+    if cmd == "prune":
         res = store.prune_completed(older_than_seconds=args.older_than_seconds, max_keep=args.max_keep)
         _print_json(res) if args.json else print(f"pruned={res['deleted']}")
         return 0
 
-    if args.command == "schema":
+    if cmd == "schema":
         tut = build_queue_control_tutorial(
             db_path=db_path,
             inbox_dir=args.inbox_dir or None,
@@ -253,6 +283,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     return 2
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Parse arguments and execute standalone ``cotutorial.queue_cli`` command."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return dispatch_queue(args, command_attr="command")
 
 
 if __name__ == "__main__":
