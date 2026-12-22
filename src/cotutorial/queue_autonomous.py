@@ -38,12 +38,43 @@ _KORU_STATUS_RE = re.compile(r"koru\s+queue:\s+status=([a-zA-Z0-9_-]+)", re.IGNO
 DEFAULT_MAX_INFRA_RETRIES = 2
 HUMAN_WAIT_STATUSES = frozenset({"waiting_input", "human_required", "awaiting_human", "needs_input"})
 NON_RUNNABLE_STATUSES = frozenset({"target_not_runnable", "no_runnable_tickets", "not_runnable", "unsupported_executor"})
+EXTERNALLY_SETTLED_PLANFILE_STATUSES = frozenset({"done", "completed", "closed", "cancelled", "canceled"})
+EXTERNALLY_CLAIMED_PLANFILE_STATUSES = frozenset({"in_progress", "running", "claimed", "review"})
+EXTERNAL_HUMAN_WAIT_PLANFILE_STATUSES = frozenset({"blocked", "awaiting_human", "paused"})
 INFRASTRUCTURE_ERROR_STATUSES = frozenset({
     "infrastructure_error",
     "environment_error",
     "import_error",
     "dependency_error",
 })
+
+
+def read_planfile_ticket_status(repo_path: str, ticket_id: str) -> Optional[str]:
+    """Read current Planfile status for ``ticket_id`` from local ``.planfile`` cache."""
+    if not repo_path or not ticket_id:
+        return None
+    fast_path = Path(repo_path) / ".planfile" / "sprints" / "current.yaml.fast.json"
+    try:
+        raw = json.loads(fast_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    data = raw.get("data")
+    sprint = data.get("sprint") if isinstance(data, dict) else None
+    tickets = sprint.get("tickets") if isinstance(sprint, dict) else raw.get("tickets")
+    if isinstance(tickets, dict):
+        items: Sequence[Any] = list(tickets.values())
+    elif isinstance(tickets, list):
+        items = tickets
+    else:
+        return None
+    target = ticket_id.strip()
+    for item in items:
+        if isinstance(item, dict) and str(item.get("id") or "").strip() == target:
+            status = str(item.get("status") or "").strip().lower()
+            return status or None
+    return None
 
 
 def parse_koru_queue_status(stdout: str = "", stderr: str = "") -> Optional[str]:
@@ -62,6 +93,7 @@ def normalize_koru_result(
     *,
     attempt: Optional[int] = None,
     max_infra_retries: int = DEFAULT_MAX_INFRA_RETRIES,
+    status_resolver: Optional[Callable[[str, str], Optional[str]]] = read_planfile_ticket_status,
 ) -> TaskExecutionResult:
     """Reclassify Koru waiting_input, target_not_runnable, and infrastructure_error outcomes."""
     receipt = dict(result.receipt or {})
@@ -85,6 +117,40 @@ def normalize_koru_result(
             receipt=receipt,
         )
     if koru_status in NON_RUNNABLE_STATUSES:
+        repo_path = str(receipt.get("repo_path") or "").strip()
+        ticket_id = str(receipt.get("ticket_id") or "").strip()
+        live_status = (
+            status_resolver(repo_path, ticket_id)
+            if repo_path and ticket_id and status_resolver is not None
+            else None
+        )
+        if live_status in EXTERNALLY_SETTLED_PLANFILE_STATUSES:
+            receipt["planfile_status"] = live_status
+            return TaskExecutionResult(
+                status="cancelled",
+                summary=f"koru status={koru_status}: ticket {ticket_id} already {live_status} in Planfile",
+                error=None,
+                error_class="externally_settled",
+                receipt=receipt,
+            )
+        if live_status in EXTERNALLY_CLAIMED_PLANFILE_STATUSES:
+            receipt["planfile_status"] = live_status
+            return TaskExecutionResult(
+                status="cancelled",
+                summary=f"koru status={koru_status}: ticket {ticket_id} already {live_status} externally",
+                error=None,
+                error_class="externally_claimed",
+                receipt=receipt,
+            )
+        if live_status in EXTERNAL_HUMAN_WAIT_PLANFILE_STATUSES:
+            receipt["planfile_status"] = live_status
+            return TaskExecutionResult(
+                status="awaiting_human",
+                summary=f"koru status={koru_status}: ticket {ticket_id} is {live_status} in Planfile",
+                error=None,
+                error_class="human_boundary",
+                receipt=receipt,
+            )
         return TaskExecutionResult(
             status="quarantined",
             summary=f"koru status={koru_status}: quarantined without retry",
