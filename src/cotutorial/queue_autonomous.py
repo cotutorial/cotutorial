@@ -18,7 +18,7 @@ import signal
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from cotutorial.queue_dispatchers import (
     DEFAULT_WILLMAN_HUB,
@@ -34,6 +34,7 @@ from cotutorial.queue_engine import (
 )
 
 _KORU_STATUS_RE = re.compile(r"koru\s+queue:\s+status=([a-zA-Z0-9_-]+)", re.IGNORECASE)
+_TICKET_ID_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\b")
 
 DEFAULT_MAX_INFRA_RETRIES = 2
 HUMAN_WAIT_STATUSES = frozenset({"waiting_input", "human_required", "awaiting_human", "needs_input"})
@@ -49,11 +50,8 @@ INFRASTRUCTURE_ERROR_STATUSES = frozenset({
 })
 
 
-def read_planfile_ticket_status(repo_path: str, ticket_id: str) -> Optional[str]:
-    """Read current Planfile status for ``ticket_id`` from local ``.planfile`` cache."""
-    if not repo_path or not ticket_id:
-        return None
-    fast_path = Path(repo_path) / ".planfile" / "sprints" / "current.yaml.fast.json"
+def _read_ticket_status_from_fast_cache(fast_path: Path, target: str) -> Optional[str]:
+    """Extract normalized status for ``target`` from a single Planfile ``*.fast.json`` file."""
     try:
         raw = json.loads(fast_path.read_text(encoding="utf-8"))
     except Exception:
@@ -69,12 +67,173 @@ def read_planfile_ticket_status(repo_path: str, ticket_id: str) -> Optional[str]
         items = tickets
     else:
         return None
-    target = ticket_id.strip()
     for item in items:
         if isinstance(item, dict) and str(item.get("id") or "").strip() == target:
             status = str(item.get("status") or "").strip().lower()
             return status or None
     return None
+
+
+def _iter_planfile_fast_caches(sprints_dir: Path) -> List[Path]:
+    """Return sprint ``*.fast.json`` files ordered current -> newest history -> others."""
+    if not sprints_dir.is_dir():
+        return []
+    current = sprints_dir / "current.yaml.fast.json"
+    ordered: List[Path] = []
+    if current.is_file():
+        ordered.append(current)
+    history: List[Path] = []
+    others: List[Path] = []
+    for candidate in sprints_dir.glob("*.fast.json"):
+        if candidate.name == "current.yaml.fast.json" or not candidate.is_file():
+            continue
+        if candidate.name.startswith("history-"):
+            history.append(candidate)
+        else:
+            others.append(candidate)
+    ordered.extend(sorted(history, key=lambda p: p.name, reverse=True))
+    ordered.extend(sorted(others, key=lambda p: p.name))
+    return ordered
+
+
+def read_planfile_ticket_status(repo_path: str, ticket_id: str) -> Optional[str]:
+    """Read current Planfile status for ``ticket_id`` across local sprint fast caches."""
+    if not repo_path or not ticket_id:
+        return None
+    target = ticket_id.strip()
+    if not target:
+        return None
+    sprints_dir = Path(repo_path) / ".planfile" / "sprints"
+    for fast_path in _iter_planfile_fast_caches(sprints_dir):
+        status = _read_ticket_status_from_fast_cache(fast_path, target)
+        if status is not None:
+            return status
+    return None
+
+
+def _build_project_path_map(planfile_projects: Sequence[str]) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    for raw in planfile_projects:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        path = Path(text).expanduser()
+        if path.parent.name and path.name:
+            mapping[f"{path.parent.name}/{path.name}"] = str(path)
+        mapping[str(path)] = str(path)
+    return mapping
+
+
+def _resolve_planfile_task_location(
+    task: QueueTask,
+    *,
+    project_map: Mapping[str, str],
+    workspace_root: Optional[Path],
+) -> tuple[str, str]:
+    payload = task.payload if isinstance(task.payload, dict) else {}
+    receipt = task.receipt if isinstance(task.receipt, dict) else {}
+    ticket = payload.get("ticket") if isinstance(payload.get("ticket"), dict) else {}
+    ticket_id = str(
+        payload.get("ticket_id")
+        or ticket.get("id")
+        or receipt.get("ticket_id")
+        or ""
+    ).strip()
+    if not ticket_id:
+        match = _TICKET_ID_RE.match(str(task.title or "").strip())
+        if match:
+            ticket_id = match.group(1)
+
+    repo_path = str(
+        receipt.get("repo_path")
+        or payload.get("repo_path")
+        or payload.get("repository_path")
+        or ""
+    ).strip()
+    if not repo_path:
+        queue_key = task.queue_name.split(":", 1)[1].strip() if ":" in task.queue_name else ""
+        project_key = str(payload.get("project") or queue_key).strip()
+        if project_key in project_map:
+            repo_path = project_map[project_key]
+        elif queue_key in project_map:
+            repo_path = project_map[queue_key]
+        elif workspace_root is not None and project_key and "/" in project_key and not project_key.startswith("/"):
+            candidate = workspace_root / project_key
+            if candidate.is_dir():
+                repo_path = str(candidate)
+    return repo_path, ticket_id
+
+
+def reconcile_settled_planfile_tasks(
+    store: QueueStore,
+    *,
+    apply: bool = False,
+    queue_name: Optional[str] = None,
+    planfile_projects: Sequence[str] = (),
+    workspace_root: Optional[Path] = None,
+    status_resolver: Optional[Callable[[str, str], Optional[str]]] = read_planfile_ticket_status,
+) -> Dict[str, Any]:
+    """Reconcile ``awaiting_human`` Planfile tasks whose tickets settled externally."""
+    tasks = store.list_tasks(queue_name=queue_name or None, status="awaiting_human", limit=10000)
+    project_map = _build_project_path_map(planfile_projects)
+    by_status: Counter[str] = Counter()
+    items: List[Dict[str, Any]] = []
+    checked = 0
+    unresolved = 0
+    reconciled = 0
+
+    for task in tasks:
+        if not task.queue_name.startswith("planfile:"):
+            continue
+        checked += 1
+        repo_path, ticket_id = _resolve_planfile_task_location(
+            task,
+            project_map=project_map,
+            workspace_root=workspace_root,
+        )
+        if not repo_path or not ticket_id or status_resolver is None:
+            unresolved += 1
+            continue
+        live_status = status_resolver(repo_path, ticket_id)
+        if not live_status:
+            unresolved += 1
+            continue
+        if live_status not in EXTERNALLY_SETTLED_PLANFILE_STATUSES:
+            continue
+        by_status[live_status] += 1
+        did_apply = False
+        if apply:
+            receipt = dict(task.receipt or {})
+            receipt["planfile_status"] = live_status
+            receipt["previous_status"] = task.status
+            receipt["reconciled_by"] = "cotutorial.queue_autonomous"
+            store.complete_task(
+                task.task_id,
+                status="cancelled",
+                error=None,
+                error_class="externally_settled",
+                receipt=receipt,
+            )
+            reconciled += 1
+            did_apply = True
+        items.append({
+            "task_id": task.task_id,
+            "queue_name": task.queue_name,
+            "ticket_id": ticket_id,
+            "planfile_status": live_status,
+            "applied": did_apply,
+        })
+
+    return {
+        "schema": "cotutorial.planfile-reconcile/v1",
+        "applied": bool(apply),
+        "total_checked": checked,
+        "skipped_unresolved": unresolved,
+        "settled_count": len(items),
+        "reconciled": reconciled,
+        "by_planfile_status": dict(sorted(by_status.items())),
+        "tasks": items,
+    }
 
 
 def parse_koru_queue_status(stdout: str = "", stderr: str = "") -> Optional[str]:
@@ -360,6 +519,24 @@ def _build_autonomous_parser() -> argparse.ArgumentParser:
     p_triage.add_argument("--retire-non-runnable", action="store_true", help="Transition koru_non_runnable tasks to cancelled after JSON backup")
     p_triage.add_argument("--backup", default="", help="Path for reversible pre-triage JSON backup")
     p_triage.add_argument("--json", action="store_true", help="Emit JSON report")
+    p_reconcile = sub_action.add_parser(
+        "reconcile-settled",
+        help="Reconcile awaiting_human Planfile tasks whose tickets are already settled",
+    )
+    p_reconcile.add_argument("--queue", default="", help="Restrict reconciliation to one queue name")
+    p_reconcile.add_argument(
+        "--planfile-project",
+        action="append",
+        default=[],
+        help="Local Planfile project path used when receipt lacks repo_path (repeatable)",
+    )
+    p_reconcile.add_argument(
+        "--workspace-root",
+        default="",
+        help="Optional workspace root for resolving planfile:<owner>/<repo> queues without repo_path",
+    )
+    p_reconcile.add_argument("--apply", action="store_true", help="Transition settled awaiting_human tasks to cancelled")
+    p_reconcile.add_argument("--json", action="store_true", help="Emit JSON report")
     return parser
 
 
@@ -380,6 +557,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(out, indent=2, ensure_ascii=False)) if args.json else print(
             f"total={out['total_quarantined']} misclassified={out['misclassified_legacy']} "
             f"retirable={out['retirable_non_runnable']} reclassified={out['reclassified']} retired={out['retired']}"
+        )
+        return 0
+
+    if args.command == "reconcile-settled":
+        out = reconcile_settled_planfile_tasks(
+            store,
+            apply=bool(args.apply),
+            queue_name=args.queue or None,
+            planfile_projects=args.planfile_project,
+            workspace_root=(Path(args.workspace_root).expanduser() if args.workspace_root else None),
+        )
+        print(json.dumps(out, indent=2, ensure_ascii=False)) if args.json else print(
+            f"checked={out['total_checked']} unresolved={out['skipped_unresolved']} "
+            f"settled={out['settled_count']} reconciled={out['reconciled']}"
         )
         return 0
 
@@ -417,6 +608,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         worker_count = max(1, int(args.workers))
         results: List[Dict[str, Any]] = []
         threads: List[threading.Thread] = []
+        reconcile_thread: Optional[threading.Thread] = None
+
+        if args.planfile_project or args.planfile_fleet:
+            reconcile_interval = max(60.0, float(args.planfile_refresh_seconds))
+
+            def _reconcile_loop() -> None:
+                while True:
+                    try:
+                        reconcile_settled_planfile_tasks(
+                            store,
+                            apply=True,
+                            planfile_projects=args.planfile_project,
+                        )
+                    except Exception:
+                        pass
+                    if stop_event.wait(reconcile_interval):
+                        break
+
+            if args.max_cycles is None or int(args.max_cycles) <= 0:
+                reconcile_thread = threading.Thread(target=_reconcile_loop, daemon=False)
+                reconcile_thread.start()
+            else:
+                try:
+                    reconcile_settled_planfile_tasks(
+                        store,
+                        apply=True,
+                        planfile_projects=args.planfile_project,
+                    )
+                except Exception:
+                    pass
 
         def _worker(idx: int) -> None:
             runner = ContinuousQueueRunner(
@@ -450,6 +671,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 threads.append(th)
             for th in threads:
                 th.join()
+        stop_event.set()
+        if reconcile_thread is not None:
+            reconcile_thread.join()
 
         out = results[0] if len(results) == 1 else {"workers": results, "summary": store.summary()}
         print(json.dumps(out, indent=2, ensure_ascii=False)) if args.json else print(f"stopped workers={worker_count}")
