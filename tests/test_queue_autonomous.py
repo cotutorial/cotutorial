@@ -367,3 +367,139 @@ def test_runner_reconciles_external_claim_and_completion_without_quarantine_or_r
     reingest = ingest_planfile_payload(store, pf_payload)
     assert reingest["enqueued"] == 0
     assert reingest["deduplicated"] == 2
+
+
+def test_read_planfile_ticket_status_falls_back_to_archived_sprint_caches(tmp_path: Path) -> None:
+    import json
+
+    repo = tmp_path / "repo"
+    sprints = repo / ".planfile" / "sprints"
+    sprints.mkdir(parents=True)
+    (sprints / "current.yaml.fast.json").write_text(
+        json.dumps({"data": {"sprint": {"tickets": [{"id": "PLF-10", "status": "open"}]}}}),
+        encoding="utf-8",
+    )
+    (sprints / "history-2026-12-20.yaml.fast.json").write_text(
+        json.dumps({"data": {"sprint": {"tickets": [{"id": "PLF-10", "status": "done"}, {"id": "PLF-11", "status": "closed"}]}}}),
+        encoding="utf-8",
+    )
+    (sprints / "history-2026-12-22.yaml.fast.json").write_text(
+        json.dumps({"data": {"sprint": {"tickets": [{"id": "PLF-12", "status": "DONE"}, {"id": "PLF-11", "status": "cancelled"}]}}}),
+        encoding="utf-8",
+    )
+    (sprints / "backlog.yaml.fast.json").write_text(
+        json.dumps({"data": {"sprint": {"tickets": [{"id": "PLF-13", "status": "done"}]}}}),
+        encoding="utf-8",
+    )
+    (sprints / "history-2026-12-21.yaml.fast.json").write_text("{invalid json", encoding="utf-8")
+
+    # current takes precedence over history
+    assert read_planfile_ticket_status(str(repo), "PLF-10") == "open"
+    # newest history wins over older history
+    assert read_planfile_ticket_status(str(repo), "PLF-11") == "cancelled"
+    assert read_planfile_ticket_status(str(repo), "PLF-12") == "done"
+    # backlog fallback works and corrupt JSON does not abort search
+    assert read_planfile_ticket_status(str(repo), "PLF-13") == "done"
+    assert read_planfile_ticket_status(str(repo), "PLF-404") is None
+
+
+def test_reconcile_settled_planfile_tasks_dry_run_apply_and_cli(tmp_path: Path, capsys) -> None:
+    import json
+    from cotutorial.queue_autonomous import main as auto_main, reconcile_settled_planfile_tasks
+
+    repo_a = tmp_path / "org" / "repo-a"
+    sprints_a = repo_a / ".planfile" / "sprints"
+    sprints_a.mkdir(parents=True)
+    (sprints_a / "current.yaml.fast.json").write_text(
+        json.dumps(
+            {
+                "data": {
+                    "sprint": {
+                        "tickets": [
+                            {"id": "PLF-1", "status": "done"},
+                            {"id": "PLF-2", "status": "open"},
+                            {"id": "PLF-3", "status": "blocked"},
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (sprints_a / "history-2026-12-22.yaml.fast.json").write_text(
+        json.dumps({"data": {"sprint": {"tickets": [{"id": "PLF-4", "status": "DONE"}]}}}),
+        encoding="utf-8",
+    )
+    repo_b = tmp_path / "org" / "repo-b"
+    sprints_b = repo_b / ".planfile" / "sprints"
+    sprints_b.mkdir(parents=True)
+    (sprints_b / "history-2026-12-22.yaml.fast.json").write_text(
+        json.dumps({"data": {"sprint": {"tickets": [{"id": "PLF-5", "status": "closed"}]}}}),
+        encoding="utf-8",
+    )
+
+    db_path = tmp_path / "reconcile-settled.sqlite3"
+    store = QueueStore(db_path)
+
+    def park(queue: str, title: str, payload: dict, receipt: dict) -> str:
+        task, _ = store.enqueue(queue, title=title, kind="planfile_ticket", payload=payload)
+        store.complete_task(task.task_id, status="awaiting_human", error=None, error_class="human_boundary", receipt=receipt)
+        return task.task_id
+
+    pf_payload = {
+        "schema": "planfile.executable-queue/v1",
+        "repository": "org/repo-a",
+        "candidates": [{"id": "PLF-4", "name": "hist", "repository": "org/repo-a"}],
+    }
+    assert ingest_planfile_payload(store, pf_payload)["enqueued"] == 1
+    t_done_hist = store.list_tasks(queue_name="planfile:org/repo-a")[0].task_id
+    store.complete_task(
+        t_done_hist,
+        status="awaiting_human",
+        error=None,
+        error_class="human_boundary",
+        receipt={"repo_path": str(repo_a)},
+    )
+
+    t_done_cur = park("planfile:org/repo-a", "PLF-1: cur", {"ticket_id": "PLF-1"}, {"repo_path": str(repo_a)})
+    t_open = park("planfile:org/repo-a", "PLF-2: open", {"ticket_id": "PLF-2"}, {"repo_path": str(repo_a)})
+    t_blocked = park("planfile:org/repo-a", "PLF-3: blocked", {"ticket_id": "PLF-3"}, {"repo_path": str(repo_a)})
+    t_ws = park("planfile:org/repo-b", "PLF-5: ws fallback", {"project": "org/repo-b", "ticket_id": "PLF-5"}, {})
+    t_non_pf = park("live:oqlos", "PLF-1: unrelated shell", {"ticket_id": "PLF-1"}, {"repo_path": str(repo_a)})
+
+    dry = reconcile_settled_planfile_tasks(store, apply=False, workspace_root=tmp_path)
+    assert dry["schema"] == "cotutorial.planfile-reconcile/v1"
+    assert dry["applied"] is False
+    assert dry["total_checked"] == 5
+    assert dry["settled_count"] == 3
+    assert dry["reconciled"] == 0
+    assert dry["by_planfile_status"] == {"closed": 1, "done": 2}
+    assert store.get_task(t_done_hist).status == "awaiting_human"
+
+    assert auto_main([
+        "--db", str(db_path),
+        "reconcile-settled",
+        "--workspace-root", str(tmp_path),
+        "--apply",
+        "--json",
+    ]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["applied"] is True
+    assert report["reconciled"] == 3
+
+    for settled_id, expected_pf in ((t_done_cur, "done"), (t_done_hist, "done"), (t_ws, "closed")):
+        task = store.get_task(settled_id)
+        assert task.status == "cancelled"
+        assert task.error_class == "externally_settled"
+        assert task.receipt["planfile_status"] == expected_pf
+        assert task.receipt["previous_status"] == "awaiting_human"
+        assert task.receipt["reconciled_by"] == "cotutorial.queue_autonomous"
+
+    assert store.get_task(t_open).status == "awaiting_human"
+    assert store.get_task(t_blocked).status == "awaiting_human"
+    assert store.get_task(t_non_pf).status == "awaiting_human"
+
+    # Re-ingest settled ticket must deduplicate cleanly
+    reingest = ingest_planfile_payload(store, pf_payload)
+    assert reingest["enqueued"] == 0
+    assert reingest["deduplicated"] == 1
