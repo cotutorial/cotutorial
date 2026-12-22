@@ -8,6 +8,7 @@ from cotutorial.queue_autonomous import (
     make_normalized_autonomous_executor,
     normalize_koru_result,
     parse_koru_queue_status,
+    read_planfile_ticket_status,
 )
 from cotutorial.queue_engine import (
     ContinuousQueueRunner,
@@ -234,3 +235,135 @@ def test_triage_quarantined_tasks_dry_run_reclassify_and_selective_retire(tmp_pa
     cli_report = json.loads(capsys.readouterr().out)
     assert cli_report["schema"] == "cotutorial.quarantine-triage/v1"
     assert cli_report["total_quarantined"] == 2
+
+
+def test_read_planfile_ticket_status_and_reconcile_external_transitions(tmp_path: Path) -> None:
+    import json
+
+    repo = tmp_path / "oqlos-com"
+    fast_cache = repo / ".planfile" / "sprints" / "current.yaml.fast.json"
+    fast_cache.parent.mkdir(parents=True)
+    fast_cache.write_text(
+        json.dumps(
+            {
+                "data": {
+                    "sprint": {
+                        "tickets": [
+                            {"id": "PLF-065", "status": "DONE"},
+                            {"id": "PLF-075", "status": "in_progress"},
+                            {"id": "PLF-076", "status": "blocked"},
+                            {"id": "PLF-077", "status": "open"},
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert read_planfile_ticket_status(str(repo), "PLF-065") == "done"
+    assert read_planfile_ticket_status(str(repo), "PLF-075") == "in_progress"
+    assert read_planfile_ticket_status(str(repo), "PLF-076") == "blocked"
+    assert read_planfile_ticket_status(str(repo), "PLF-999") is None
+    assert read_planfile_ticket_status(str(tmp_path / "missing"), "PLF-065") is None
+
+    def make_nr(tid: str) -> TaskExecutionResult:
+        return TaskExecutionResult(
+            status="retry",
+            summary="koru exited 1",
+            error=f"Requested ticket {tid} is not runnable in the selected queue",
+            error_class="execution_error",
+            receipt={
+                "dispatcher": "koru",
+                "ticket_id": tid,
+                "repo_path": str(repo),
+                "returncode": 1,
+                "stdout": f"koru queue: status=target_not_runnable ticket={tid} executor=-\n",
+            },
+        )
+
+    settled = normalize_koru_result(make_nr("PLF-065"), attempt=1)
+    assert settled.status == "cancelled"
+    assert settled.error_class == "externally_settled"
+    assert settled.receipt["planfile_status"] == "done"
+
+    claimed = normalize_koru_result(make_nr("PLF-075"), attempt=1)
+    assert claimed.status == "cancelled"
+    assert claimed.error_class == "externally_claimed"
+    assert claimed.receipt["planfile_status"] == "in_progress"
+
+    blocked = normalize_koru_result(make_nr("PLF-076"), attempt=1)
+    assert blocked.status == "awaiting_human"
+    assert blocked.error_class == "human_boundary"
+    assert blocked.receipt["planfile_status"] == "blocked"
+
+    still_open = normalize_koru_result(make_nr("PLF-077"), attempt=1)
+    assert still_open.status == "quarantined"
+    assert still_open.error_class == "target_not_runnable"
+
+
+def test_runner_reconciles_external_claim_and_completion_without_quarantine_or_reenqueue(tmp_path: Path) -> None:
+    import json
+
+    repo = tmp_path / "oqlos-com"
+    fast_cache = repo / ".planfile" / "sprints" / "current.yaml.fast.json"
+    fast_cache.parent.mkdir(parents=True)
+    fast_cache.write_text(
+        json.dumps(
+            {
+                "data": {
+                    "sprint": {
+                        "tickets": [
+                            {"id": "PLF-065", "status": "done"},
+                            {"id": "PLF-075", "status": "in_progress"},
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    store = QueueStore(tmp_path / "reconcile.sqlite3")
+    pf_payload = {
+        "schema": "planfile.executable-queue/v1",
+        "repository": "oqlos/oqlos-com",
+        "candidates": [
+            {"id": "PLF-065", "name": "Done externally", "repository": "oqlos/oqlos-com"},
+            {"id": "PLF-075", "name": "Claimed externally", "repository": "oqlos/oqlos-com"},
+        ],
+    }
+    assert ingest_planfile_payload(store, pf_payload)["enqueued"] == 2
+
+    def fake_inner(task: QueueTask) -> TaskExecutionResult:
+        tid = task.payload["ticket_id"]
+        return TaskExecutionResult(
+            status="retry",
+            summary="koru exited 1",
+            error=f"Requested ticket {tid} is not runnable in the selected queue",
+            receipt={
+                "dispatcher": "koru",
+                "ticket_id": tid,
+                "repo_path": str(repo),
+                "returncode": 1,
+                "stdout": f"koru queue: status=target_not_runnable ticket={tid} executor=-\n",
+            },
+        )
+
+    runner = ContinuousQueueRunner(
+        store,
+        executor=make_normalized_autonomous_executor(inner_executor=fake_inner),
+    )
+    res = runner.drain()
+    assert res["counters"]["quarantined"] == 0
+    assert res["counters"]["cancelled"] == 2
+
+    tasks = {t.payload["ticket_id"]: t for t in store.list_tasks(queue_name="planfile:oqlos/oqlos-com")}
+    assert tasks["PLF-065"].status == "cancelled"
+    assert tasks["PLF-065"].error_class == "externally_settled"
+    assert tasks["PLF-075"].status == "cancelled"
+    assert tasks["PLF-075"].error_class == "externally_claimed"
+
+    reingest = ingest_planfile_payload(store, pf_payload)
+    assert reingest["enqueued"] == 0
+    assert reingest["deduplicated"] == 2

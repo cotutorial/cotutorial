@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-248",
+  "summary": "Reconcile externally claimed, settled, or blocked Planfile tickets on koru target_not_runnable",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-248/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/queue_autonomous.py",
+    "tests/test_queue_autonomous.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
