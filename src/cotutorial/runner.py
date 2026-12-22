@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import urllib.request
 from pathlib import Path
@@ -970,6 +971,24 @@ def _build_auto_route_map(
     return resolved_router_env, step_route_map, has_twinerd
 
 
+def _resolve_max_workers(max_workers: Optional[int]) -> int:
+    """Resolve effective per-wave concurrency from argument or COTUTORIAL_MAX_WORKERS."""
+    if max_workers is None:
+        raw = os.environ.get("COTUTORIAL_MAX_WORKERS", "").strip()
+        if not raw:
+            return 1
+        try:
+            parsed = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"COTUTORIAL_MAX_WORKERS must be an integer >= 1, got {raw!r}") from exc
+        if parsed < 1:
+            raise ValueError(f"COTUTORIAL_MAX_WORKERS must be >= 1, got {parsed}")
+        return parsed
+    if isinstance(max_workers, bool) or not isinstance(max_workers, int) or max_workers < 1:
+        raise ValueError(f"max_workers must be an integer >= 1, got {max_workers!r}")
+    return max_workers
+
+
 def run_tutorial(
     target: str,
     *,
@@ -1014,7 +1033,9 @@ def run_tutorial(
     surface_runner: Optional[Any] = None,
     surface_uribus_log: Optional[Path] = None,
     routed_plan: Optional[Dict[str, Any]] = None,
+    max_workers: Optional[int] = None,
 ) -> tuple[Tutorial, TutorialRun]:
+    effective_workers = _resolve_max_workers(max_workers)
     if resume_run_id:
         tut, existing_run = load_run(resume_run_id)
         step_results = dict(existing_run.step_results)
@@ -1372,26 +1393,15 @@ def run_tutorial(
         _emit_step_event("run_resume")
 
     total_waves = len(waves)
+    grouped_waves: List[List[tuple[int, Dict[str, Any]]]] = []
     for index, item in enumerate(waves, start=1):
-        sid = item["id"]
-        step = step_map[sid]
-        previous = step_results.get(sid) or {}
-        if previous.get("status") in ("passed", "completed", "skipped"):
-            continue
-        # A failed launch reply (or a later action in the same step) does not
-        # prove that the process never started. Older runs lack the attempt flag.
-        if previous.get("executor") == "surface" and any(
-            action.get("backend") == "twinerd_mcp" and action.get("action") == "app_launch"
-            and action.get("launch_attempted", True)
-            for action in previous.get("actions", [])
-        ):
-            previous["message"] = "Launch step held on resume. Check the target before starting a new run."
-            continue
-        if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
-            continue
-        _emit_step_event("step_start", step_id=sid, step=step, index=index, total=total_waves)
-        step_res = _run_one_step(step)
-        step_results[sid] = step_res
+        wave_num = item.get("wave")
+        if not grouped_waves or grouped_waves[-1][0][1].get("wave") != wave_num:
+            grouped_waves.append([(index, item)])
+        else:
+            grouped_waves[-1].append((index, item))
+
+    def _emit_step_finish_for(index: int, sid: str, step: Any, step_res: Dict[str, Any]) -> None:
         gui_preview: Optional[Dict[str, Any]] = None
         if (
             on_step_event is not None
@@ -1412,6 +1422,59 @@ def run_tutorial(
             total=total_waves,
             **({"gui_preview": gui_preview} if gui_preview else {}),
         )
+
+    can_parallelize_executor = executor in ("standard", "shell")
+    for wave_group in grouped_waves:
+        runnable: List[tuple[int, str, Any]] = []
+        for index, item in wave_group:
+            sid = item["id"]
+            step = step_map[sid]
+            previous = step_results.get(sid) or {}
+            if previous.get("status") in ("passed", "completed", "skipped"):
+                continue
+            # A failed launch reply (or a later action in the same step) does not
+            # prove that the process never started. Older runs lack the attempt flag.
+            if previous.get("executor") == "surface" and any(
+                action.get("backend") == "twinerd_mcp" and action.get("action") == "app_launch"
+                and action.get("launch_attempted", True)
+                for action in previous.get("actions", [])
+            ):
+                previous["message"] = "Launch step held on resume. Check the target before starting a new run."
+                continue
+            if not all((step_results.get(d) or {}).get("status") in ("passed", "completed", "skipped") for d in step.depends_on):
+                continue
+            runnable.append((index, sid, step))
+
+        if not runnable:
+            continue
+
+        parallel_batch = [
+            entry for entry in runnable
+            if can_parallelize_executor and entry[2].actor == "machine"
+        ]
+        if effective_workers > 1 and len(parallel_batch) >= 2:
+            parallel_ids = {sid for _, sid, _ in parallel_batch}
+            for index, sid, step in parallel_batch:
+                _emit_step_event("step_start", step_id=sid, step=step, index=index, total=total_waves)
+            pool_size = min(effective_workers, len(parallel_batch))
+            with ThreadPoolExecutor(max_workers=pool_size) as pool:
+                futures = [
+                    (index, sid, step, pool.submit(_run_one_step, step))
+                    for index, sid, step in parallel_batch
+                ]
+                computed = [(index, sid, step, fut.result()) for index, sid, step, fut in futures]
+            for index, sid, step, step_res in computed:
+                step_results[sid] = step_res
+                _emit_step_finish_for(index, sid, step, step_res)
+            sequential_tail = [entry for entry in runnable if entry[1] not in parallel_ids]
+        else:
+            sequential_tail = runnable
+
+        for index, sid, step in sequential_tail:
+            _emit_step_event("step_start", step_id=sid, step=step, index=index, total=total_waves)
+            step_res = _run_one_step(step)
+            step_results[sid] = step_res
+            _emit_step_finish_for(index, sid, step, step_res)
 
     # Automatic continuation after an independent human acknowledgement
     # must never replay a failed action (including a refused control request).
@@ -1497,6 +1560,7 @@ def run_tutorial(
                 surface_runner=surface_runner,
                 surface_uribus_log=surface_uribus_log,
                 routed_plan=routed_plan,
+                max_workers=effective_workers,
             )
 
     reduced = reduce_run_state(tut.to_dict(), step_results)
