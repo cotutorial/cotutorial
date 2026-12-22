@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-250",
+  "summary": "Propagate --command-timeout to execute_tutorial_uribus and reject non-positive CLI values",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-250/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "tests/test_shell_executor.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from cotutorial import runner
 from cotutorial.models import Tutorial, TutorialStep
 
@@ -218,3 +220,54 @@ def test_cli_parses_command_timeout_for_run_and_registry_run() -> None:
     assert args_custom.command_timeout == 600
     assert reg_default.command_timeout == 30
     assert reg_custom.command_timeout == 420
+
+
+@pytest.mark.parametrize("bad_value", ["0", "-1", "-5", "abc"])
+def test_cli_rejects_non_positive_command_timeout(bad_value: str) -> None:
+    from cotutorial.cli import _build_parser
+
+    parser = _build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["run", "t.json", "--command-timeout", bad_value])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["registry", "run", "t-1", "--command-timeout", bad_value])
+
+
+def test_cli_forwards_command_timeout_to_execute_tutorial_uribus(tmp_path: Path, monkeypatch) -> None:
+    import json
+    from cotutorial import cli
+    from cotutorial.models import TutorialRun
+
+    tut = _tutorial("echo ok")
+    tut_path = tmp_path / "tut.json"
+    tut_path.write_text(json.dumps(tut.to_dict()), encoding="utf-8")
+
+    seen: list[int] = []
+
+    def fake_execute_uribus(tut_arg, **kwargs):
+        seen.append(kwargs.get("command_timeout"))
+        fake_run = TutorialRun(
+            run_id="run-1",
+            tutorial_id=tut.id,
+            plan_hash=tut.plan_hash or tut.compute_plan_hash(),
+            overall_status="completed",
+            step_results={"apply": {"status": "passed", "executed": True}},
+            waves=[{"wave": 0, "steps": ["apply"]}],
+        )
+        return tut, fake_run, {"uribus_path": str(tmp_path / "uribus.jsonl"), "decision_loop": {"accepted": 1}}
+
+    monkeypatch.setattr(cli, "execute_tutorial_uribus", fake_execute_uribus)
+    monkeypatch.setattr(cli, "plan_tutorial", lambda _target: (tut, {}))
+
+    uribus_log = str(tmp_path / "uribus.jsonl")
+    rc_run = cli.main(
+        ["run", str(tut_path), "--executor", "uribus", "--command-timeout", "180", "--uribus-log", uribus_log, "--yes", "--json"]
+    )
+    assert rc_run == 0
+
+    rc_reg = cli.main(
+        ["registry", "run", "t-1", "--executor", "uribus", "--command-timeout", "210", "--uribus-log", uribus_log, "--yes", "--json"]
+    )
+    assert rc_reg == 0
+
+    assert seen == [180, 210]
