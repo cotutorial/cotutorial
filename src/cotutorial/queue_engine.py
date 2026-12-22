@@ -160,7 +160,7 @@ class QueueTask:
 
 @dataclass
 class TaskExecutionResult:
-    status: str  # "done" | "awaiting_human" | "retry" | "quarantined"
+    status: str  # "done" | "awaiting_human" | "cancelled" | "retry" | "quarantined"
     summary: str = ""
     error: Optional[str] = None
     error_class: Optional[str] = None
@@ -1364,6 +1364,7 @@ class ContinuousQueueRunner:
             "done": 0,
             "retried": 0,
             "awaiting_human": 0,
+            "cancelled": 0,
             "quarantined": 0,
             "reclaimed": 0,
             "intake_enqueued": 0,
@@ -1517,6 +1518,16 @@ class ContinuousQueueRunner:
             )
             self.counters["awaiting_human"] += 1
             outcome_status = "awaiting_human"
+        elif result.status == "cancelled":
+            updated = self.store.complete_task(
+                task.task_id,
+                status="cancelled",
+                receipt=result.receipt,
+                error=result.error,
+                error_class=result.error_class or "cancelled",
+            )
+            self.counters["cancelled"] += 1
+            outcome_status = "cancelled"
         elif result.status == "retry" and task.attempts < task.max_attempts:
             delay = min(
                 self.backoff_max_seconds,

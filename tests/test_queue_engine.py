@@ -664,5 +664,46 @@ def test_planfile_ingest_skips_secondary_sprints_during_active_intake(
     }
 
 
+def test_runner_persists_cancelled_result_without_quarantine_and_respects_dedupe_cooldown(tmp_path: Path) -> None:
+    store = QueueStore(tmp_path / "cancelled.sqlite3")
+    payload = {
+        "projects": [
+            {
+                "project": "oqlos/oqlos-com",
+                "candidates": [
+                    {"ticket_id": "PLF-065", "title": "Already settled externally", "sprint": "current"},
+                ],
+            }
+        ]
+    }
+    assert ingest_planfile_payload(store, payload)["enqueued"] == 1
+
+    def cancel_executor(_task: QueueTask) -> TaskExecutionResult:
+        return TaskExecutionResult(
+            status="cancelled",
+            summary="settled externally",
+            error="already done",
+            error_class="externally_settled",
+            receipt={"reason": "done"},
+        )
+
+    runner = ContinuousQueueRunner(store, executor=cancel_executor)
+    res = runner.drain()
+    assert res["counters"]["cancelled"] == 1
+    assert res["counters"]["quarantined"] == 0
+    assert res["recent_outcomes"][0]["outcome"] == "cancelled"
+
+    tasks = store.list_tasks(queue_name="planfile:oqlos/oqlos-com")
+    assert len(tasks) == 1
+    assert tasks[0].status == "cancelled"
+    assert tasks[0].error_class == "externally_settled"
+    assert tasks[0].completed_at is not None
+
+    reingest = ingest_planfile_payload(store, payload)
+    assert reingest["enqueued"] == 0
+    assert reingest["deduplicated"] == 1
+
+
+
 
 
