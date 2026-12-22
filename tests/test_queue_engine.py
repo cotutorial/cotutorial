@@ -704,6 +704,28 @@ def test_runner_persists_cancelled_result_without_quarantine_and_respects_dedupe
     assert reingest["deduplicated"] == 1
 
 
+def test_planfile_ingest_skips_operator_and_deferred_queues_and_labels(tmp_path: Path) -> None:
+    store = QueueStore(tmp_path / "queue-filters.sqlite3")
+    payload = {
+        "projects": [
+            {
+                "project": "subactor/validator-agent",
+                "candidates": [
+                    {"ticket_id": "VA-021", "title": "Operator item", "queue": "operator", "sprint": "current"},
+                    {"ticket_id": "VA-020", "title": "Deferred queue", "queue": "deferred", "sprint": "current"},
+                    {"ticket_id": "VA-022", "title": "Deferred label", "queue": "default", "labels": ["deferred"], "sprint": "current"},
+                    {"ticket_id": "VA-019", "title": "Runnable default", "queue": "default", "sprint": "current"},
+                ],
+            }
+        ]
+    }
+    res = ingest_planfile_payload(store, payload)
+    assert res["skipped_non_runnable"] == 3
+    assert res["enqueued"] == 1
+    assert [t.payload["ticket_id"] for t in store.list_tasks()] == ["VA-019"]
+
+
+
 
 
 
