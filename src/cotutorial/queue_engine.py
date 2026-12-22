@@ -55,10 +55,13 @@ NON_RUNNABLE_LABELS = frozenset({
     "manual-only",
     "operator-only",
     "owner-decision",
+    "deferred",
 })
 
 NON_RUNNABLE_QUEUES = frozenset({
     "coding-agent",
+    "operator",
+    "deferred",
 })
 
 DEFAULT_PLANFILE_DEDUPE_COOLDOWN_SECONDS = 3600.0
