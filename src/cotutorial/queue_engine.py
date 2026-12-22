@@ -899,6 +899,7 @@ def ingest_planfile_payload(
     default_queue: str = "planfile:default",
     max_attempts: int = 3,
     exclude_sprints: Sequence[str] = (),
+    allowed_sprints: Sequence[str] = (),
     include_non_runnable: bool = False,
     dedupe_cooldown_seconds: float = DEFAULT_PLANFILE_DEDUPE_COOLDOWN_SECONDS,
 ) -> Dict[str, Any]:
@@ -908,6 +909,7 @@ def ingest_planfile_payload(
     quarantined_inputs = 0
     skipped_non_runnable = 0
     excluded = {str(s).strip().lower() for s in exclude_sprints if str(s).strip()}
+    allowed = {str(s).strip().lower() for s in allowed_sprints if str(s).strip()}
     queues_touched: set[str] = set()
 
     candidates: List[Dict[str, Any]] = []
@@ -937,6 +939,9 @@ def ingest_planfile_payload(
     for idx, item in enumerate(candidates):
         sprint_val = str(item.get("sprint") or "").strip().lower()
         if excluded and sprint_val in excluded:
+            skipped_non_runnable += 1
+            continue
+        if allowed and sprint_val and sprint_val not in allowed:
             skipped_non_runnable += 1
             continue
         ticket_id = str(item.get("ticket_id") or item.get("id") or item.get("ticket") or "").strip()
@@ -1056,12 +1061,15 @@ def ingest_planfile_cli(
     except Exception as exc:
         return {"ok": False, "error": f"Invalid planfile JSON: {exc}", "enqueued": 0}
     default_q = f"planfile:{Path(project_dir).name}" if project_dir else "planfile:default"
-    exclude_sprints = ("backlog",) if str(sprint or "").strip().lower() in {"active", "current"} else ()
+    sprint_norm = str(sprint or "").strip().lower()
+    exclude_sprints = ("backlog",) if sprint_norm in {"active", "current"} else ()
+    allowed_sprints = ("current", "active") if sprint_norm in {"active", "current"} else ()
     res = ingest_planfile_payload(
         store,
         data,
         default_queue=default_q,
         exclude_sprints=exclude_sprints,
+        allowed_sprints=allowed_sprints,
         include_non_runnable=include_non_runnable,
         dedupe_cooldown_seconds=dedupe_cooldown_seconds,
     )
