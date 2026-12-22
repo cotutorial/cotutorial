@@ -493,4 +493,62 @@ def test_planfile_ingest_defaults_to_active_sprint_and_excludes_backlog(
     assert {t.payload["ticket_id"] for t in cli_store.list_tasks()} == {"PLF-001", "PLF-002"}
 
 
+def test_planfile_ingest_filters_non_runnable_executors_and_labels(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import cotutorial.queue_engine as qe
+    from cotutorial.queue_engine import ingest_planfile_cli
+
+    payload = {
+        "projects": [
+            {
+                "project": "heyasa/heyasa",
+                "candidates": [
+                    {"ticket_id": "PLF-28414", "title": "Storage remediation", "executor": "bot"},
+                    {"ticket_id": "STARTER-001", "title": "Human review", "executor": "human"},
+                    {"ticket_id": "STARTER-002", "title": "Op setup", "executor": "operator"},
+                    {"ticket_id": "STARTER-008", "title": "Manual check", "executor": "manual"},
+                    {"ticket_id": "STARTER-003", "title": "[OPERATOR] MCP koru in IDE"},
+                    {"ticket_id": "PLF-301", "title": "Waiting label", "labels": ["needs-human"]},
+                    {"ticket_id": "PLF-302", "title": "Human only", "labels": ["human-only"]},
+                    {"ticket_id": "PLF-303", "title": "Blocked task", "status": "blocked"},
+                    {"ticket_id": "PLF-304", "title": "Waiting human", "status": "awaiting_human"},
+                    {"ticket_id": "PLF-401", "title": "LLM runnable", "executor": "llm", "status": "open"},
+                    {"ticket_id": "PLF-402", "title": "Auto runnable", "executor": "auto"},
+                    {"ticket_id": "PLF-403", "title": "Default runnable"},
+                ],
+            }
+        ]
+    }
+    store = QueueStore(tmp_path / "executors.sqlite3")
+    res = ingest_planfile_payload(store, payload)
+    assert res["enqueued"] == 3
+    assert res["skipped_non_runnable"] == 9
+    assert {t.payload["ticket_id"] for t in store.list_tasks()} == {"PLF-401", "PLF-402", "PLF-403"}
+
+    opt_in = ingest_planfile_payload(store, payload, include_non_runnable=True)
+    assert opt_in["enqueued"] == 9
+    assert opt_in["deduplicated"] == 3
+    assert opt_in["skipped_non_runnable"] == 0
+
+    class _Proc:
+        returncode = 0
+        stdout = json.dumps(payload)
+        stderr = ""
+
+    monkeypatch.setattr(qe.shutil, "which", lambda _name: "/usr/bin/planfile")
+    monkeypatch.setattr(qe.subprocess, "run", lambda *_a, **_kw: _Proc())
+
+    cli_store = QueueStore(tmp_path / "executors-cli.sqlite3")
+    cli_default = ingest_planfile_cli(cli_store, project_dir="/tmp/demo")
+    assert cli_default["enqueued"] == 3
+    assert cli_default["skipped_non_runnable"] == 9
+
+    cli_opt_in = ingest_planfile_cli(cli_store, project_dir="/tmp/demo", include_non_runnable=True)
+    assert cli_opt_in["enqueued"] == 9
+    assert cli_opt_in["deduplicated"] == 3
+
+
+
 
