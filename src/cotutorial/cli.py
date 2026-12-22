@@ -257,6 +257,8 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
     p_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                        help="Per-command timeout in seconds for --executor shell (default: 30)")
+    p_run.add_argument("--max-workers", dest="max_workers", type=int, default=None,
+                       help="Max parallel workers for independent machine steps within a wave (default: 1 or COTUTORIAL_MAX_WORKERS)")
     p_run.add_argument("--uribus-log", default="", help="Append UriBus JSONL trace for the uribus and surface executors")
     p_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory for live 5-mode mirror")
     p_run.add_argument("--cdp-port", type=int, help="Attach curllm to an existing Chromium tab via this local port")
@@ -594,6 +596,8 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Environment target binding (Twinerd target id, Docker container, or SSH [user@]host)")
     p_reg_run.add_argument("--command-timeout", dest="command_timeout", type=int, default=30,
                            help="Per-command timeout in seconds for --executor shell (default: 30)")
+    p_reg_run.add_argument("--max-workers", dest="max_workers", type=int, default=None,
+                           help="Max parallel workers for independent machine steps within a wave (default: 1 or COTUTORIAL_MAX_WORKERS)")
     p_reg_run.add_argument("--uribus-log", default="", help="Append UriBus JSONL trace for the uribus and surface executors")
     p_reg_run.add_argument("--urtlog-state", default="", help="Optional UrtLogStore state directory")
     p_reg_run.add_argument("--tab-url", dest="tab_url", default=None, help="Bind --executor twinerd strictly to this browser tab URL")
@@ -1278,6 +1282,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     executor=eff_executor, allowed_commands=tuple(args.cmd),
                     probe_overrides=tuple(args.probe),
                     command_timeout=args.command_timeout,
+                    max_workers=args.max_workers,
                     tab_url=args.tab_url, tab_index=args.tab_index, tab_match=args.tab_match,
                     browser=args.browser, novnc_url=args.novnc_url,
                     transfer_session=not bool(args.no_transfer_session),
@@ -1302,6 +1307,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 executor=eff_executor, allowed_commands=tuple(args.cmd),
                 probe_overrides=tuple(args.probe),
                 command_timeout=args.command_timeout,
+                max_workers=args.max_workers,
                 tab_url=args.tab_url, tab_index=args.tab_index, tab_match=args.tab_match,
                 browser=args.browser, novnc_url=args.novnc_url,
                 transfer_session=not bool(args.no_transfer_session),

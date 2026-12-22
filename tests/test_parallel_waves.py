@@ -181,3 +181,37 @@ def test_parallel_wave_respects_env_var_and_rejects_invalid_max_workers(tmp_path
     wx = _parse_window(run.step_results["x"]["stdout"], "x")
     wy = _parse_window(run.step_results["y"]["stdout"], "y")
     assert max(wx[0], wy[0]) < min(wx[1], wy[1])
+
+
+def test_cli_run_accepts_max_workers_flag(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    tutorial = {
+        "schema": "cotutorial.tutorial/v1",
+        "id": "parallel-wave-cli",
+        "title": "Parallel wave CLI flag",
+        "summary": "Verify --max-workers CLI option executes wave-0 steps concurrently.",
+        "steps": [
+            _sleep_step("p1", 0.3),
+            _sleep_step("p2", 0.3),
+        ],
+    }
+    path = _write_tutorial(tmp_path, tutorial)
+
+    rc = main([
+        "run",
+        "--executor", "shell",
+        "--allow-shell-probes",
+        "--yes",
+        "--max-workers", "2",
+        "--json",
+        str(path),
+    ])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    run_data = payload["run"]
+    assert run_data["overall_status"] == "completed"
+    w1 = _parse_window(run_data["step_results"]["p1"]["stdout"], "p1")
+    w2 = _parse_window(run_data["step_results"]["p2"]["stdout"], "p2")
+    assert max(w1[0], w2[0]) < min(w1[1], w2[1])
+
