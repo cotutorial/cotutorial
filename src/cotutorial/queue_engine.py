@@ -54,7 +54,14 @@ NON_RUNNABLE_LABELS = frozenset({
     "human-only",
     "manual-only",
     "operator-only",
+    "owner-decision",
 })
+
+NON_RUNNABLE_QUEUES = frozenset({
+    "coding-agent",
+})
+
+DEFAULT_PLANFILE_DEDUPE_COOLDOWN_SECONDS = 3600.0
 
 NON_RUNNABLE_ITEM_STATUSES = frozenset({
     "blocked",
@@ -353,6 +360,7 @@ class QueueStore:
         delay_seconds: float = 0.0,
         task_id: Optional[str] = None,
         queue_priority: int = 50,
+        dedupe_cooldown_seconds: float = 0.0,
     ) -> Tuple[QueueTask, bool]:
         """Enqueue a task into any named queue (auto-created). Returns (task, created)."""
         qname = str(queue_name or "").strip()
@@ -390,6 +398,22 @@ class QueueStore:
                     if existing is not None:
                         conn.execute("COMMIT")
                         return _row_to_task(existing), False
+                    cooldown = float(dedupe_cooldown_seconds)
+                    if cooldown > 0.0:
+                        recent = conn.execute(
+                            """
+                            SELECT * FROM tasks
+                            WHERE queue_name = ? AND dedupe_key = ?
+                              AND status IN ('done', 'cancelled')
+                              AND COALESCE(completed_at, updated_at) >= ?
+                            ORDER BY COALESCE(completed_at, updated_at) DESC
+                            LIMIT 1
+                            """,
+                            (qname, dkey, now - cooldown),
+                        ).fetchone()
+                        if recent is not None:
+                            conn.execute("COMMIT")
+                            return _row_to_task(recent), False
 
                 conn.execute(
                     """
@@ -846,9 +870,12 @@ class QueueStore:
 
 
 def _is_non_runnable_planfile_item(item: Mapping[str, Any], title: str) -> bool:
-    """Return True when a Planfile item targets a human/external executor or closed/blocked state."""
+    """Return True when a Planfile item targets a human/external executor, queue, or closed/blocked state."""
     executor = str(item.get("executor") or "").strip().lower()
     if executor in NON_RUNNABLE_EXECUTORS:
+        return True
+    queue_label = str(item.get("queue") or "").strip().lower()
+    if queue_label in NON_RUNNABLE_QUEUES:
         return True
     status = str(item.get("status") or "").strip().lower()
     if status in NON_RUNNABLE_ITEM_STATUSES:
@@ -873,6 +900,7 @@ def ingest_planfile_payload(
     max_attempts: int = 3,
     exclude_sprints: Sequence[str] = (),
     include_non_runnable: bool = False,
+    dedupe_cooldown_seconds: float = DEFAULT_PLANFILE_DEDUPE_COOLDOWN_SECONDS,
 ) -> Dict[str, Any]:
     """Ingest Planfile executable-queue JSON (single project or fleet) into per-project queues."""
     enqueued = 0
@@ -975,6 +1003,7 @@ def ingest_planfile_payload(
             priority=prio,
             max_attempts=max_attempts,
             dedupe_key=f"planfile:{ticket_id}",
+            dedupe_cooldown_seconds=dedupe_cooldown_seconds,
         )
         queues_touched.add(qname)
         if created:
@@ -1001,6 +1030,7 @@ def ingest_planfile_cli(
     sprint: str = "active",
     timeout: float = 30.0,
     include_non_runnable: bool = False,
+    dedupe_cooldown_seconds: float = DEFAULT_PLANFILE_DEDUPE_COOLDOWN_SECONDS,
 ) -> Dict[str, Any]:
     """Invoke `planfile executable-queue --format json` and ingest results into QueueStore."""
     exe = shutil.which("planfile")
@@ -1033,6 +1063,7 @@ def ingest_planfile_cli(
         default_queue=default_q,
         exclude_sprints=exclude_sprints,
         include_non_runnable=include_non_runnable,
+        dedupe_cooldown_seconds=dedupe_cooldown_seconds,
     )
     res["ok"] = True
     return res
