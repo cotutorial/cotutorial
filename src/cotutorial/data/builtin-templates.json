@@ -628,7 +628,7 @@
         "cdp",
         "scoped-tab"
       ],
-      "summary": "Navigates a domain-bound Twinerd browser tab to {{origin}}, fills username and password from Lockerless entry {{lockerless_entry}} in memory without echoing secrets, submits the form, and verifies the signed-in URL and text. If the site asks for 2FA or CAPTCHA, stop and complete it through the human noVNC/secret-relay boundary.",
+      "summary": "Navigates a domain-bound Twinerd browser tab to {{login_url}}, fills username and password from Lockerless entry {{lockerless_entry}} (origin {{origin}}) in memory without echoing secrets, submits the form, and verifies the signed-in URL and text. If the site asks for 2FA or CAPTCHA, stop and complete it through the human noVNC/secret-relay boundary.",
       "steps": [
         {
           "id": "step-1-probe-twinerd-vm",
@@ -651,9 +651,9 @@
             "step-1-probe-twinerd-vm"
           ],
           "title": "Open the login page inside a domain-bound Twinerd tab",
-          "description": "Navigates to {{origin}} and waits for the username field. The tab remains bound to the origin host; no off-domain navigation is allowed.",
+          "description": "Navigates to {{login_url}} and waits for the username field. The tab remains bound to the {{origin}} host; no off-domain navigation is allowed.",
           "bang_commands": [
-            "twinerd-action {\"action\":\"navigate\",\"url\":\"{{origin}}\",\"wait_seconds\":1.0}",
+            "twinerd-action {\"action\":\"navigate\",\"url\":\"{{login_url}}\",\"wait_seconds\":1.0}",
             "twinerd-action {\"action\":\"wait_selector\",\"selector\":\"{{username_selector}}\",\"timeout_seconds\":10}"
           ]
         },

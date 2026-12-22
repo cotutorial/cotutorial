@@ -130,3 +130,42 @@ def test_credential_origin_must_match_bound_tab():
     )
     assert result["status"] == "failed"
     assert result["error"] in {"tab_scope_violation", "TabScopeViolationError"}
+
+
+def test_subpath_login_url_keeps_lockerless_origin_bare():
+    template = get_template(TEMPLATE_ID)
+    assert template is not None
+    login_url = f"{ORIGIN}/myaccount/login/"
+    tut = render_tutorial_vars(
+        Tutorial.from_dict(template),
+        {**VARS, "login_url": login_url},
+    )
+    by_id = {step.id: step for step in tut.steps}
+    open_actions = parse_twinerd_step_actions(by_id["step-2-open-login-page"])
+    assert open_actions[0] == {"action": "navigate", "url": login_url, "wait_seconds": 1.0}
+    fill_actions = parse_twinerd_step_actions(by_id["step-3-fill-lockerless-credentials"])
+    assert [a["lockerless"]["origin"] for a in fill_actions] == [ORIGIN, ORIGIN]
+
+
+def test_double_quoted_css_selectors_are_json_escaped():
+    template = get_template(TEMPLATE_ID)
+    assert template is not None
+    user_sel = 'input[name="LoginUserName"]'
+    pass_sel = 'input[name="LoginPassword"]'
+    submit_sel = 'button[data-testid="submit-login"]'
+    tut = render_tutorial_vars(
+        Tutorial.from_dict(template),
+        {
+            **VARS,
+            "username_selector": user_sel,
+            "password_selector": pass_sel,
+            "submit_selector": submit_sel,
+        },
+    )
+    by_id = {step.id: step for step in tut.steps}
+    open_actions = parse_twinerd_step_actions(by_id["step-2-open-login-page"])
+    assert open_actions[1]["selector"] == user_sel
+    fill_actions = parse_twinerd_step_actions(by_id["step-3-fill-lockerless-credentials"])
+    assert [a["selector"] for a in fill_actions] == [user_sel, pass_sel]
+    submit_actions = parse_twinerd_step_actions(by_id["step-4-submit-and-verify"])
+    assert submit_actions[0]["selector"] == submit_sel
