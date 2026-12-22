@@ -550,5 +550,62 @@ def test_planfile_ingest_filters_non_runnable_executors_and_labels(
     assert cli_opt_in["deduplicated"] == 3
 
 
+def test_planfile_ingest_dedupe_cooldown_prevents_done_and_cancelled_reenqueue_storm(
+    tmp_path: Path,
+) -> None:
+    store = QueueStore(tmp_path / "cooldown.sqlite3")
+    payload = {
+        "projects": [
+            {
+                "project": "subactor/supervisor",
+                "candidates": [
+                    {"ticket_id": "STARTER-009", "title": "Completed task"},
+                    {"ticket_id": "STARTER-010", "title": "Cancelled task"},
+                ],
+            }
+        ]
+    }
+    first = ingest_planfile_payload(store, payload)
+    assert first["enqueued"] == 2
+    by_ticket = {t.payload["ticket_id"]: t for t in store.list_tasks()}
+    store.complete_task(by_ticket["STARTER-009"].task_id, status="done")
+    store.complete_task(by_ticket["STARTER-010"].task_id, status="cancelled")
+
+    second = ingest_planfile_payload(store, payload)
+    assert second["enqueued"] == 0
+    assert second["deduplicated"] == 2
+
+    disabled = ingest_planfile_payload(store, payload, dedupe_cooldown_seconds=0.0)
+    assert disabled["enqueued"] == 2
+    assert disabled["deduplicated"] == 0
+
+
+def test_planfile_ingest_filters_coding_agent_queue_and_owner_decision_label(
+    tmp_path: Path,
+) -> None:
+    store = QueueStore(tmp_path / "queue-filter.sqlite3")
+    payload = {
+        "projects": [
+            {
+                "project": "heyasa/heyasa",
+                "candidates": [
+                    {"ticket_id": "PLF-28414", "title": "Storage fix", "queue": "coding-agent"},
+                    {"ticket_id": "PLF-29318", "title": "Review PRs", "labels": ["owner-decision"]},
+                    {"ticket_id": "PLF-410", "title": "Normal runnable", "queue": "default"},
+                ],
+            }
+        ]
+    }
+    res = ingest_planfile_payload(store, payload)
+    assert res["enqueued"] == 1
+    assert res["skipped_non_runnable"] == 2
+    assert [t.payload["ticket_id"] for t in store.list_tasks()] == ["PLF-410"]
+
+    opt_in = ingest_planfile_payload(store, payload, include_non_runnable=True)
+    assert opt_in["enqueued"] == 2
+    assert opt_in["deduplicated"] == 1
+    assert opt_in["skipped_non_runnable"] == 0
+
+
 
 
