@@ -607,5 +607,62 @@ def test_planfile_ingest_filters_coding_agent_queue_and_owner_decision_label(
     assert opt_in["skipped_non_runnable"] == 0
 
 
+def test_planfile_ingest_skips_secondary_sprints_during_active_intake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import cotutorial.queue_engine as qe
+    from cotutorial.queue_engine import ingest_planfile_cli
+
+    payload = {
+        "projects": [
+            {
+                "project": "semcod/planfile",
+                "candidates": [
+                    {"ticket_id": "PLF-29317", "title": "Followup sprint item", "sprint": "followups-2026-11-21"},
+                    {"ticket_id": "PLF-001", "title": "Backlog item", "sprint": "backlog"},
+                    {"ticket_id": "PLF-002", "title": "Current sprint item", "sprint": "current"},
+                    {"ticket_id": "PLF-003", "title": "Active sprint alias", "sprint": "active"},
+                    {"ticket_id": "PLF-004", "title": "Unlabelled sprint item"},
+                ],
+            }
+        ]
+    }
+    store = QueueStore(tmp_path / "allowed-sprint.sqlite3")
+    res = ingest_planfile_payload(
+        store,
+        payload,
+        exclude_sprints=("backlog",),
+        allowed_sprints=("current", "active"),
+    )
+    assert res["enqueued"] == 3
+    assert res["skipped_non_runnable"] == 2
+    assert [t.payload["ticket_id"] for t in store.list_tasks()] == ["PLF-002", "PLF-003", "PLF-004"]
+
+    class _Proc:
+        returncode = 0
+        stdout = json.dumps(payload)
+        stderr = ""
+
+    monkeypatch.setattr(qe.shutil, "which", lambda _name: "/usr/bin/planfile")
+    monkeypatch.setattr(qe.subprocess, "run", lambda _cmd, **_kwargs: _Proc())
+
+    cli_store = QueueStore(tmp_path / "cli-allowed-sprint.sqlite3")
+    res_active = ingest_planfile_cli(cli_store, project_dir="demo")
+    assert res_active["enqueued"] == 3
+    assert res_active["skipped_non_runnable"] == 2
+    assert {t.payload["ticket_id"] for t in cli_store.list_tasks()} == {"PLF-002", "PLF-003", "PLF-004"}
+
+    res_all = ingest_planfile_cli(cli_store, project_dir="demo", sprint="all")
+    assert res_all["enqueued"] == 2
+    assert {t.payload["ticket_id"] for t in cli_store.list_tasks()} == {
+        "PLF-29317",
+        "PLF-001",
+        "PLF-002",
+        "PLF-003",
+        "PLF-004",
+    }
+
+
 
 
