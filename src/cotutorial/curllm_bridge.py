@@ -257,6 +257,22 @@ def execute_action(
                 "obstructions": premium_obstructions(session, domain),
             },
         }
+    if name == "lockerless_login":
+        if action.get("grant") is not True:
+            raise AttachError("lockerless_login requires explicit grant=True")
+        status = lockerless_login(
+            session,
+            entry=str(action.get("entry") or ""),
+            origin=str(action.get("origin") or ""),
+            login_url=str(action.get("login_url") or ""),
+            username_selector=str(action.get("username_selector") or ""),
+            password_selector=str(action.get("password_selector") or ""),
+            username_field=str(action.get("username_field") or "") or None,
+            lockerless_leaser=lockerless_leaser,
+        )
+        if status != "submitted":
+            return {"action": name, "status": "failed", "error": status}
+        return {"action": name, "status": "passed", "result": {"login": status}}
     payload = dict(action, action=_ALIASES.get(name, name))
     if "lockerless" in payload:
         spec = payload.pop("lockerless")
@@ -401,6 +417,148 @@ _FORM_OK = """(f, url) => {
         [...user, ...pass].every(e => e.form === f && !e.disabled && !e.readOnly &&
             e.getClientRects().length && !e.value);
 }"""
+
+
+_GENERIC_FORM_OK = """(f, args) => {
+    const [url, expectedOrigin, userSel, passSel] = args;
+    const users = f.querySelectorAll(userSel);
+    const passes = f.querySelectorAll(passSel);
+    if (window !== top || location.href !== url || !f.isConnected) return false;
+    if ((f.method || '').toLowerCase() !== 'post') return false;
+    try {
+        if (new URL(f.getAttribute('action') || location.href, location.href).origin !== expectedOrigin) return false;
+    } catch (_err) { return false; }
+    if ((f.target && f.target !== '_self') || document.querySelector('base[target]')) return false;
+    if (users.length !== 1 || passes.length !== 1) return false;
+    const u = users[0], p = passes[0];
+    if ((p.type || '').toLowerCase() !== 'password') return false;
+    return [u, p].every(e => e.form === f && !e.disabled && !e.readOnly && e.getClientRects().length && !e.value);
+}"""
+
+
+def _resolve_origin_entry(entry: str, origin: str, username_field: str | None = None):
+    from cotutorial.auth import list_lockerless_metadata
+
+    data = list_lockerless_metadata()
+    if not data.get("available"):
+        return "vault_unavailable", None
+    clean = entry.strip()
+    if not clean or clean != entry:
+        return "account_missing", None
+    matches = [
+        item for item in data["entries"]
+        if item.get("name") == clean and any(o in (origin, origin + "/") for o in item.get("origins", ()))
+    ]
+    if len(matches) != 1:
+        return "account_missing", None
+    item = matches[0]
+    fields = set(item.get("fields") or ())
+    if "password" not in fields:
+        return "account_incomplete", None
+    if username_field:
+        if username_field not in {"login", "username", "email"} or username_field not in fields:
+            return "account_incomplete", None
+        return "ready", (clean, username_field)
+    identifiers = fields & {"login", "username", "email"}
+    if len(identifiers) != 1:
+        return "account_incomplete", None
+    return "ready", (clean, identifiers.pop())
+
+
+def lockerless_login(
+    session: BoundTabSession,
+    *,
+    entry: str,
+    origin: str,
+    login_url: str,
+    username_selector: str,
+    password_selector: str,
+    username_field: str | None = None,
+    lockerless_leaser=None,
+) -> str:
+    """Grant-gated, origin-bound single-submission login with in-memory Lockerless fields."""
+    tab = session.curllm_tab
+    if not tab or session.target_id != tab.target_id or not tab.origin.startswith("https://"):
+        return "scope_mismatch"
+    if origin.rstrip("/") != tab.origin or session.bound_url != tab.origin:
+        return "scope_mismatch"
+    target_url = login_url.strip() or tab.origin
+    parsed_login = urlsplit(target_url)
+    parsed_origin = urlsplit(tab.origin)
+    if parsed_login.scheme != "https" or parsed_login.netloc != parsed_origin.netloc:
+        return "scope_mismatch"
+    if (
+        not username_selector
+        or not password_selector
+        or len(username_selector) > 160
+        or len(password_selector) > 160
+    ):
+        return "form_unverified"
+    try:
+        tab.check_scope()
+        page = tab._page
+        if _challenge(page):
+            return "challenge"
+        if page.url != target_url:
+            page.goto(target_url, wait_until="domcontentloaded", timeout=10000)
+            tab.check_scope()
+        if _challenge(page):
+            return "challenge"
+        forms = page.locator(f"form:has({password_selector})")
+        if forms.count() != 1 or not forms.is_visible():
+            return "form_unverified"
+        form = forms.element_handle(timeout=1500)
+        if not form or not form.evaluate(
+            _GENERIC_FORM_OK, [target_url, tab.origin, username_selector, password_selector]
+        ):
+            return "form_unverified"
+        for sel in (username_selector, password_selector):
+            report = tab.obstructions(sel)
+            if report["target"] == "covered":
+                return "cookie_dialog" if report["cookie_dialogs"] else "target_covered"
+            if report["target"] not in ("clear", "offscreen"):
+                return "form_unverified"
+        state, resolved = _resolve_origin_entry(entry, tab.origin, username_field=username_field)
+        if resolved is None:
+            return state
+        entry_name, id_field = resolved
+        try:
+            values = [
+                _resolve_lockerless_secret(
+                    {"name": entry_name, "origin": tab.origin, "field": field},
+                    bound_host=session.bound_host,
+                    lockerless_leaser=lockerless_leaser,
+                )
+                for field in (id_field, "password")
+            ]
+        except Exception:  # noqa: BLE001 - never serialize vault diagnostics
+            return "lease_denied"
+        try:
+            tab.check_scope()
+            if _challenge(page):
+                return "challenge"
+            with page.expect_navigation(wait_until="domcontentloaded", timeout=10000):
+                form.evaluate(
+                    """(f, args) => {
+                    const [url, expectedOrigin, userSel, passSel, user, pass] = args;
+                    if (!(%s)(f, [url, expectedOrigin, userSel, passSel])) throw Error('form_changed');
+                    const u = f.querySelector(userSel);
+                    const p = f.querySelector(passSel);
+                    u.value = user;
+                    p.value = pass;
+                    try { HTMLFormElement.prototype.requestSubmit.call(f); }
+                    finally { u.value = ''; p.value = ''; }
+                }""" % _GENERIC_FORM_OK,
+                    [target_url, tab.origin, username_selector, password_selector, *values],
+                )
+        finally:
+            values.clear()
+        tab.check_scope()
+        if _challenge(page):
+            return "challenge"
+        return "login_unverified" if page.url == target_url else "submitted"
+    except Exception:  # noqa: BLE001 - never leak page or driver diagnostics
+        return "access_unverified"
 
 
 def _verify_domain(page, domain):
