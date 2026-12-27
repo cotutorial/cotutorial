@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-255",
+  "summary": "Read the Koru status before the output is shortened",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-255/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/queue_autonomous.py",
+    "src/cotutorial/queue_dispatchers.py",
+    "tests/test_queue_koru_status.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

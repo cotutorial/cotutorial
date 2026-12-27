@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from cotutorial.queue_dispatchers import (
+    KORU_STATUS_RE,
     DEFAULT_WILLMAN_HUB,
     build_parser as _base_build_parser,
     make_autonomous_executor,
@@ -33,7 +34,6 @@ from cotutorial.queue_engine import (
     default_queue_db_path,
 )
 
-_KORU_STATUS_RE = re.compile(r"koru\s+queue:\s+status=([a-zA-Z0-9_-]+)", re.IGNORECASE)
 _TICKET_ID_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\b")
 
 DEFAULT_MAX_INFRA_RETRIES = 2
@@ -241,7 +241,7 @@ def parse_koru_queue_status(stdout: str = "", stderr: str = "") -> Optional[str]
     for text in (stdout, stderr):
         if not text:
             continue
-        matches = _KORU_STATUS_RE.findall(text)
+        matches = KORU_STATUS_RE.findall(text)
         if matches:
             return str(matches[-1]).strip().lower()
     return None
@@ -259,7 +259,7 @@ def normalize_koru_result(
     if receipt.get("dispatcher") != "koru":
         return result
 
-    koru_status = parse_koru_queue_status(
+    koru_status = receipt.get("koru_status") or parse_koru_queue_status(
         str(receipt.get("stdout") or ""),
         str(receipt.get("stderr") or ""),
     )
@@ -387,7 +387,8 @@ def classify_quarantined_task(task: QueueTask) -> Dict[str, Any]:
     ticket = payload.get("ticket") if isinstance(payload.get("ticket"), dict) else {}
     sprint = str(ticket.get("sprint") or "").strip() or None
     koru_status = (
-        parse_koru_queue_status(str(receipt.get("stdout") or ""), str(receipt.get("stderr") or ""))
+        receipt.get("koru_status")
+        or parse_koru_queue_status(str(receipt.get("stdout") or ""), str(receipt.get("stderr") or ""))
         if receipt.get("dispatcher") == "koru"
         else None
     )

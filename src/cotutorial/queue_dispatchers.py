@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -30,6 +31,7 @@ from cotutorial.queue_engine import (
     default_task_executor,
 )
 
+KORU_STATUS_RE = re.compile(r"koru\s+queue:\s+status=([a-zA-Z0-9_-]+)", re.IGNORECASE)
 DISPATCHER_MODES = frozenset({"park", "koru", "willman", "auto"})
 DEFAULT_WILLMAN_HUB = os.environ.get("WILLMAN_HUB_URL", "http://127.0.0.1:8780")
 
@@ -123,6 +125,11 @@ def dispatch_to_koru(
         "stdout": (proc.stdout or "")[-2000:],
         "stderr": (proc.stderr or "")[-2000:],
     }
+    # Koru prints its status before the text of the ticket, so read the first one in the whole
+    # output: the shortened output can lose it, and the text of a ticket can quote another one.
+    status_line = KORU_STATUS_RE.search(proc.stdout or "") or KORU_STATUS_RE.search(proc.stderr or "")
+    if status_line:
+        receipt["koru_status"] = status_line.group(1).lower()
     if proc.returncode == 0:
         return TaskExecutionResult(
             status="done",
