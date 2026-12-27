@@ -122,3 +122,15 @@ def test_auto_executor_routing_and_cli_drain_dry_run(
     runner = ContinuousQueueRunner(store, executor=make_autonomous_executor(mode="park"))
     res = runner.drain()
     assert res["counters"]["awaiting_human"] == 1
+
+
+@pytest.mark.parametrize("dispatch", [dispatch_to_koru, dispatch_to_willman])
+def test_failed_dispatch_records_the_end_of_the_output(dispatch: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(
+        cmd, 1, stdout="", stderr="frame\n" * 500 + "RuntimeError: the cause"))
+    task = QueueTask(task_id="tsk_9", queue_name="planfile:demo", title="PLF-9: x", kind="planfile_ticket",
+                     payload={"ticket_id": "PLF-9", "repo_path": str(tmp_path)})
+    option = {"koru_bin": "/usr/bin/koru"} if dispatch is dispatch_to_koru else {"willman_bin": "/usr/bin/willman"}
+    result = dispatch(task, **option)
+    assert result.error is not None and result.error.endswith("RuntimeError: the cause")
+    assert len(result.error) <= 500

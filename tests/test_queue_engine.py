@@ -20,6 +20,7 @@ from cotutorial.queue_engine import (
     TaskExecutionResult,
     TransientTaskError,
     build_queue_control_tutorial,
+    default_task_executor,
     ingest_inbox_dir,
     ingest_planfile_payload,
 )
@@ -725,7 +726,12 @@ def test_planfile_ingest_skips_operator_and_deferred_queues_and_labels(tmp_path:
     assert [t.payload["ticket_id"] for t in store.list_tasks()] == ["VA-019"]
 
 
-
-
-
-
+def test_failed_shell_task_records_the_cause_and_not_the_start_of_the_traceback() -> None:
+    frames = "".join(f'  File "/usr/lib/python3/urllib/request.py", line {n}, in blocked\n' for n in range(40))
+    cause = "RuntimeError: Plesk API POST /domains/545/exec failed with HTTP 401"
+    command = "cat >&2 <<'OUT'\nTraceback (most recent call last):\n" + frames + cause + "\nOUT\nexit 1"
+    result = default_task_executor(QueueTask(task_id="t", queue_name="live:x", title="check", kind="shell",
+                                             payload={"command": command}))
+    assert result.status == "retry"
+    assert result.error is not None and result.error.endswith(cause)
+    assert len(result.error) <= 500

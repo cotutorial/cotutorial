@@ -29,6 +29,7 @@ from cotutorial.queue_engine import (
     classify_error,
     default_queue_db_path,
     default_task_executor,
+    error_tail,
 )
 
 KORU_STATUS_RE = re.compile(r"koru\s+queue:\s+status=([a-zA-Z0-9_-]+)", re.IGNORECASE)
@@ -136,7 +137,7 @@ def dispatch_to_koru(
             summary=f"koru dispatched {ticket_id} in {repo_path}",
             receipt=receipt,
         )
-    err = (proc.stderr or proc.stdout or f"koru exited {proc.returncode}").strip()[:500]
+    err = error_tail(proc.stderr or proc.stdout or f"koru exited {proc.returncode}")
     err_cls = classify_error(err)
     return TaskExecutionResult(
         status="quarantined" if err_cls == "schema_error" else "retry",
@@ -206,7 +207,7 @@ def dispatch_to_willman(
             summary=f"willman submitted {ticket_id} to {willman_hub}",
             receipt=receipt,
         )
-    err = (proc.stderr or proc.stdout or f"willman exited {proc.returncode}").strip()[:500]
+    err = error_tail(proc.stderr or proc.stdout or f"willman exited {proc.returncode}")
     return TaskExecutionResult(
         status="retry",
         summary=f"willman submit failed for {ticket_id} (rc={proc.returncode})",

@@ -170,6 +170,11 @@ class TaskExecutionResult:
     receipt: Dict[str, Any] = field(default_factory=dict)
 
 
+def error_tail(text: str, limit: int = 500) -> str:
+    """Shorten command output from the front: the cause of a failure is in its last lines."""
+    return text.strip()[-limit:]
+
+
 def classify_error(exc: BaseException | str) -> str:
     """Classify an exception or error text into schema_error, transient_comm_error, or execution_error."""
     if isinstance(exc, SchemaTaskError):
@@ -1056,7 +1061,7 @@ def ingest_planfile_cli(
     if proc.returncode != 0:
         return {
             "ok": False,
-            "error": (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:500],
+            "error": error_tail(proc.stderr or proc.stdout or f"exit {proc.returncode}"),
             "enqueued": 0,
         }
     try:
@@ -1213,7 +1218,7 @@ def default_task_executor(task: QueueTask) -> TaskExecutionResult:
         }
         if proc.returncode == 0:
             return TaskExecutionResult(status="done", summary=f"shell exited 0: {task.title}", receipt=receipt)
-        err_msg = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()[:500]
+        err_msg = error_tail(proc.stderr or proc.stdout or f"exit code {proc.returncode}")
         err_cls = classify_error(err_msg)
         return TaskExecutionResult(
             status="quarantined" if err_cls == "schema_error" else "retry",
