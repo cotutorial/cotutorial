@@ -401,23 +401,74 @@ def _probe_loopback_novnc_ports(
     return found
 
 
+def _bound_guide_run(tutorial: Tutorial, run: Optional[TutorialRun]) -> Optional[TutorialRun]:
+    from dataclasses import replace
+
+    if (run and run.run_id and run.tutorial_id == tutorial.id
+            and run.plan_hash == tutorial.plan_hash == replace(tutorial).compute_plan_hash()):
+        return run
+    return None
+
+
 def render_browser_guide_html(
     tutorial: Tutorial,
     run: Optional[TutorialRun] = None,
     *,
-    current_step_index: int = 0,
+    current_step_index: Optional[int] = None,
+    saved_at: Optional[int] = None,
+    scan_reason: str = "",
     kvm_actions: Optional[List[KvmDemoAction]] = None,
     novnc_url: str = "",
 ) -> str:
-    """Render an interactive HTML5 Co-Tutorial Step Guide for Twinerd's embedded browser."""
-    results = run.step_results if run else {}
+    """Static guide. Only a bound execution may supply observed outcomes."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    run = _bound_guide_run(tutorial, run)
+    bound = run is not None
+    results = run.step_results if bound else {}
+    state = run.overall_status if bound else "UNKNOWN"
+    observed = datetime.fromtimestamp(saved_at, timezone.utc) if saved_at is not None else now
+    clock = observed.strftime("%Y-%m-%d %H:%M:%S UTC")
+    label = "Zapis" if saved_at is not None else "Wygenerowano"
+    binding = html.escape(run.run_id) if bound else "UNKNOWN"
+    is_scan = bound and tutorial.generator == "google-scan/v1"
+    details = ""
+    names = {}
+    if is_scan:
+        names = {
+            "completed": "Zakończono", "running": "W toku", "partial": "Niepełny odczyt",
+            "awaiting_human": "Wymaga Twojego działania", "pending": "W kolejce",
+            "not_scanned": "Nie odczytano", "blocked": "Wstrzymano",
+        }
+        finished = sum(row.get("status") == "completed" for row in results.values())
+        details = f" · Ukończono {finished} z {len(tutorial.steps)} źródeł"
+        if scan_reason in {"close_twinerd_browser", "sign_in_then_close_twinerd_chrome"}:
+            details += "<br>Dokończ logowanie w Twinerd i zamknij okno Chrome. Uruchom skan ponownie."
+        elif scan_reason and scan_reason != state:
+            details += f"<br>{html.escape(scan_reason)}"
+    if current_step_index is None:
+        current_step_index = next((i for i, step in enumerate(tutorial.steps)
+            if (results.get(step.id) or {}).get("status") not in
+            {"completed", "passed", "skipped", "not_scanned"}), -1)
     action_by_step: Dict[str, List[KvmDemoAction]] = {}
     for act in kvm_actions or []:
         action_by_step.setdefault(act.step_id, []).append(act)
 
     cards: List[str] = []
     for idx, step in enumerate(tutorial.steps):
-        st = str((results.get(step.id) or {}).get("status") or step.status)
+        result = results.get(step.id) or {}
+        st = str(result.get("status") or ("pending" if bound else "UNKNOWN"))
+        counts = ""
+        if is_scan and st not in {"pending", "not_scanned"}:
+            counts = '<div class="metrics">' + "".join(
+                f"<span>{label_text} {html.escape(str(result[key]))}</span>"
+                for key, label_text in (("pages", "Strony"), ("records", "Wpisy"),
+                                        ("repeated", "Powtórzenia"), ("rejected", "Odrzucone"))
+                if key in result
+            ) + "</div>"
+            if result.get("reason") and result["reason"] not in {st, "complete"}:
+                counts += f'<div>{html.escape(str(result["reason"]))}</div>'
         active_cls = " active" if idx == current_step_index else ""
         actor_cls = "human" if step.actor == "human" else "machine"
         bang_html = "".join(
@@ -430,11 +481,12 @@ def render_browser_guide_html(
             f'{" <span class=badge-human>PAUSE HUMAN</span>" if a.human_only else ""}</div>'
             for a in action_by_step.get(step.id, [])
         )
+        badge = names.get(st, st) if is_scan else f"{step.actor}/{step.kind} · {st}"
         cards.append(
             f'<section class="step {actor_cls}{active_cls}" id="step-{html.escape(step.id)}">'
             f'<div class="step-head"><span>{idx + 1}. {html.escape(step.title)}</span>'
-            f'<span class="pill">{html.escape(step.actor)}/{html.escape(step.kind)} · {html.escape(st)}</span></div>'
-            f'<p>{html.escape(step.description)}</p>{bang_html}{kvm_html}</section>'
+            f'<span class="pill">{html.escape(badge)}</span></div>'
+            f'<p>{html.escape(step.description)}</p>{counts}{bang_html}{kvm_html}</section>'
         )
 
     novnc_banner = (
@@ -445,18 +497,24 @@ def render_browser_guide_html(
 <html lang="pl">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cotutorial VM Guide — {html.escape(tutorial.title)}</title>
 <style>
 body{{margin:0;padding:18px;font-family:system-ui,sans-serif;background:#0b1020;color:#e8eefc;line-height:1.45}}
 .wrap{{max-width:860px;margin:0 auto;display:grid;gap:12px}}
-.head,.step{{background:#131a2e;border:1px solid #253052;border-radius:10px;padding:14px}}
+.head,.step{{min-width:0;overflow-wrap:anywhere;background:#131a2e;border:1px solid #253052;border-radius:10px;padding:14px}}
 .step.active{{box-shadow:0 0 0 2px #4f8cff}}
 .step.human{{border-left:4px solid #f59e0b}}
 .step.machine{{border-left:4px solid #22c55e}}
-.step-head{{display:flex;justify-content:space-between;gap:8px;font-weight:700}}
+.step-head{{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-weight:700}}
 .pill{{font-size:12px;background:#1d2846;padding:2px 8px;border-radius:999px;color:#9fc2ff}}
 .bang,.kvm-step{{margin-top:6px;padding:6px 8px;background:#0a0e1a;border:1px solid #243050;border-radius:6px;font-size:13px}}
 .badge-human{{color:#fbbf24;font-weight:700}}
+.meta{{font-size:13px;color:#b9d1fc}}
+.metrics{{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:5px;font-size:13px}}
+.metrics span{{padding:4px 8px;background:#0b1020;border-radius:4px;color:#c1d9ff}}
+.step p{{margin:6px 0;color:#c0ccdf;font-size:14px}}
+@media(max-width:520px){{body{{padding:10px}} h1{{font-size:22px}}}}
 a{{color:#7cb0ff}}
 </style>
 </head>
@@ -465,8 +523,11 @@ a{{color:#7cb0ff}}
   <div class="head">
     <h1 style="margin:0 0 6px">{html.escape(tutorial.title)}</h1>
     <div>{html.escape(tutorial.summary)}</div>
+    <p><strong>{html.escape(names.get(state, state))}</strong>{details}</p>
+    <div class="meta">Migawka · {label} {clock} · Odświeżanie ręczne</div>
+    <div class="meta">ID przebiegu <code>{binding}</code></div>
     {novnc_banner}
-    <div style="margin-top:6px;font-size:12px;color:#9aa7c7">Schema: {html.escape(tutorial.schema)} · Plan SHA-256: <code>{html.escape(tutorial.plan_hash[:16])}</code></div>
+    <details class="meta"><summary>Plan przebiegu</summary>{html.escape(tutorial.schema)} · SHA-256 <code>{html.escape(tutorial.plan_hash)}</code></details>
   </div>
   {"".join(cards)}
 </div>
@@ -569,6 +630,7 @@ def run_twinerd_guide(
     open_browser: bool = True,
     use_kasm: bool = False,
     educational: bool = False,
+    run: Optional[TutorialRun] = None,
     mcp_client: Optional[TwinerdMcpClient] = None,
 ) -> Dict[str, Any]:
     """Stage HTML guide into Twinerd VM noVNC, send live OSD toast, and open in embedded VM browser."""
@@ -598,7 +660,7 @@ def run_twinerd_guide(
 
         novnc_url = novnc_url or str(target_meta.get("novnc_url") or "")
 
-        guide_html = render_browser_guide_html(tutorial, current_step_index=0, novnc_url=novnc_url)
+        guide_html = render_browser_guide_html(tutorial, run, novnc_url=novnc_url)
         guide_path = _default_guide_dir() / f"{run_id}.html"
         guide_path.write_text(guide_html, encoding="utf-8")
 
@@ -611,11 +673,13 @@ def run_twinerd_guide(
             )
             kasm_staged = True
 
-        first_step = tutorial.steps[0]
+        observed_run = _bound_guide_run(tutorial, run)
+        message = (f"Migawka · {observed_run.overall_status}" if observed_run else
+                   f"Plan · {len(tutorial.steps)} kroków · stan UNKNOWN")
         _confirmed_call(
             client,
             "desktop_notify",
-            {"target_id": target_id, "title": f"Co-Tutorial: {tutorial.id}", "message": f"Krok 1/{len(tutorial.steps)}: {first_step.title}", "timeout_ms": 6000},
+            {"target_id": target_id, "title": f"Co-Tutorial: {tutorial.id}", "message": message, "timeout_ms": 6000},
         )
         osd_sent = True
 
@@ -634,6 +698,7 @@ def run_twinerd_guide(
         "novnc_url": novnc_url,
         "session_id": session_id or None,
         "guide_html_path": str(guide_path),
+        "source_run_id": observed_run.run_id if observed_run else None,
         "osd_sent": osd_sent,
         "browser_launched": browser_launched,
         "kasm_staged": kasm_staged,

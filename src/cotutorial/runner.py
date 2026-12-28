@@ -104,6 +104,8 @@ def load_run(run_id: str, base: Optional[Path] = None) -> tuple[Tutorial, Tutori
         searched = ", ".join(str(d) for d in dirs)
         raise FileNotFoundError(f"Run state not found: {run_id} (searched: {searched})")
     data = json.loads(path.read_text(encoding="utf-8"))
+    if path.stem.startswith("google_scan_") or "scan" in data:
+        raise ValueError("Read-only scan snapshot. Use google-scan --status RUN_ID.")
     tut = Tutorial.from_dict(data["tutorial"])
     rdata = data["run"]
     return tut, TutorialRun(

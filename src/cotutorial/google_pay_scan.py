@@ -41,6 +41,11 @@ def register(parser):
         action="store_true",
         help="Pin the single signed-in identity on first scan",
     )
+    mode.add_argument(
+        "--status",
+        metavar="RUN_ID",
+        help="Read one saved scan without opening a browser",
+    )
     parser.epilog = __doc__
 
 
@@ -95,7 +100,7 @@ def identity(ctx, root, enroll):
         page.close()
 
 
-def collect(source, batches, year, account, checkpoint):
+def collect(source, batches, year, account, checkpoint, on_page=None):
     records = {}
     report = {
         "status": "complete",
@@ -133,6 +138,8 @@ def collect(source, batches, year, account, checkpoint):
                     records[key] = row
             report["records"] = len(records)
             checkpoint(list(records.values()))
+            if on_page:
+                on_page(report)
         if not report["pages"]:
             report["status"] = "unverified_empty"
         elif report["rejected"] and report["status"] == "complete":
@@ -157,24 +164,31 @@ def export(path, records):
     atomic(path, write)
 
 
-def scan(ctx, root, args, account):
+def scan(ctx, root, args, account, progress=None):
     folder = root / "docs" / account[:16] / str(args.year)
     selected = list(dom.URLS) if args.source == "all" else [args.source]
     reports, all_rows = {}, []
     for source in selected:
         partial = folder / f"{source}.partial.csv"
+        if progress:
+            progress.page(source, {})
         rows, status = collect(
             source,
             tw.pages(ctx, source, args.year, account, args.max_pages),
             args.year,
             account,
             lambda items, path=partial: export(path, items),
+            (lambda report, name=source: progress.page(name, report))
+            if progress
+            else None,
         )
         reports[source] = status
         all_rows.extend(rows)
         if status["status"] == "complete":
             export(folder / f"{source}.csv", rows)
             partial.unlink(missing_ok=True)
+        if progress:
+            progress.source(source, status)
         if status["status"] in {"rate_limited", "login_required", "account_unverified"}:
             break
     for name in selected:
@@ -201,11 +215,19 @@ def scan(ctx, root, args, account):
 
 
 def run(args):
+    from .scan_progress import ScanProgress, read_status
+
+    if args.status is not None:
+        snapshot = read_status(args.status)
+        print(json.dumps(snapshot, ensure_ascii=False))
+        return 0 if snapshot["overall_status"] == "completed" else 2
+    progress = None
     if args.year is None:
         args.year = date.today().year
     try:
         if not 2000 <= args.year <= 2099 or not 1 <= args.max_pages <= 1000:
             raise tw.StopScan("invalid_range")
+        progress = ScanProgress(args)
         if args.login:
             tw.login(args.vm)
             result = {
@@ -216,10 +238,23 @@ def run(args):
             with tw.browser(args.vm) as ctx:
                 root = tw.profile(args.vm).parent
                 account = identity(ctx, root, args.enroll)
-                result = scan(ctx, root, args, account)
+                result = scan(ctx, root, args, account, progress)
     except tw.StopScan as exc:
         result = {"status": "blocked", "reason": str(exc)}
     except Exception:  # noqa: BLE001 - never emit private browser diagnostics
         result = {"status": "blocked", "reason": "browser_or_storage_unavailable"}
+    if progress:
+        result["run_id"] = progress.run_id
+        try:
+            progress.finish(result)
+            result["guide"] = str(progress.guide)
+            result["overall_status"] = read_status(progress.run_id)["overall_status"]
+        except (OSError, ValueError):
+            result["progress_error"] = "snapshot_unavailable"
     print(json.dumps(result, ensure_ascii=False))
-    return 0 if result["status"] == "complete" else 2
+    return (
+        0
+        if result.get("overall_status") == "completed"
+        and result["status"] == "complete"
+        else 2
+    )
