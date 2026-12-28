@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-263",
+  "summary": "Align tutorial JSON Schema with plesk URI and gated cmd actions (L01 32/32 templates)",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-263/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/contracts.py",
+    "tests/test_registry_metadata.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

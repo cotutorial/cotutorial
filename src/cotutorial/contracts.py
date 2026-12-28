@@ -992,7 +992,7 @@ def build_gbnf_grammar(*, federated: bool = True) -> str:
 
 def build_tutorial_json_schema() -> Dict[str, Any]:
     """Strict JSON Schema (`cotutorial.tutorial/v1`) for OQLLM constrained decoding (`NUL-003`)."""
-    uri_pattern = r"^(vm|browser|kvm|shell|tui|gui|vui|proc|subactor|org|secret|human|sensor|trigger)://[^\s]+$"
+    uri_pattern = r"^(vm|browser|kvm|shell|tui|gui|vui|proc|plesk|subactor|org|secret|human|sensor|trigger)://[^\s]+$"
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "cotutorial.tutorial/v1",
@@ -1025,11 +1025,16 @@ def build_tutorial_json_schema() -> Dict[str, Any]:
                             "type": "array",
                             "items": {
                                 "type": "object",
-                                "required": ["uri"],
+                                "additionalProperties": False,
+                                "oneOf": [
+                                    {"required": ["uri"]},
+                                    {"required": ["cmd"]},
+                                ],
                                 "properties": {
                                     "uri": {"type": "string", "pattern": uri_pattern},
                                     "fallback_uri": {"type": "string", "pattern": uri_pattern},
                                     "payload": {"type": "object"},
+                                    "cmd": {"type": "string", "minLength": 1},
                                 },
                             },
                         },
