@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-274",
+  "summary": "Atlas r6.39 O01 CoTutorial B0-B5 closure acceptance on 8009db8",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-274/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/ATLAS_R639_O01_COTUTORIAL_B0_B5_CLOSURE_ACCEPTANCE.md",
+    "docs/ANALYSIS/atlas-r639-o01-cotutorial-b0-b5-closure-acceptance.report.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
