@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-261",
+  "summary": "Publish Stage 3 registry-evidence documentation and generated HELP projections",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-261/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/HELP.json",
+    "docs/HELP.md",
+    "docs/registry-evidence.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
