@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-276",
+  "summary": "Add fail-closed read-only CLI entrypoint (cotutorial.closure_cli) for Atlas r6.39 O01 B2-B5",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-276/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/closure_cli.py",
+    "tests/test_closure_cli.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
