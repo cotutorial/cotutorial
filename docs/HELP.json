@@ -1,0 +1,295 @@
+{
+  "source": "contracts/api-registry.json",
+  "schema": "wellmanifest.api-registry/v1",
+  "packageVersion": "0.12.0",
+  "manifestVersion": "1.0.0",
+  "contractVersion": "0.9.0",
+  "pythonOperations": 27,
+  "endpoints": [
+    {
+      "id": "tutorials.ask",
+      "title": "Plan a Polish or English request",
+      "protocol": "mcp",
+      "readOnly": true,
+      "pythonId": "tutorials.ask",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "x-wellmanifest-location": "body"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ]
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "heyasa.preflight",
+      "title": "Inspect the local Heyasa² release package and production binding",
+      "protocol": "mcp",
+      "readOnly": true,
+      "pythonId": "heyasa.preflight",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "package",
+              "deployment"
+            ],
+            "default": "deployment",
+            "x-wellmanifest-location": "body"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "heyasa.status",
+      "title": "Check the Heyasa² public release",
+      "protocol": "uri",
+      "readOnly": true,
+      "pythonId": "heyasa.status",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "dns.plan",
+      "title": "Preview DNS and TLS steps",
+      "protocol": "cli",
+      "readOnly": true,
+      "pythonId": null,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "x-wellmanifest-location": "arg"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ]
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "dns.inspect",
+      "title": "Check delegation, TLS and HTTPS",
+      "protocol": "uri",
+      "readOnly": true,
+      "pythonId": null,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "x-wellmanifest-location": "body"
+          },
+          "panel": {
+            "type": "string",
+            "x-wellmanifest-location": "body"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "panel"
+        ]
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "dns.cutover",
+      "title": "Ensure delegation and optionally TLS after verification",
+      "protocol": "uri",
+      "readOnly": false,
+      "pythonId": null,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "x-wellmanifest-location": "body"
+          },
+          "panel": {
+            "type": "string",
+            "x-wellmanifest-location": "body"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "dns",
+              "dns-www-tls"
+            ],
+            "x-wellmanifest-location": "body"
+          },
+          "address": {
+            "type": "string",
+            "x-wellmanifest-location": "body"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "panel",
+          "scope",
+          "address"
+        ]
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "health.query",
+      "title": "Check CoTutorial service health",
+      "protocol": "uri",
+      "readOnly": true,
+      "pythonId": "health",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "templates.list",
+      "title": "List built-in CoTutorial templates",
+      "protocol": "mcp",
+      "readOnly": true,
+      "pythonId": "templates.list",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "plans.get",
+      "title": "Retrieve addressable CoTutorial plan by template or run ID",
+      "protocol": "mcp",
+      "readOnly": true,
+      "pythonId": "plans.get",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "x-wellmanifest-location": "path"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "markdown",
+              "shell",
+              "uribus_jsonl"
+            ],
+            "default": "json",
+            "x-wellmanifest-location": "query"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "twinerd.status",
+      "title": "Discover active Twinerd VMs, noVNC URLs, TellMesh links, and KVM connectors",
+      "protocol": "mcp",
+      "readOnly": true,
+      "pythonId": "twinerd.status",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    },
+    {
+      "id": "surfaces.discover",
+      "title": "Probe available TUI, GUI, and VUI surface backends (read-only)",
+      "protocol": "mcp",
+      "readOnly": true,
+      "pythonId": "surfaces.discover",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "string",
+            "enum": [
+              "all",
+              "local",
+              "twinerd",
+              "kasm",
+              "willmux",
+              "docker",
+              "ssh"
+            ],
+            "default": "all",
+            "x-wellmanifest-location": "query"
+          },
+          "target": {
+            "type": "string",
+            "default": "default",
+            "x-wellmanifest-location": "query"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": null,
+      "inputStatus": "DECLARED",
+      "outputStatus": "UNKNOWN"
+    }
+  ],
+  "example": {
+    "id": "tutorials.ask",
+    "input": {
+      "query": "Opis fikcyjnego dokumentu"
+    }
+  },
+  "notes": [
+    "To dokumentacja statycznego manifestu. Wspólny URI wskazuje powiązanie z kodem, bez automatycznego aliasowania.",
+    "UNKNOWN oznacza brak deklaracji. Pusta lista parametrów oznacza jawny brak argumentów.",
+    "Importer zachowuje deklaracje lokalne. Nie pobiera odwołań do innych schematów.",
+    "Flaga readOnly nie nadaje uprawnień. Przykład to dane do walidacji offline.",
+    "observedAt i observationTtlSeconds dotyczą lokalnego skanu repozytorium. Bez nich świeżość pozostaje UNKNOWN.",
+    "generatedAt opisuje utworzenie migawki. Ponowna publikacja zmienia expiresAt bez nowej obserwacji źródła.",
+    "Porównanie zapisanych wyników URI Bus i URTLog oraz ocenę świeżości opisuje docs/registry-evidence.md."
+  ]
+}
