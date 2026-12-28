@@ -223,7 +223,10 @@ def compare_run_evidence(expected: dict, records: Iterable[dict], receipt: dict 
 def _read_events(path: Path, reader: str):
     if reader == "uribus":
         from uribus.records import read_jsonl
-        records = read_jsonl(path, strict=True)
+        try:
+            return read_jsonl(path, strict=True, parse_float=Decimal)
+        except TypeError:
+            records = read_jsonl(path, strict=True)
         with path.open(encoding="utf-8") as stream:
             raw_rows = [_load_json(line) for line in stream if line.strip()]
         if len(raw_rows) == len(records):

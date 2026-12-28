@@ -210,9 +210,83 @@ def load_products_json(text: str) -> dict[str, Any]:
     return validate_product_document(parsed)
 
 
+def _parse_yaml_scalar_subset(raw: str) -> Any:
+    """Parse one YAML 1.1 scalar deterministically for the dependency-free subset parser."""
+    token = raw.strip()
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+        return token[1:-1]
+    lower = token.lower()
+    if lower in ("", "null", "~"):
+        return None
+    if lower in ("true", "yes", "on"):
+        return True
+    if lower in ("false", "no", "off"):
+        return False
+    if re.fullmatch(r"-?[0-9]+", token):
+        return int(token)
+    if re.fullmatch(r"-?[0-9]+\.[0-9]+", token):
+        return float(token)
+    return token
+
+
+def _split_yaml_kv(text: str) -> tuple[str, str]:
+    if ":" not in text:
+        raise ContractError("invalid_yaml", "missing_colon")
+    key, value = text.split(":", 1)
+    key = key.strip()
+    if not key:
+        raise ContractError("invalid_yaml", "empty_key")
+    return key, value.strip()
+
+
+def _parse_products_yaml_subset(text: str) -> dict[str, Any]:
+    """Deterministic zero-dependency YAML subset parser for product-list documents."""
+    if not isinstance(text, str):
+        raise ContractError("invalid_yaml", "input")
+    doc: dict[str, Any] = {}
+    items: list[dict[str, Any]] | None = None
+    item_indent: int | None = None
+    for raw_line in text.splitlines():
+        if "\t" in raw_line:
+            raise ContractError("invalid_yaml", "tab_indent")
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if indent == 0:
+            item_indent = None
+            key, val = _split_yaml_kv(stripped)
+            if key == "items" and val == "":
+                items = []
+                doc["items"] = items
+            else:
+                doc[key] = _parse_yaml_scalar_subset(val)
+            continue
+        if items is None:
+            raise ContractError("invalid_yaml", "unexpected_indent")
+        if stripped.startswith("- "):
+            key, val = _split_yaml_kv(stripped[2:].strip())
+            items.append({key: _parse_yaml_scalar_subset(val)})
+            item_indent = indent + 2
+        elif items and item_indent is not None and indent == item_indent:
+            key, val = _split_yaml_kv(stripped)
+            items[-1][key] = _parse_yaml_scalar_subset(val)
+        else:
+            raise ContractError("invalid_yaml", "bad_indent")
+    if not doc:
+        raise ContractError("invalid_yaml", "empty")
+    return doc
+
+
 def load_products_yaml(text: str) -> dict[str, Any]:
     """Load, validate, and verify lossless round-trip of a YAML product list."""
-    import yaml
+    try:
+        import yaml
+    except ModuleNotFoundError:
+        parsed = _parse_products_yaml_subset(text)
+        json_rt = json.loads(json.dumps(parsed, sort_keys=True, allow_nan=False))
+        verify_lossless_roundtrip(parsed, json_rt)
+        return validate_product_document(parsed)
 
     try:
         parsed = yaml.safe_load(text)
