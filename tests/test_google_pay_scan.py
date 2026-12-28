@@ -203,7 +203,8 @@ def test_account_pin(tmp_path, monkeypatch):
         scan.identity(None, tmp_path, True)
 
 
-def test_cli(monkeypatch, capsys):
+def test_cli(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path))
     from cotutorial.cli import main
 
     monkeypatch.setattr(tw, "login", lambda vm: None)
@@ -340,9 +341,18 @@ class SyntheticPage:
 def verify_scan(ctx, root):
     account = scan.identity(ctx, root, True)
     assert account == ACCOUNT
-    result = scan.scan(
-        ctx, root, SimpleNamespace(year=2026, max_pages=4, source="all"), account
-    )
+    from cotutorial.scan_progress import ScanProgress, read_status
+
+    args = SimpleNamespace(year=2026, max_pages=4, source="all", vm="default")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("COTUTORIAL_RUNS_DIR", str(root / "runs"))
+        progress = ScanProgress(args)
+        result = scan.scan(ctx, root, args, account, progress)
+        progress.finish(result)
+        snapshot = read_status(progress.run_id)
+        assert snapshot["overall_status"] == "completed"
+        assert snapshot["step_results"]["payments"]["repeated"] == 1
+        assert "Powtórzenia 1" in progress.guide.read_text()
     assert result["status"] == "complete"
     assert result["sources"]["payments"]["records"] == 2
     assert result["sources"]["payments"]["repeated"] == 1

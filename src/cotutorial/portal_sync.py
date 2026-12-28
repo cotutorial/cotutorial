@@ -106,13 +106,28 @@ def list_local_runs(*, limit: int = 50, base: Optional[Path] = None) -> List[Dic
     if not rdir.is_dir():
         return []
     rows: List[Dict[str, Any]] = []
-    files = sorted(rdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    scan_dir = rdir / "google-scans"
+    files = list(rdir.glob("*.json"))
+    if scan_dir.is_dir() and not scan_dir.is_symlink():
+        files.extend(scan_dir.glob("google_scan_*.json"))
+    files.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
     for path in files[: max(1, min(limit * 2, 200))]:
+        if path.parent == scan_dir:
+            from cotutorial.scan_progress import read_status
+
+            row = read_status(path.stem, scan_dir)
+            if row["overall_status"] == "UNKNOWN":
+                row.update(run_id=path.stem, title="Google scan", step_results={}, saved_at=None,
+                           template_id="google-scan", scenario_id="google-scan", goal_text="", tutorial={})
+            rows.append(row)
+            if len(rows) >= limit:
+                break
+            continue
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if doc.get("schema") != "cotutorial.run-state/v1":
+        if not isinstance(doc, dict) or "scan" in doc or doc.get("schema") != "cotutorial.run-state/v1":
             continue
         tut = doc.get("tutorial") if isinstance(doc.get("tutorial"), dict) else {}
         run = doc.get("run") if isinstance(doc.get("run"), dict) else {}

@@ -1346,7 +1346,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 run_twinerd_demo(tut, target_id=args.vm, connector=args.connector, grant_receipt=args.grant_receipt,
                                  authorize_input=bool(args.yes and not args.dry_run), dry_run=bool(args.dry_run or not args.yes))
                 if args.twinerd_mode == "demo"
-                else run_twinerd_guide(tut, target_id=args.vm)
+                else run_twinerd_guide(tut, run=run, target_id=args.vm)
             )
         portal_sync_res = (
             save_executed_run_to_portal(tut.to_dict(), run_state=run.to_dict(), api_base=args.api_base, source="cotutorial-cli", vm_name=args.vm)

@@ -1,0 +1,31 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-259",
+  "summary": "Show verified Google scan progress and timestamped Twinerd guides",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-259/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/google_pay_scan.py",
+    "src/cotutorial/portal_sync.py",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/scan_progress.py",
+    "src/cotutorial/twinerd_bridge.py",
+    "tests/test_google_pay_scan.py",
+    "tests/test_scan_progress.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
