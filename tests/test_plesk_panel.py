@@ -350,15 +350,17 @@ def test_probe_http_compression_and_subdomain_delete() -> None:
         assert exc_info.value.code == "PLS-HTTP-UNCOMPRESSED"
 
     client = FakePleskClient()
-    ensure_subdomain(
-        client,
-        subdomain="staging-e2e",
-        parent_domain="example.com",
-        docroot="staging/e2e",
-        origin_ip="203.0.113.10",
-        ensure_dns=True,
-        apply=True,
-    )
+    with patch("cotutorial.plesk_panel.query_delegated_ns", return_value=["ns1.example.net", "ns2.example.net"]), \
+         patch("cotutorial.plesk_panel.query_dns_a", return_value=["203.0.113.10"]):
+        ensure_subdomain(
+            client,
+            subdomain="staging-e2e",
+            parent_domain="example.com",
+            docroot="staging/e2e",
+            origin_ip="203.0.113.10",
+            ensure_dns=True,
+            apply=True,
+        )
     assert "staging-e2e.example.com" in client.domains
     assert len(client.dns_records) == 1
 
