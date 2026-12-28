@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -77,8 +78,20 @@ def _receipt(expected, receipt, issues):
     return by_id, overall, "MATCH"
 
 
-def _canonical(value):
-    return json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":"))
+def _comparison_value(value: Any) -> Any:
+    """JSON Schema Core 4.2.2 equality on decoded results, never on signed bytes."""
+    if isinstance(value, dict):
+        return {key: _comparison_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_comparison_value(item) for item in value]
+    if type(value) in (int, float):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("non-finite JSON number")
+        return ("number", value)
+    # In Python bool is an int subclass and True == 1. JSON has distinct types.
+    if value is None or type(value) in (str, bool):
+        return (type(value), value)
+    raise ValueError("invalid JSON value")
 
 
 def compare_run_evidence(expected: dict, records: Iterable[dict], receipt: dict | None = None) -> dict:
@@ -177,7 +190,7 @@ def compare_run_evidence(expected: dict, records: Iterable[dict], receipt: dict 
                 result = "DUPLICATE"
             elif not results[step] or results[step][0] is None:
                 result = "UNKNOWN"
-            elif _canonical(results[step][0]) != _canonical(spec["result"]):
+            elif _comparison_value(results[step][0]) != _comparison_value(spec["result"]):
                 result = "MISMATCH"
             else:
                 result = "MATCH"
@@ -191,7 +204,8 @@ def compare_run_evidence(expected: dict, records: Iterable[dict], receipt: dict 
             "warningCount": counts["WARNING"], "errorCount": counts["ERROR"],
             "receiptDigest": integrity, "signature": "NOT_CHECKED",
             "expectedOverall": expected["overallStatus"], "observedOverall": overall,
-            "steps": steps}
+            # The comparator describes evidence only, even on a matching failure.
+            "acceptanceGranted": False, "steps": steps}
 
 
 def _read_events(path: Path, reader: str):
