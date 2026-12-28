@@ -1,0 +1,42 @@
+services:
+  py-b3:
+    image: "${B3_PY_IMAGE:-fabless/intake:r612-c13d5943ff6274bd6300}"
+    pull_policy: never
+    entrypoint: ["python", "-B", "/lab/run_py_b3.py"]
+    command: []
+    environment:
+      PYTHONPATH: "/app/src"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - "./src:/app/src:ro"
+      - "./infra/b3-lab:/lab:ro"
+    network_mode: "none"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    user: "1000:1000"
+    working_dir: "/"
+    pids_limit: 32
+    mem_limit: "192m"
+    cpus: 1.0
+    healthcheck:
+      disable: true
+
+  node-b3:
+    image: "${B3_NODE_IMAGE:-node:20-alpine}"
+    pull_policy: never
+    entrypoint: ["node", "/lab/run_node_b3.mjs"]
+    command: []
+    volumes:
+      - "./infra/b3-lab:/lab:ro"
+    network_mode: "none"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    user: "1000:1000"
+    working_dir: "/"
+    pids_limit: 32
+    mem_limit: "192m"
+    cpus: 1.0
+    healthcheck:
+      disable: true

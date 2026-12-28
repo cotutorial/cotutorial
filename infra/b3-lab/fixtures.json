@@ -1,0 +1,37 @@
+{
+  "schema": "cotutorial.b3.lab-fixtures/v1",
+  "products": {
+    "schema": "cotutorial.multi-dsl.product-list/v1",
+    "items": [
+      {"sku": "SKU-C", "quantity": 1, "unitPriceGrosze": 5000, "unit": "grosze", "currency": "PLN", "active": true},
+      {"sku": "SKU-A", "quantity": 2, "unitPriceGrosze": 2500, "unit": "grosze", "currency": "PLN", "active": true},
+      {"sku": "SKU-B", "quantity": 3, "unitPriceGrosze": 1200, "unit": "grosze", "currency": "PLN", "active": true},
+      {"sku": "SKU-D", "quantity": 4, "unitPriceGrosze": 9900, "unit": "grosze", "currency": "PLN", "active": false}
+    ]
+  },
+  "productsYaml": "schema: cotutorial.multi-dsl.product-list/v1\nitems:\n  - sku: SKU-C\n    quantity: 1\n    unitPriceGrosze: 5000\n    unit: grosze\n    currency: PLN\n    active: true\n  - sku: SKU-A\n    quantity: 2\n    unitPriceGrosze: 2500\n    unit: grosze\n    currency: PLN\n    active: true\n  - sku: SKU-B\n    quantity: 3\n    unitPriceGrosze: 1200\n    unit: grosze\n    currency: PLN\n    active: true\n  - sku: SKU-D\n    quantity: 4\n    unitPriceGrosze: 9900\n    unit: grosze\n    currency: PLN\n    active: false\n",
+  "oqlQuery": "SELECT sku, quantity, unitPriceGrosze WHERE active == true AND unitPriceGrosze >= 2500 ORDER BY sku ASC",
+  "policyDsl": "POLICY b3-lab-v1\nREQUIRE unit == \"grosze\"\nREQUIRE currency == \"PLN\"\nFILTER active == true\nFILTER unitPriceGrosze >= 2500\nSUM quantity * unitPriceGrosze AS totalGrosze\n",
+  "unsafeBigInt": {
+    "schema": "cotutorial.multi-dsl.product-list/v1",
+    "items": [
+      {"sku": "Z", "quantity": 3, "unitPriceGrosze": 3002399751580331, "unit": "grosze", "currency": "PLN", "active": true}
+    ]
+  },
+  "caseOrder": {
+    "schema": "cotutorial.multi-dsl.product-list/v1",
+    "items": [
+      {"sku": "a", "quantity": 1, "unitPriceGrosze": 5000, "unit": "grosze", "currency": "PLN", "active": true},
+      {"sku": "B", "quantity": 1, "unitPriceGrosze": 2700, "unit": "grosze", "currency": "PLN", "active": true}
+    ]
+  },
+  "negatives": {
+    "boolPrice": "{\"schema\":\"cotutorial.multi-dsl.product-list/v1\",\"items\":[{\"sku\":\"A\",\"quantity\":1,\"unitPriceGrosze\":true,\"unit\":\"grosze\",\"currency\":\"PLN\",\"active\":true}]}",
+    "fractionalPrice": "{\"schema\":\"cotutorial.multi-dsl.product-list/v1\",\"items\":[{\"sku\":\"A\",\"quantity\":1,\"unitPriceGrosze\":2700.25,\"unit\":\"grosze\",\"currency\":\"PLN\",\"active\":true}]}",
+    "nullActive": "{\"schema\":\"cotutorial.multi-dsl.product-list/v1\",\"items\":[{\"sku\":\"X\",\"quantity\":1,\"unitPriceGrosze\":2500,\"unit\":\"grosze\",\"currency\":\"PLN\",\"active\":null}]}",
+    "extraRoot": "{\"schema\":\"cotutorial.multi-dsl.product-list/v1\",\"items\":[{\"sku\":\"A\",\"quantity\":1,\"unitPriceGrosze\":2700,\"unit\":\"grosze\",\"currency\":\"PLN\",\"active\":true}],\"executionAuthority\":true}",
+    "leadingZeroYaml": "schema: cotutorial.multi-dsl.product-list/v1\nitems:\n  - sku: ABC\n    quantity: 1\n    unitPriceGrosze: 010000\n    unit: grosze\n    currency: PLN\n    active: true\n",
+    "forbiddenOql": "DELETE FROM products WHERE active == true",
+    "markdownDoc": "# Lab Guide\n```bash\necho inert\n```\n"
+  }
+}

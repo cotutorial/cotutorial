@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-277",
+  "summary": "Add isolated offline Compose lab (py-b3 + node-b3) for Atlas r6.39 O01 Gate B3",
+  "workstream": "infrastructure",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-277/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "compose.b3-lab.yml",
+    "infra/b3-lab/fixtures.json",
+    "infra/b3-lab/run_node_b3.mjs",
+    "infra/b3-lab/run_py_b3.py",
+    "infra/b3-lab/verify_compose_lab.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
