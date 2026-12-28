@@ -490,6 +490,118 @@ def _discover_poa_operations(path: Path, owner: str) -> list[tuple[dict[str, Any
     return discovered
 
 
+_JSON_TYPES = ("string", "integer", "number", "boolean", "object", "array", "null")
+
+
+def _check_inline(value: Any) -> None:
+    """Only self-contained metadata is supported by the offline catalog."""
+    if isinstance(value, dict):
+        if {"$ref", "$recursiveRef", "$dynamicRef"} & value.keys():
+            raise ValueError("unsupported schema reference")
+        if value.get("writeOnly") is True or value.get("secret") is True:
+            raise ValueError("private schema")
+        for child in value.values():
+            _check_inline(child)
+    elif isinstance(value, list):
+        for child in value:
+            _check_inline(child)
+
+
+def _declared_schema(endpoint: Mapping[str, Any], key: str) -> dict[str, Any] | None:
+    mcp = endpoint.get("mcp", {})
+    if not isinstance(mcp, Mapping):
+        raise ValueError("invalid MCP metadata")
+    choices = [obj[key] for obj in (endpoint, mcp) if key in obj]
+    if not choices:
+        return None
+    if not isinstance(choices[0], dict) or any(v != choices[0] for v in choices):
+        raise ValueError("invalid or conflicting " + key)
+    value = choices[0]
+    _check_inline(value)
+    if "type" in value:
+        types = value["type"] if isinstance(value["type"], list) else [value["type"]]
+        if not types or any(t not in _JSON_TYPES for t in types):
+            raise ValueError("unsupported schema type")
+    if not isinstance(value.get("properties", {}), dict):
+        raise ValueError("invalid properties")
+    required = value.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(k, str) for k in required):
+        raise ValueError("invalid required list")
+    if key == "inputSchema" and value.get("type") != "object":
+        raise ValueError("object input required")
+    return copy.deepcopy(value)
+
+
+def _parameter_input(parameters: Any) -> dict[str, Any]:
+    """Project the flat Wellmanifest parameter vocabulary without executing bindings."""
+    if not isinstance(parameters, list):
+        raise ValueError("invalid parameters")
+    _check_inline(parameters)
+    properties: dict[str, Any] = {}
+    required = []
+    for arg in parameters:
+        if not isinstance(arg, dict):
+            raise ValueError("invalid parameter")
+        name = arg.get("name")
+        if not isinstance(name, str) or not name.strip() or name in properties:
+            raise ValueError("invalid or duplicate parameter")
+        if type(arg.get("required", False)) is not bool:
+            raise ValueError("invalid required flag")
+        prop = copy.deepcopy(arg.get("schema", {}))
+        if not isinstance(prop, dict):
+            raise ValueError("invalid parameter schema")
+        for key in ("type", "enum", "default", "description", "format", "items",
+                    "properties", "additionalProperties", "minimum", "maximum",
+                    "minLength", "maxLength", "pattern", "const", "minItems", "maxItems",
+                    "uniqueItems", "multipleOf", "exclusiveMinimum", "exclusiveMaximum"):
+            if key in arg:
+                if key in prop and prop[key] != arg[key]:
+                    raise ValueError("conflicting parameter schema")
+                prop[key] = copy.deepcopy(arg[key])
+        if prop.get("type") not in _JSON_TYPES:
+            raise ValueError("unsupported parameter type")
+        if "enum" in prop and (not isinstance(prop["enum"], list) or not prop["enum"]):
+            raise ValueError("invalid enum")
+        if "enum" in prop and "default" in prop and prop["default"] not in prop["enum"]:
+            raise ValueError("default outside enum")
+        if "location" in arg:
+            if not isinstance(arg["location"], str):
+                raise ValueError("invalid location")
+            prop["x-wellmanifest-location"] = arg["location"]
+        properties[name] = prop
+        if arg.get("required"):
+            required.append(name)
+    result = {"type": "object", "properties": properties, "additionalProperties": False}
+    if required:
+        result["required"] = required
+    return result
+
+
+def endpoint_schemas(endpoint: Mapping[str, Any]) -> tuple[dict | None, dict | None]:
+    """Return declarations, keeping absence distinct from an explicit empty schema."""
+    inputs = _declared_schema(endpoint, "inputSchema")
+    outputs = _declared_schema(endpoint, "outputSchema")
+    if "parameters" in endpoint:
+        flat = _parameter_input(endpoint["parameters"])
+        if inputs is None:
+            inputs = flat
+        else:
+            # Do not silently drop mandatory fields or relax constraints on overlap.
+            for name, fields in flat["properties"].items():
+                prop = inputs.get("properties", {}).get(name)
+                if not isinstance(prop, dict):
+                    raise ValueError("missing parameter in input schema")
+                if name in flat.get("required", []) and name not in inputs.get("required", []):
+                    raise ValueError("conflicting required parameter")
+                for field, value in fields.items():
+                    if field in prop and prop[field] != value:
+                        raise ValueError("conflicting parameter")
+                    prop[field] = value
+    # Reject non-JSON values before computing the catalog revision.
+    json.dumps([inputs, outputs], allow_nan=False)
+    return inputs, outputs
+
+
 def _discover_json_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
     service = _service_name(owner)
     discovered: list[tuple[dict[str, Any], str]] = []
@@ -523,7 +635,7 @@ def _discover_json_operations(path: Path, owner: str) -> list[tuple[dict[str, An
                 effects = endpoint.get("effects")
                 if effects is not None and (
                     not isinstance(effects, list)
-                    or any(effect not in {"read", "pure"} for effect in effects)
+                    or any(not isinstance(effect, str) or effect not in {"read", "pure"} for effect in effects)
                 ):
                     continue
                 raw_uri = endpoint.get("uri") or endpoint.get("process_uri") or endpoint.get("urn")
@@ -551,8 +663,17 @@ def _discover_json_operations(path: Path, owner: str) -> list[tuple[dict[str, An
                     record["pl"] = pl
                 if en:
                     record["en"] = en
+                try:
+                    inputs, outputs = endpoint_schemas(endpoint)
+                except (ValueError, RecursionError):
+                    continue
                 seen.add(uri)
                 operation = _operation(owner, uri, f"{service}:read")
+                # Keep the existing closed, no-arguments fallback for legacy inputs.
+                if inputs is not None:
+                    operation["inputSchema"] = inputs
+                # URI Bus requires a dict. ApiFit treats {} as no output guarantee.
+                operation["outputSchema"] = outputs if outputs is not None else {}
                 discovered.append((operation, _manifest_label(owner, record, uri)))
     return discovered
 
@@ -641,6 +762,9 @@ def build_repo_registry(
         entry = {
             "name": name,
             "path": str(path),
+            # Scan evidence lives outside the sealed ApiFit publication.
+            "observedAt": _iso(moment),
+            "observationTtlSeconds": ttl_seconds,
             "revision": _git_revision(path),
             "python": _detect_python(path),
             "apifit": apifit,
@@ -689,13 +813,73 @@ def build_repo_registry(
     }
 
 
+def _timestamp(value: Any) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            return _now(value)
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def registry_freshness(
+    registry: Mapping[str, Any], *, now: datetime | str | None = None,
+) -> dict[str, Any]:
+    """Inspect saved observations and publication independently, without a rescan.
+
+    Times describe the local scan, never the state of a remote service. Legacy
+    files have no observation clock. Never infer one from a renewed publication.
+    """
+    moment = _now(now)
+    catalog = registry.get("apiFitCatalog")
+    entries = registry.get("repositories")
+    if (registry.get("schema") != SCHEMA or not isinstance(catalog, Mapping)
+            or catalog.get("schema") != CATALOG_SCHEMA or not isinstance(entries, list)):
+        raise ValueError("invalid registry snapshot")
+    expiry = _timestamp(catalog.get("expiresAt"))
+    ttl = catalog.get("ttlSeconds")
+    publication = "UNKNOWN"
+    published = None
+    if expiry and type(ttl) is int and 0 <= ttl <= 300:
+        try:
+            issued = expiry - timedelta(seconds=ttl)
+        except OverflowError:
+            issued = None
+        if issued is not None and issued <= moment:
+            published = issued
+            publication = "VALID" if moment < expiry else "EXPIRED"
+    observations = []
+    for index, item in enumerate(entries):
+        if not isinstance(item, Mapping):
+            raise ValueError("invalid observation")
+        observed = _timestamp(item.get("observedAt"))
+        lifetime = item.get("observationTtlSeconds")
+        age = (moment - observed).total_seconds() if observed and observed <= moment else None
+        status = "UNKNOWN"
+        if age is not None and type(lifetime) is int and 0 <= lifetime <= 300:
+            status = "FRESH" if age < lifetime else "STALE"
+        observations.append({
+            "index": index, "observedAt": _iso(observed) if observed else None,
+            "ageSeconds": age, "observationTtlSeconds": lifetime if type(lifetime) is int else None,
+            "status": status,
+        })
+    states = {row["status"] for row in observations}
+    return {
+        "asOf": _iso(moment), "publication": publication,
+        "publishedAt": _iso(published) if published else None,
+        "expiresAt": _iso(expiry) if expiry else None,
+        "freshness": "STALE" if "STALE" in states else "FRESH" if states == {"FRESH"} else "UNKNOWN",
+        "observations": observations,
+    }
+
+
 def refresh_repo_registry(
     registry: Mapping[str, Any],
     *,
     now: datetime | str | None = None,
     ttl_seconds: int | None = None,
 ) -> dict[str, Any]:
-    """Return a copy with refreshed ApiFit catalog expiry and digest."""
+    """Renew publication expiry only. No observation or generatedAt is refreshed."""
     if not isinstance(registry, Mapping) or registry.get("schema") != SCHEMA:
         raise ValueError("invalid repo registry schema")
     catalog = registry.get("apiFitCatalog")

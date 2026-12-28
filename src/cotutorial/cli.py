@@ -574,7 +574,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_receipt_verify.add_argument("--json", action="store_true", help="Emit the verification report as JSON")
 
     p_cat = sub.add_parser("catalog", help="Export Heyasa POA / nl-api-llm / A2A / MCP / GBNF / JSON-Schema catalog")
-    p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "menu", "gbnf", "a2a", "mcp", "json-schema", "federated"), default="poa")
+    p_cat.add_argument("--format", choices=("json", "poa", "nl-api", "menu", "gbnf", "a2a", "mcp", "json-schema", "federated", "help-md", "help-json"), default="poa")
 
     p_reg = sub.add_parser("registry", help="List, save, or run tutorials from PersonAuth user registry")
     reg_sub = p_reg.add_subparsers(dest="reg_command", required=True)
@@ -2130,6 +2130,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0 if report.get("ok") else 1
 
     if args.command == "catalog":
+        if args.format in ("help-md", "help-json"):
+            from cotutorial.catalog_help import render_help
+            try:
+                print(render_help(args.format))
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
+            return 0
         from cotutorial.contracts import (
             build_a2a_agent_card,
             build_api_registry,

@@ -1,0 +1,34 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-260",
+  "summary": "Refactor registry metadata, catalog help model, and Stage 3 offline evidence verification",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-260/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/catalog_help.py",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/evidence.py",
+    "src/cotutorial/repo_registry.py",
+    "src/cotutorial/run_receipt.py",
+    "tests/fixtures/evidence/events.jsonl",
+    "tests/fixtures/evidence/expected.json",
+    "tests/fixtures/evidence/receipt.json",
+    "tests/fixtures/evidence/republished.json",
+    "tests/test_registry_evidence.py",
+    "tests/test_registry_metadata.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

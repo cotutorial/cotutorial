@@ -1,0 +1,29 @@
+{
+  "schema": "cotutorial.repo-registry/v1",
+  "generatedAt": "2026-01-01T10:00:00+00:00",
+  "roots": [
+    "fiction"
+  ],
+  "repositories": [
+    {
+      "name": "fiction",
+      "path": "fiction",
+      "observedAt": "2026-01-01T10:00:00+00:00",
+      "observationTtlSeconds": 60,
+      "revision": null,
+      "python": false,
+      "apifit": null,
+      "operations": []
+    }
+  ],
+  "operationLabels": {},
+  "apiFitCatalog": {
+    "schema": "urtlog.apifit-catalog/v1",
+    "revision": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "expiresAt": "2026-01-01T11:05:00+00:00",
+    "ttlSeconds": 300,
+    "operations": [],
+    "executionAllowed": false,
+    "catalogDigest": "sha256:ef3996837d905ffbedd667890be8618c7e74de79c2a3b21a91df5bd24bd85fe8"
+  }
+}

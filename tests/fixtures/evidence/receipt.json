@@ -1,0 +1,27 @@
+{
+  "schema": "cotutorial.run-receipt/v1",
+  "runId": "lab-1",
+  "tutorialId": "note-demo",
+  "planSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "overallStatus": "completed",
+  "generatedAt": "2026-01-01T10:00:04Z",
+  "actor": {
+    "identity": null,
+    "source": "unset"
+  },
+  "signature": null,
+  "steps": [
+    {
+      "id": "check",
+      "actor": "machine",
+      "kind": "read",
+      "outcome": "passed",
+      "probe": null,
+      "message": null,
+      "probeStatus": null,
+      "commands": null
+    }
+  ],
+  "signatureNote": "unsigned receipt: evidence only, never approval",
+  "digest": "sha256:bfce70b07285adf61cfc5ee69d50485a03623c1ffac2cc5996dde9e16a8554e5"
+}

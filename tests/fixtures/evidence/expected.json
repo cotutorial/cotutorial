@@ -1,0 +1,16 @@
+{
+  "runId": "lab-1",
+  "tutorialId": "note-demo",
+  "planSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "overallStatus": "completed",
+  "steps": [
+    {
+      "id": "check",
+      "outcome": "passed",
+      "result": {
+        "label": "blue",
+        "count": 1
+      }
+    }
+  ]
+}
