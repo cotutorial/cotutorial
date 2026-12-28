@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-267",
+  "summary": "Atlas r6.38 N01 full local CoTutorial acceptance and GOV-WORK-START-001 readback",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-267/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/ATLAS_R638_N01_COTUTORIAL_ACCEPTANCE.md",
+    "docs/ANALYSIS/atlas-r638-n01-cotutorial-acceptance.report.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

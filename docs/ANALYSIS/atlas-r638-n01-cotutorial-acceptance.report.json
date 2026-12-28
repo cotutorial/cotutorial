@@ -1,0 +1,102 @@
+{
+  "schema": "cotutorial.atlas-acceptance/v1",
+  "atlas_release": "r6.38",
+  "overlay_item": "N01",
+  "recorded_utc": "2026-12-28T20:46:00Z",
+  "repository": "cotutorial/cotutorial",
+  "source_revision": "c32bf854229e8bc610b6b52b18d7d715d5d26704",
+  "ticket": "ticket-267",
+  "execution_authority": false,
+  "auto_import": false,
+  "production_status": "HOLD",
+  "new_canonical_atlas_ids": 0,
+  "rust_kernel": {
+    "manifest": "crates/cotutorial-kernel/Cargo.toml",
+    "library_sha256": "49240031db71cb1a23ad2e839abbe1128bd83c483ac5f551a87359d06e2be37d",
+    "matches_primary_and_apifit_39": true,
+    "cargo_test": {
+      "command": "cargo test --locked",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "duration_s": 0.0
+    },
+    "detect_negation": {
+      "passed": 8,
+      "total": 8
+    }
+  },
+  "cli": {
+    "version": "cotutorial 0.12.0 (source=0.12.0@c32bf85, sorust:source-dev abi=v1 rust=49240031db71)",
+    "subcommand_count": 32,
+    "builtin_templates_file_count": 13
+  },
+  "python_node_exchange": {
+    "node_version": "v20.19.5",
+    "one": true,
+    "one_dot_0": true,
+    "sci_1e0": true,
+    "bool_true": false
+  },
+  "pytest_stage3_targeted": {
+    "command": "wellman run --root <WT> -- python -m pytest -q tests/test_registry_metadata.py tests/test_registry_evidence.py tests/test_evidence_acceptance.py",
+    "passed": 43,
+    "failed": 0,
+    "subtests_passed": 35,
+    "duration_s": 0.31,
+    "governance_gate": "GOV-PASS (0 errors, 0 warnings)"
+  },
+  "pytest_full_suite": {
+    "command": "wellman run --root <WT> -- python -m pytest -q --tb=short -rs",
+    "test_files": 108,
+    "passed": 1245,
+    "failed": 1,
+    "skipped": 0,
+    "subtests_passed": 35,
+    "duration_s": 139.74,
+    "governance_gate": "GOV-PASS (0 errors, 0 warnings)",
+    "failures": [
+      {
+        "nodeid": "tests/test_runner_honesty.py::test_a_timeout_is_reported_with_its_budget_command_and_output",
+        "line": 80,
+        "classification": "long-worktree-path-message-truncation",
+        "detail": "result['message'] truncated sys.executable path inside .worktrees/ticket-267--.../ before 'time.sleep' appeared in the message string.",
+        "fixed_in_ticket_267": false,
+        "reason": "Out of ticket-267 allowedPaths (docs-only acceptance report); recommended as a disjoint follow-up bugfix ticket."
+      }
+    ]
+  },
+  "wellman_check": {
+    "version": "v0.29.1",
+    "errors": 0,
+    "warnings": 4,
+    "warning_codes": [
+      "GOV-REQUIREMENT-UNVERIFIED",
+      "GOV-SECRET-PATTERN-003",
+      "GOV-BENEFIT-001 (uribus not installed)",
+      "GOV-BENEFIT-001 (urtlog upstream defect PLF-29802)"
+    ]
+  },
+  "gov_work_start_001_readback": {
+    "foreign_branch": "refs/heads/ticket/224-subactor-chat-evidence",
+    "foreign_branch_head": "6601d863aa670066e7bbf2cc7ad0d7b1757b356c",
+    "merged_pr": 285,
+    "merged_squash_commit": "22b33a367d14af482572d93505376caa4bb7bfb1",
+    "diff_bytes_vs_squash_merge": 0,
+    "remote_ref_present": false,
+    "mutated": false,
+    "broad_workstream_result": "RECONCILE (collision on docs/README.md)",
+    "disjoint_path_result": "NEW_TICKET_CANDIDATE (blockers: [])"
+  },
+  "gov_packaging_003_readback": {
+    "primary_checkout_cause": "Untracked cotutorial.zip (3985885 bytes, 2026-12-28 18:55:11 +0100) triggered GOV-TICKET-001",
+    "deleted_or_modified": false
+  },
+  "docker_boundary": {
+    "manifest_docker_required": false,
+    "dockerfile_or_compose_count": 0,
+    "docker_execution": "NOT_RUN",
+    "live_mcp": "NOT_RUN",
+    "production": "HOLD"
+  }
+}
