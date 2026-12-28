@@ -1,0 +1,27 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-271",
+  "summary": "Atlas r6.39 O01 B5 consumer examples, 12-scenario benchmark, YAML fallback and uribus Decimal read",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-271/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/closure_b5.py",
+    "src/cotutorial/evidence.py",
+    "src/cotutorial/multi_dsl_contract.py",
+    "tests/test_cotutorial_closure_b5.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
