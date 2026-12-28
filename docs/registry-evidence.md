@@ -30,8 +30,18 @@ Oczekiwany kod wyjścia to **1**. Skan o 10:00 UTC miał TTL 60 s. Ponowna publi
 Wzorzec w `expected.json` jest oddzielny od danych zaobserwowanych. Zawiera `runId`, `tutorialId`, 64 znaki szesnastkowe `planSha256`, `overallStatus` i niepustą listę kroków o unikalnych `id`. Każdy krok ma `outcome` i opcjonalnie oczekiwany `result`.
 
 1. Porównanie wybiera `run_id` z rekordów `uritime.uribus.record/v1` i `uritime.urtlog.record/v2`. Łączy kroki przez `metadata.step_id`. Kolejność w raporcie odpowiada wzorcowi. Indeks zaczyna się od zera.
-2. Dla każdego kroku wymagany jest jeden wynik `log.metadata.step_status`. Przy oczekiwaniu końcowego wyniku pomijane są przejściowe `pending` i `planned`. Sam zamiar nie potwierdza wyniku. Jeśli wzorzec podaje `result`, wymagany jest jeden wynik `sensor.metadata.result` o wartości różnej od `null`. Porównanie używa pełnego JSON z posortowanymi kluczami, zachowuje kolejność tablic i odróżnia true od 1 oraz 1 od 1.0.
+2. Dla każdego kroku wymagany jest jeden wynik `log.metadata.step_status`. Przy oczekiwaniu końcowego wyniku pomijane są przejściowe `pending` i `planned`. Sam zamiar nie potwierdza wyniku. Jeśli wzorzec podaje `result`, wymagany jest jeden wynik `sensor.metadata.result` o wartości różnej od `null`. Porównanie obejmuje całą wartość JSON. Kolejność kluczy obiektu jest dowolna, a kolejność elementów tablicy ma znaczenie.
 3. Potwierdzenie `cotutorial.run-receipt/v1` dostarcza wyniku całego przebiegu. Sprawdzane są skrót treści, identyfikatory, plan, wyniki i komplet kroków. Pominięcie `--receipt` przy zgodnych zdarzeniach daje `UNKNOWN`. Pole `receiptDigest` opisuje tylko spójność skrótu. Podpis, pochodzenie i uprawnienia pozostają poza zakresem. Porównanie nie odczytuje sesji.
 4. Priorytet wyniku to `ERROR`, `DUPLICATE`, `MISMATCH`, `UNKNOWN`, `WARNING`, następnie `MATCH`. Pole `flags` zachowuje wszystkie klasy problemów. Powtórzone identyfikatory zdarzeń albo wiele wyników jednego kroku wymagają oceny. Nie wybieramy ostatniego wpisu. Diagnostyka używa pól status, level, severity, log_type oraz metadata.level i metadata.severity. Raport pomija surowe wartości wyników, opisy, ścieżki i identyfikatory. Źródłowe pliki pozostają bez zmian.
 
 Kod 0 oznacza zgodność ze wzorcem (można też oczekiwać niepowodzenia) albo jednocześnie świeżą obserwację i ważną publikację. Kod 1 wymaga sprawdzenia raportu. Kod 2 oznacza błąd argumentu, pliku, formatu lub niedostępny czytnik. Porównanie nie wykonuje operacji i nie wydaje zgody na ich wykonanie.
+
+## Zgodność danych a status przebiegu
+
+Pole `verdict` odpowiada na pytanie o zgodność danych. Pole `observedOverall` zachowuje status zapisany w potwierdzeniu. Przy oczekiwanym i zaobserwowanym `pending` wynik pozostaje nieukończony. Dla `failed` pozostaje błędem. W obu przypadkach porównanie może dać `MATCH` i kod 0. Komparator wyłącznie raportuje, dlatego `acceptanceGranted` jest zawsze `false`. Pole opisuje wyłącznie brak akceptacji udzielonej przez ten moduł. Nie rozstrzyga decyzji innych systemów. Kod 0 nie potwierdza ukończenia.
+
+## Równość wartości wyniku
+
+Stosujemy [JSON Schema Core 2020-12, §4.2.2](https://json-schema.org/draft/2020-12/json-schema-core#section-4.2.2). Liczby porównujemy według wartości matematycznej, bez tolerancji i bez konwersji tekstu. Zapis `1`, `1.0` i `1e0` oznacza tę samą liczbę. Każdy z tych zapisów spełnia `{"type":"integer","const":1}`. Wartość logiczna `true` ma odrębny typ i nie spełnia tego warunku. Reguła obowiązuje też dla liczb wewnątrz obiektów i tablic. Zmiana dotyczy wyłącznie porównania danych `result`. Obliczanie skrótu potwierdzenia pozostaje bez zmian.
+
+Porównanie operuje na wartościach po dekodowaniu przez interpreter. Nie odzyska precyzji utraconej wcześniej w liczbach zmiennoprzecinkowych lub podczas wymiany dużych liczb całkowitych z JavaScript. Próba obejmuje cztery wskazane zapisy, bez gwarancji obsługi dowolnej precyzji.
