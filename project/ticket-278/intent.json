@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-278",
+  "summary": "Atlas r6.39 O01 Gate B3 isolated offline Compose lab acceptance on 96a4391",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-278/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/ATLAS_R639_O01_B3_COMPOSE_LAB_ACCEPTANCE.md",
+    "docs/ANALYSIS/atlas-r639-o01-b3-compose-lab-acceptance.report.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
