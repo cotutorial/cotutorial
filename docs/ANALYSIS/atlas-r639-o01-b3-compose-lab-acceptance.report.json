@@ -1,0 +1,128 @@
+{
+  "schema": "cotutorial.analysis.atlas_r639_o01_b3_compose_lab/v1",
+  "atlas_release": "r6.39",
+  "review_label": "O01",
+  "gate": "B3",
+  "repository": "cotutorial/cotutorial",
+  "ticket": "ticket-278",
+  "verified_at_utc": "2026-12-28T22:41:00Z",
+  "source_revision": "96a43917bb7643d8adde461dc96cdb37c1bb2215",
+  "canonical_atlas_ids_created": 0,
+  "execution_authority": false,
+  "acceptance_granted": false,
+  "auto_import": false,
+  "production_gate": "HOLD",
+  "docker_environment": {
+    "docker_server_version": "29.1.3",
+    "docker_client_version": "29.1.3",
+    "docker_compose_version": "2.36.0",
+    "images": {
+      "py-b3": {
+        "ref": "fabless/intake:r612-c13d5943ff6274bd6300",
+        "image_id": "sha256:7a165b7ea9117cd1409ea7d5ba66c3b05805c77e0d40a19975827be8bd78a2b8",
+        "runtime_version": "3.12.16"
+      },
+      "node-b3": {
+        "ref": "node:20-alpine",
+        "image_id": "sha256:11cedc39e663e7c5d5cb9cc77a461a0d2adc25537b94e6831a6108f09cb2001b",
+        "repo_digest": "node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293",
+        "runtime_version": "v20.20.2"
+      }
+    }
+  },
+  "hardening_verified": {
+    "py-b3": {
+      "network_mode": "none",
+      "read_only": true,
+      "pull_policy": "never",
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "user": "1000:1000",
+      "pids_limit": 32,
+      "mem_limit": "201326592",
+      "cpus": 1,
+      "entrypoint": ["python", "-B", "/lab/run_py_b3.py"],
+      "all_volumes_read_only": true
+    },
+    "node-b3": {
+      "network_mode": "none",
+      "read_only": true,
+      "pull_policy": "never",
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "user": "1000:1000",
+      "pids_limit": 32,
+      "mem_limit": "201326592",
+      "cpus": 1,
+      "entrypoint": ["node", "/lab/run_node_b3.mjs"],
+      "all_volumes_read_only": true
+    }
+  },
+  "compose_lab_result": {
+    "schema": "cotutorial.b3.compose-lab-report/v1",
+    "verdict": "MATCH",
+    "python_network_isolated": true,
+    "node_network_isolated": true,
+    "execution_authority": false,
+    "acceptance_granted": false,
+    "production_gate": "HOLD",
+    "parity_checks": {
+      "b5SuiteComplete": true,
+      "caseOrderMatch": true,
+      "markdownNonExecutable": true,
+      "primaryDigestMatch": true,
+      "primarySkusMatch": true,
+      "primaryTotalMatch": true,
+      "primaryUnitCurrencyMatch": true,
+      "pythonForbiddenOqlRejected": true,
+      "pythonJsonYamlPolicyParity": true,
+      "pythonLeadingZeroRejected": true,
+      "sharedNegativesMatch": true,
+      "unsafeBigIntMatch": true
+    },
+    "digests": {
+      "primary_output_digest": "sha256:680cfe59c27fdbe8f5709e45469f0930fd5ea4220b4e4ab8a1d8df93bcef8cd5",
+      "unsafe_bigint_output_digest": "sha256:a5cfa2cc812889a1532a9758ff4f6c941ef465aade796b505052f8d0aef7a7d1",
+      "unsafe_bigint_total_grosze": "9007199254740993",
+      "case_order_output_digest": "sha256:57756e1dd0746fe3ae79533e97ab4c210ab7691ec8929ffa174113c652643085",
+      "b5_suite_digest": "sha256:b8f237997288a88ad9e5959029f34bb9b65395aef730aadefa0c8f1ea7f9fc86"
+    },
+    "shared_negative_codes": {
+      "boolPrice": "boolean_vs_number",
+      "fractionalPrice": "integer_required",
+      "nullActive": "null_not_allowed",
+      "extraRoot": "unknown_field"
+    }
+  },
+  "post_pr354_governed_pytest": {
+    "rust_kernel_so_sha256": "49240031db71cb1a23ad2e839abbe1128bd83c483ac5f551a87359d06e2be37d",
+    "governance_gate": "GOV-PASS: passed (0 errors, 0 warnings)",
+    "files": [
+      "tests/test_closure_cli.py",
+      "tests/test_cotutorial_closure_b2_b4.py",
+      "tests/test_cotutorial_closure_b5.py",
+      "tests/test_evidence_acceptance.py",
+      "tests/test_registry_evidence.py",
+      "tests/test_registry_metadata.py"
+    ],
+    "passed": 69,
+    "failed": 0,
+    "skipped": 0,
+    "subtests_passed": 102,
+    "elapsed_s": 1.37
+  },
+  "merge_classification": [
+    { "pr": 348, "actor": "tom-sapletta-com", "merge_class": "manual-owner-override" },
+    { "pr": 349, "actor": "app/ifuri-validator-agent", "merge_class": "autonomous-validator-proof" },
+    { "pr": 350, "actor": "app/ifuri-validator-agent", "merge_class": "autonomous-validator-proof" },
+    { "pr": 351, "actor": "app/ifuri-validator-agent", "merge_class": "autonomous-validator-proof" },
+    { "pr": 352, "actor": "app/ifuri-validator-agent", "merge_class": "autonomous-validator-proof" },
+    { "pr": 353, "actor": "app/ifuri-validator-agent", "merge_class": "autonomous-validator-proof" },
+    { "pr": 354, "actor": "app/ifuri-validator-agent", "merge_class": "autonomous-validator-proof" }
+  ],
+  "not_run_boundaries": [
+    "live_multi_llm_benchmark_gemini_claude_codex",
+    "live_personauth_tellmesh_lockerless_onitok_metadata",
+    "production_deployment_or_execution"
+  ]
+}
