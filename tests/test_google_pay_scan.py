@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import csv
 import json
-import os
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -291,11 +292,77 @@ def test_empty_full_scan_replaces_old_evidence(tmp_path, monkeypatch):
     assert "stale" not in (folder / "evidence.csv").read_text()
 
 
-@pytest.mark.skipif(
-    os.getenv("COTUTORIAL_TEST_GOOGLE_TWINERD") != "1",
-    reason="needs local Twinerd and Chrome",
-)
-def test_rendered_pages(tmp_path, monkeypatch):
+class SyntheticPage:
+    def __init__(self):
+        self.frames = [self]
+        self.main_frame = self
+        self.second = False
+
+    def goto(self, url, **kwargs):
+        self.url = url
+
+    def evaluate(self, script, args=None):
+        if script == dom.IDENTITY:
+            return ["owner@example.org"]
+        source = args["source"]
+        assert self.url == dom.url_for(source, 2026)
+        if script == dom.ADVANCE:
+            assert source == "payments" and not self.second
+            self.second = True
+            return "next"
+        assert script == dom.SNAPSHOT
+        rows = {
+            "payments": [payment()],
+            "methods": [{"id": "M1", "text": "Visa •••• 1111"}],
+            "wallet": [payment("W1")],
+            "subscriptions": [{"id": "S1", "text": "Google One"}],
+            "gmail": [dict(payment("gmail1"), subject="Your receipt")],
+        }[source]
+        if self.second:
+            rows.append(payment("T2", "Store 55 PLN"))
+        return {
+            "rows": rows,
+            "empty": False,
+            "busy": False,
+            "end": source != "payments" or self.second,
+        }
+
+    def set_default_timeout(self, ms):
+        assert ms > 0
+
+    def wait_for_timeout(self, ms):
+        assert ms > 0
+
+    def close(self):
+        self.closed = True
+
+
+def verify_scan(ctx, root):
+    account = scan.identity(ctx, root, True)
+    assert account == ACCOUNT
+    result = scan.scan(
+        ctx, root, SimpleNamespace(year=2026, max_pages=4, source="all"), account
+    )
+    assert result["status"] == "complete"
+    assert result["sources"]["payments"]["records"] == 2
+    assert result["sources"]["payments"]["repeated"] == 1
+    assert result["sources"]["gmail"]["records"] == 1
+    path = root / "docs" / ACCOUNT[:16] / "2026" / "evidence.csv"
+    with path.open(encoding="utf-8-sig") as file:
+        rows = list(csv.DictReader(file, delimiter=";"))
+    assert len(rows) == 6
+    assert {row["source"] for row in rows} == set(dom.URLS)
+    assert [row["kind"] for row in rows if row["source"] == "gmail"] == [
+        "receipt_candidate"
+    ]
+
+
+def test_all_views(tmp_path, monkeypatch):
+    monkeypatch.delenv("COTUTORIAL_GOOGLE_ACCOUNT", raising=False)
+    verify_scan(SimpleNamespace(new_page=SyntheticPage), tmp_path)
+
+
+def run_twinerd_integration(tmp_path, monkeypatch):
     """Use only a fresh test profile and intercept provider requests locally."""
     monkeypatch.delenv("COTUTORIAL_GOOGLE_ACCOUNT", raising=False)
     monkeypatch.setattr(tw, "profile", lambda vm: tmp_path / "browser")
@@ -325,14 +392,20 @@ def test_rendered_pages(tmp_path, monkeypatch):
 
     with tw.browser("default") as ctx:
         ctx.route("**/*", fixture)
-        account = scan.identity(ctx, tmp_path, True)
-        result = scan.scan(
-            ctx,
-            tmp_path,
-            SimpleNamespace(year=2026, max_pages=4, source="all"),
-            account,
-        )
-        assert result["status"] == "complete"
-        assert result["sources"]["payments"]["records"] == 2
-        assert result["sources"]["payments"]["repeated"] == 1
-        assert result["sources"]["gmail"]["records"] == 1
+        verify_scan(ctx, tmp_path)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as root, pytest.MonkeyPatch.context() as patch:
+        run_twinerd_integration(Path(root), patch)
+    print("Twinerd Google scan integration passed")
+
+
+def test_other_commands_do_not_evaluate_google_scan_date(monkeypatch):
+    from cotutorial.cli import _build_parser
+
+    def unexpected_clock():
+        pytest.fail("Google defaults must be resolved only by google-scan")
+
+    monkeypatch.setattr(scan, "date", SimpleNamespace(today=unexpected_clock))
+    assert _build_parser().parse_args(["google-scan"]).year is None
