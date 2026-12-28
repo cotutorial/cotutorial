@@ -346,6 +346,16 @@ def _probe_expectation_failures(
     return failures
 
 
+def _format_command_preview(command: str, limit: int = 200) -> str:
+    """Keep both executable prefix and command tail visible within a bounded preview."""
+    redacted = redact_secrets(command)
+    if len(redacted) <= limit:
+        return redacted
+    head = max(1, (limit - 3) // 2)
+    tail = max(1, limit - 3 - head)
+    return f"{redacted[:head]}...{redacted[-tail:]}"
+
+
 def _timed_out_probe(command: str, timeout: int, exc: subprocess.TimeoutExpired) -> Dict[str, Any]:
     """Report a probe that ran out of time apart from one that never started."""
     # POSIX attaches the partial output as bytes even when text mode was requested.
@@ -355,7 +365,7 @@ def _timed_out_probe(command: str, timeout: int, exc: subprocess.TimeoutExpired)
         "status": "failed",
         "probe": "shell",
         "timed_out": True,
-        "message": f"shell probe timed out after {timeout}s: {redact_secrets(command)[:200]}",
+        "message": f"shell probe timed out after {timeout}s: {_format_command_preview(command, limit=200)}",
     }
     if stdout:
         result["stdout"] = stdout[:2000]
