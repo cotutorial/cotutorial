@@ -59,7 +59,7 @@ def configure_queue_parser(
     p_enq = sub.add_parser("enqueue", parents=[sub_common], help="Enqueue a live/ad-hoc task into any named queue (auto-created)")
     p_enq.add_argument("--queue", required=True, help="Queue name (e.g. live:ops, planfile:oqlos)")
     p_enq.add_argument("--title", required=True, help="Human-readable task title")
-    p_enq.add_argument("--kind", default="tutorial", help="Task kind: tutorial|shell|planfile_ticket|noop|probe")
+    p_enq.add_argument("--kind", default="tutorial", help="Task kind: tutorial|shell|planfile_ticket|noop|probe (a probe is not checked: it waits for a person)")
     p_enq.add_argument("--payload", default="{}", help="JSON object payload")
     p_enq.add_argument("--priority", type=int, default=50, help="Task priority (lower runs first)")
     p_enq.add_argument("--max-attempts", type=int, default=3, help="Max retry attempts before quarantine")

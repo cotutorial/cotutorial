@@ -1185,15 +1185,26 @@ def ingest_inbox_dir(store: QueueStore, inbox_dir: Path | str) -> Dict[str, Any]
 
 
 def default_task_executor(task: QueueTask) -> TaskExecutionResult:
-    """Built-in resilient executor supporting tutorial, oql, planfile_ticket, shell, and noop tasks."""
+    """Built-in resilient executor supporting tutorial, oql, planfile_ticket, shell, noop, and probe tasks."""
     kind = task.kind.strip().lower()
     payload = task.payload if isinstance(task.payload, dict) else {}
 
-    if kind in {"noop", "probe"}:
+    if kind == "noop":
         return TaskExecutionResult(
             status="done",
             summary=f"Completed {kind} task {task.task_id}",
             receipt={"kind": kind, "task_id": task.task_id, "queue": task.queue_name},
+        )
+
+    if kind == "probe":
+        # A probe only describes an observation. Nothing here checks it, so it must not end as done.
+        message = "probe has no check to run; use a shell or tutorial task for the check"
+        return TaskExecutionResult(
+            status="awaiting_human",
+            summary=f"Probe {task.task_id} was not checked",
+            error=message,
+            error_class="human_boundary",
+            receipt={"kind": kind, "task_id": task.task_id, "queue": task.queue_name, "checked": False},
         )
 
     if kind == "shell":
