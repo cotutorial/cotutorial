@@ -219,11 +219,31 @@ class Metadata(unittest.TestCase):
                 for err in check.iter_errors(item):
                     failures.setdefault(item["id"], []).append(err.validator)
         self.assertEqual(counts, {"builtin-templates": 13, "uribus-scenarios": 19})
-        # Baseline for 0.12.0, not a waiver: the four exceptions remain invalid.
-        self.assertEqual(failures, {
-            "terminal-lease-settlement": ["required"], "env-secrets-to-lockerless": ["required"],
-            "plesk-site-deploy-plan": ["pattern"] * 4, "plesk-site-deploy-apply": ["pattern"] * 2,
-        })
+        self.assertEqual(failures, {})
+
+        def _tutorial_with_action(action):
+            return {
+                "id": "schema-check",
+                "title": "Schema negative check",
+                "summary": "Ensures invalid actions stay rejected.",
+                "steps": [{
+                    "id": "s1",
+                    "title": "Single step",
+                    "actor": "machine",
+                    "kind": "write",
+                    "description": "Negative action test",
+                    "actions": [action],
+                }],
+            }
+
+        for invalid_action in (
+            {"uri": "http://example.com/run"},
+            {},
+            {"cmd": ""},
+            {"uri": "proc://cotutorial/health/query", "cmd": "echo hi"},
+            {"cmd": "echo hi", "unexpected": True},
+        ):
+            self.assertFalse(check.is_valid(_tutorial_with_action(invalid_action)), invalid_action)
 
     def test_apifit_preview_only(self):
         try:
