@@ -91,10 +91,74 @@ SUM quantity * unitPriceGrosze AS totalGrosze
 NODE_EVALUATOR = r"""
 const crypto = require('crypto');
 
-function canonical(value) {
-  if (Array.isArray(value)) {
-    return '[' + value.map(canonical).join(',') + ']';
+function fail(code) {
+  console.log(JSON.stringify({ error: code }));
+  process.exit(2);
+}
+
+function parseStrictJson(src) {
+  let i = 0;
+  const ws = () => { while (i < src.length && ' \t\r\n'.includes(src[i])) i++; };
+  function readStr() {
+    const start = i++;
+    while (i < src.length) {
+      if (src[i] === '\\') { i += 2; continue; }
+      if (src[i] === '"') return JSON.parse(src.slice(start, ++i));
+      i++;
+    }
+    fail('invalid_json');
   }
+  function readVal() {
+    ws();
+    const ch = src[i];
+    if (ch === '{') {
+      i++; ws();
+      const obj = {};
+      if (src[i] === '}') { i++; return obj; }
+      for (;;) {
+        ws();
+        if (src[i] !== '"') fail('invalid_json');
+        const k = readStr();
+        if (Object.prototype.hasOwnProperty.call(obj, k)) fail('duplicate_key');
+        ws();
+        if (src[i++] !== ':') fail('invalid_json');
+        obj[k] = readVal();
+        ws();
+        if (src[i] === '}') { i++; return obj; }
+        if (src[i++] !== ',') fail('invalid_json');
+      }
+    }
+    if (ch === '[') {
+      i++; ws();
+      const arr = [];
+      if (src[i] === ']') { i++; return arr; }
+      for (;;) {
+        arr.push(readVal());
+        ws();
+        if (src[i] === ']') { i++; return arr; }
+        if (src[i++] !== ',') fail('invalid_json');
+      }
+    }
+    if (ch === '"') return readStr();
+    if (src.startsWith('true', i)) { i += 4; return true; }
+    if (src.startsWith('false', i)) { i += 5; return false; }
+    if (src.startsWith('null', i)) { i += 4; return null; }
+    const numMatch = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(src.slice(i));
+    if (!numMatch) fail('invalid_json');
+    const tok = numMatch[0];
+    i += tok.length;
+    if (/^-?(?:0|[1-9][0-9]*)$/.test(tok)) return BigInt(tok);
+    return Number(tok);
+  }
+  const out = readVal();
+  ws();
+  if (i !== src.length) fail('invalid_json');
+  return out;
+}
+
+function canonical(value) {
+  if (typeof value === 'bigint') return value.toString();
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value !== null && typeof value === 'object') {
     const keys = Object.keys(value).sort();
     return '{' + keys.map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
@@ -102,41 +166,72 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
-const input = JSON.parse(process.argv[1]);
-if (input.schema !== 'cotutorial.multi-dsl.product-list/v1') {
-  console.log(JSON.stringify({ error: 'version_conflict' }));
-  process.exit(2);
+const input = parseStrictJson(process.argv[1]);
+if (!input || typeof input !== 'object' || Array.isArray(input)) fail('object_required');
+if (input.schema !== 'cotutorial.multi-dsl.product-list/v1') fail('version_conflict');
+for (const k of Object.keys(input)) {
+  if (k !== 'schema' && k !== 'items') fail('unknown_field');
 }
+if (!Array.isArray(input.items) || input.items.length === 0) fail('missing_items');
+
+const REQUIRED = ['sku', 'quantity', 'unitPriceGrosze', 'unit', 'currency'];
+const ALLOWED = new Set([...REQUIRED, 'active']);
+const SKU_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const seenSkus = new Set();
+const normalized = [];
+
 for (const item of input.items) {
-  if (typeof item.quantity !== 'number' || !Number.isInteger(item.quantity) || item.quantity <= 0) {
-    console.log(JSON.stringify({ error: 'integer_required_quantity' }));
-    process.exit(2);
+  if (!item || typeof item !== 'object' || Array.isArray(item)) fail('object_required');
+  for (const k of Object.keys(item)) {
+    if (!ALLOWED.has(k)) fail('unknown_field');
   }
-  if (typeof item.unitPriceGrosze !== 'number' || !Number.isInteger(item.unitPriceGrosze) || item.unitPriceGrosze < 0) {
-    console.log(JSON.stringify({ error: 'integer_required_price' }));
-    process.exit(2);
+  for (const req of REQUIRED) {
+    if (!Object.prototype.hasOwnProperty.call(item, req)) fail('missing_required_field');
+    if (item[req] === null) fail('null_not_allowed');
   }
-  if (item.unit !== 'grosze' || item.currency !== 'PLN') {
-    console.log(JSON.stringify({ error: 'unit_or_currency_mismatch' }));
-    process.exit(2);
+  if (typeof item.sku !== 'string' || !SKU_RE.test(item.sku)) fail('invalid_sku');
+  if (seenSkus.has(item.sku)) fail('duplicate_sku');
+  seenSkus.add(item.sku);
+  if (typeof item.quantity === 'boolean') fail('boolean_vs_number');
+  if (typeof item.quantity !== 'bigint') fail('integer_required');
+  if (item.quantity <= 0n) fail('invalid_integer_range');
+  if (typeof item.unitPriceGrosze === 'boolean') fail('boolean_vs_number');
+  if (typeof item.unitPriceGrosze !== 'bigint') fail('integer_required');
+  if (item.unitPriceGrosze < 0n) fail('invalid_integer_range');
+  if (item.unit !== 'grosze') fail('unit_mismatch');
+  if (item.currency !== 'PLN') fail('currency_mismatch');
+  let active = true;
+  if (Object.prototype.hasOwnProperty.call(item, 'active')) {
+    if (item.active === null) fail('null_not_allowed');
+    if (typeof item.active !== 'boolean') fail('boolean_required');
+    active = item.active;
   }
+  normalized.push({
+    sku: item.sku,
+    quantity: item.quantity,
+    unitPriceGrosze: item.unitPriceGrosze,
+    unit: 'grosze',
+    currency: 'PLN',
+    active,
+  });
 }
-const matched = input.items
-  .filter(item => item.active === true && item.unitPriceGrosze >= 2500)
-  .sort((a, b) => a.sku.localeCompare(b.sku, 'en'));
+
+const matched = normalized
+  .filter(item => item.active === true && item.unitPriceGrosze >= 2500n)
+  .sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
 const core = {
   schema: 'cotutorial.multi-dsl.product-totals/v1',
   unit: 'grosze',
   currency: 'PLN',
-  itemCount: matched.length,
-  totalQuantity: matched.reduce((s, r) => s + r.quantity, 0),
-  totalGrosze: matched.reduce((s, r) => s + r.quantity * r.unitPriceGrosze, 0),
+  itemCount: BigInt(matched.length),
+  totalQuantity: matched.reduce((s, r) => s + r.quantity, 0n),
+  totalGrosze: matched.reduce((s, r) => s + r.quantity * r.unitPriceGrosze, 0n),
   matchedSkus: matched.map(r => r.sku),
   items: matched,
   executionAuthority: false,
 };
 const digest = 'sha256:' + crypto.createHash('sha256').update(canonical(core), 'utf8').digest('hex');
-console.log(JSON.stringify({ ...core, outputDigest: digest }));
+console.log(canonical({ ...core, outputDigest: digest }));
 """
 
 
@@ -286,13 +381,143 @@ class GateB3MultiDslParityTests(unittest.TestCase):
         bad_bool["items"][0]["unitPriceGrosze"] = True
         proc_bool = subprocess.run([node, "-e", NODE_EVALUATOR, json.dumps(bad_bool)], capture_output=True, text=True, check=False)
         self.assertEqual(proc_bool.returncode, 2)
-        self.assertEqual(json.loads(proc_bool.stdout)["error"], "integer_required_price")
+        self.assertEqual(json.loads(proc_bool.stdout)["error"], "boolean_vs_number")
 
         bad_null = deepcopy(PRODUCTS_FIXTURE)
         bad_null["items"][0]["quantity"] = None
         proc_null = subprocess.run([node, "-e", NODE_EVALUATOR, json.dumps(bad_null)], capture_output=True, text=True, check=False)
         self.assertEqual(proc_null.returncode, 2)
-        self.assertEqual(json.loads(proc_null.stdout)["error"], "integer_required_quantity")
+        self.assertEqual(json.loads(proc_null.stdout)["error"], "null_not_allowed")
+
+    def test_differential_b2_five_arm_parity_all_witness_cases(self) -> None:
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node runtime is required for B2 differential parity")
+        cases = [
+            ("unsafe_one_cent", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "Z", "quantity": 3, "unitPriceGrosze": 3002399751580331, "unit": "grosze", "currency": "PLN", "active": True}]}, 9007199254740993),
+            ("unsafe_accumulation", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "Y", "quantity": 1, "unitPriceGrosze": 9007199254738493, "unit": "grosze", "currency": "PLN", "active": True}, {"sku": "Z", "quantity": 1, "unitPriceGrosze": 2500, "unit": "grosze", "currency": "PLN", "active": True}]}, 9007199254740993),
+            ("quantity_outside_js_exact", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "Q", "quantity": 9007199254740993, "unitPriceGrosze": 2501, "unit": "grosze", "currency": "PLN", "active": True}]}, 9007199254740993 * 2501),
+            ("multiply_outside_js_exact", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "M", "quantity": 3002399751580331, "unitPriceGrosze": 3001, "unit": "grosze", "currency": "PLN", "active": True}]}, 3002399751580331 * 3001),
+            ("no_active", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "A", "quantity": 1, "unitPriceGrosze": 2700, "unit": "grosze", "currency": "PLN"}]}, 2700),
+            ("case_order", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "a", "quantity": 1, "unitPriceGrosze": 5000, "unit": "grosze", "currency": "PLN", "active": True}, {"sku": "B", "quantity": 1, "unitPriceGrosze": 2700, "unit": "grosze", "currency": "PLN", "active": True}]}, 7700),
+            ("null_active", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "X", "quantity": 1, "unitPriceGrosze": 2500, "unit": "grosze", "currency": "PLN", "active": None}]}, None),
+            ("duplicate_id", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "X", "quantity": 1, "unitPriceGrosze": 2500, "unit": "grosze", "currency": "PLN", "active": True}, {"sku": "X", "quantity": 1, "unitPriceGrosze": 2500, "unit": "grosze", "currency": "PLN", "active": True}]}, None),
+            ("extra_field", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "A", "quantity": 1, "unitPriceGrosze": 2700, "unit": "grosze", "currency": "PLN", "active": True, "typo": False}]}, None),
+            ("fractional", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "A", "quantity": 1, "unitPriceGrosze": 2700.25, "unit": "grosze", "currency": "PLN", "active": True}]}, None),
+            ("empty", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": []}, None),
+            ("utf_sku", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "\u0106", "quantity": 1, "unitPriceGrosze": 2600, "unit": "grosze", "currency": "PLN", "active": True}]}, None),
+            ("root_extra", {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "A", "quantity": 1, "unitPriceGrosze": 2700, "unit": "grosze", "currency": "PLN", "active": True}], "executionAuthority": True}, None),
+        ]
+
+        def to_yaml(doc: dict) -> str:
+            lines = ["items:"]
+            for row in doc["items"]:
+                keys = sorted(row.keys())
+                for idx, k in enumerate(keys):
+                    val = row[k]
+                    rendered = "true" if val is True else ("false" if val is False else ("null" if val is None else (json.dumps(val) if isinstance(val, str) else str(val))))
+                    prefix = "- " if idx == 0 else "  "
+                    lines.append(f"{prefix}{k}: {rendered}")
+            if not doc["items"]:
+                lines = ["items: []"]
+            for k in sorted(doc.keys()):
+                if k != "items":
+                    val = doc[k]
+                    rendered = "true" if val is True else ("false" if val is False else str(val))
+                    lines.append(f"{k}: {rendered}")
+            return "\n".join(lines) + "\n"
+
+        for name, data, expected_total in cases:
+            with self.subTest(case=name):
+                raw_json = json.dumps(data, separators=(",", ":"))
+                yaml_text = to_yaml(data)
+                proc = subprocess.run([node, "-e", NODE_EVALUATOR, raw_json], capture_output=True, text=True, check=False)
+                if expected_total is None:
+                    for fn in (
+                        lambda r=raw_json: evaluate_oql(load_products_json(r), OQL_QUERY),
+                        lambda y=yaml_text: evaluate_oql(load_products_yaml(y), OQL_QUERY),
+                        lambda d=data: evaluate_oql(d, OQL_QUERY),
+                        lambda d=data: evaluate_policy_dsl(d, POLICY_DSL),
+                    ):
+                        with self.assertRaises(ContractError):
+                            fn()
+                    self.assertEqual(proc.returncode, 2, f"{name}: node unexpectedly accepted")
+                else:
+                    outs = [
+                        evaluate_oql(load_products_json(raw_json), OQL_QUERY),
+                        evaluate_oql(load_products_yaml(yaml_text), OQL_QUERY),
+                        evaluate_oql(data, OQL_QUERY),
+                        evaluate_policy_dsl(data, POLICY_DSL),
+                    ]
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    outs.append(json.loads(proc.stdout))
+                    self.assertEqual({o["totalGrosze"] for o in outs}, {expected_total})
+                    self.assertEqual(len({o["outputDigest"] for o in outs}), 1)
+                    self.assertTrue(all(o["executionAuthority"] is False for o in outs))
+                    if name == "case_order":
+                        self.assertEqual(outs[0]["matchedSkus"], ["B", "a"])
+
+    def test_yaml_canonical_integer_grammar_and_auxiliary_probes(self) -> None:
+        lexemes = {
+            "standard": ("2700", True),
+            "plain_leading_zero": ("010000", False),
+            "explicit_plus": ("+2700", False),
+            "with_separator": ("2_700", False),
+            "inline_comment": ("2700 # cena", False),
+            "quoted_integer": ('"2700"', False),
+            "zero": ("0", True),
+            "boolean": ("true", False),
+            "embedded_hex": ("0xA8C", False),
+            "min_price": ("2500", True),
+            "max_js": ("9007199254740991", True),
+            "fraction": ("2700.5", False),
+            "null": ("null", False),
+            "negative": ("-1", False),
+            "single": ("2701", True),
+        }
+        for name, (lex, should_pass) in lexemes.items():
+            with self.subTest(lexeme=name):
+                text = (
+                    f"schema: {PRODUCT_CONTRACT_SCHEMA}\nitems:\n"
+                    f"  - sku: ABC\n    quantity: 1\n    unitPriceGrosze: {lex}\n"
+                    f"    unit: grosze\n    currency: PLN\n    active: true\n"
+                )
+                if should_pass:
+                    self.assertEqual(load_products_yaml(text)["items"][0]["unitPriceGrosze"], int(lex))
+                else:
+                    with self.assertRaises(ContractError):
+                        load_products_yaml(text)
+
+        base = {"schema": PRODUCT_CONTRACT_SCHEMA, "items": [{"sku": "A", "quantity": 1, "unitPriceGrosze": 2700, "unit": "grosze", "currency": "PLN", "active": True}]}
+        raw_base = json.dumps(base)
+        with self.assertRaises(ContractError) as ctx:
+            load_products_json(raw_base.replace('"quantity": 1', '"quantity": 2, "quantity": 1'))
+        self.assertEqual(ctx.exception.code, "duplicate_key")
+        with self.assertRaises(ContractError) as ctx:
+            load_products_yaml("items:\n- quantity: 2\n  quantity: 1\n  sku: A\n  unitPriceGrosze: 2700\n  unit: grosze\n  currency: PLN\nschema: " + PRODUCT_CONTRACT_SCHEMA + "\n")
+        self.assertEqual(ctx.exception.code, "duplicate_key")
+        with self.assertRaises(ContractError) as ctx:
+            load_products_yaml(f"schema: {PRODUCT_CONTRACT_SCHEMA}\n3: bad\n")
+        self.assertEqual(ctx.exception.code, "invalid_yaml")
+        with self.assertRaises(ContractError) as ctx:
+            from cotutorial.multi_dsl_contract import evaluate_products
+            evaluate_products(base, order="SIDEWAYS")
+        self.assertEqual(ctx.exception.code, "unsupported_order")
+        with self.assertRaises(ContractError) as ctx:
+            from cotutorial.multi_dsl_contract import evaluate_products
+            evaluate_products(base, predicates=[{"field": "fiction", "op": "==", "value": 1}])
+        self.assertEqual(ctx.exception.code, "unsupported_filter")
+        with self.assertRaises(ContractError) as ctx:
+            evaluate_oql({**base, "executionAuthority": True}, OQL_QUERY)
+        self.assertEqual(ctx.exception.code, "unknown_field")
+        with self.assertRaises(ContractError) as ctx:
+            evaluate_oql({**base, "inputDigest": "sha256:" + "1" * 64}, OQL_QUERY)
+        self.assertEqual(ctx.exception.code, "digest_mismatch")
+        with self.assertRaises(ContractError) as ctx:
+            evaluate_policy_dsl(base, POLICY_DSL + "\nSUM quantity * unitPriceGrosze AS totalGrosze")
+        self.assertEqual(ctx.exception.code, "unsupported_policy_dsl_semantics")
+        with self.assertRaises(ContractError) as ctx:
+            evaluate_oql(base, 'SELECT sku, quantity, unitPriceGrosze WHERE sku == "A" parallel "A"')
+        self.assertEqual(ctx.exception.code, "invalid_literal")
 
     def test_rust_kernel_negation_spot_check(self) -> None:
         from cotutorial import _load_kernel, detect_negation
