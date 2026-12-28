@@ -25,7 +25,13 @@ function parseStrictJson(src) {
         i += 2;
         continue;
       }
-      if (src[i] === '"') return JSON.parse(src.slice(start, ++i));
+      if (src[i] === '"') {
+        try {
+          return JSON.parse(src.slice(start, ++i));
+        } catch {
+          reject("invalid_json");
+        }
+      }
       i++;
     }
     reject("invalid_json");
@@ -179,10 +185,13 @@ function captureRejection(rawJson) {
   throw new Error("expected rejection");
 }
 
-const fixtures = JSON.parse(fs.readFileSync("/lab/fixtures.json", "utf8"));
-const primary = evalProducts(JSON.stringify(fixtures.products));
-const unsafeBigInt = evalProducts(JSON.stringify(fixtures.unsafeBigInt));
-const caseOrder = evalProducts(JSON.stringify(fixtures.caseOrder));
+const fixtures = parseStrictJson(fs.readFileSync("/lab/fixtures.json", "utf8"));
+const primary = evalProducts(canonical(fixtures.products));
+const unsafeBigInt = evalProducts(canonical(fixtures.unsafeBigInt));
+const unsafeInputBigInt = Object.prototype.hasOwnProperty.call(fixtures, "unsafeInputBigInt")
+  ? evalProducts(canonical(fixtures.unsafeInputBigInt))
+  : null;
+const caseOrder = evalProducts(canonical(fixtures.caseOrder));
 const negs = fixtures.negatives;
 
 const report = {
@@ -201,6 +210,14 @@ const report = {
     totalGrosze: unsafeBigInt.totalGrosze.toString(),
     outputDigest: unsafeBigInt.outputDigest,
   },
+  ...(unsafeInputBigInt
+    ? {
+        unsafeInputBigInt: {
+          totalGrosze: unsafeInputBigInt.totalGrosze.toString(),
+          outputDigest: unsafeInputBigInt.outputDigest,
+        },
+      }
+    : {}),
   caseOrder: {
     matchedSkus: caseOrder.matchedSkus,
     outputDigest: caseOrder.outputDigest,

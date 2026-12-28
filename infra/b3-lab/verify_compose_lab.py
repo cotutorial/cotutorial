@@ -96,6 +96,15 @@ def verify_compose_lab(compose_file: Path) -> dict[str, Any]:
         "markdownNonExecutable": py_out["markdown"]["executionGranted"] is False,
         "b5SuiteComplete": py_out["b5Suite"]["matchedCount"] == py_out["b5Suite"]["scenarioCount"] == 12,
     }
+    if "unsafeInputBigInt" in py_out or "unsafeInputBigInt" in node_out:
+        py_in = py_out.get("unsafeInputBigInt") or {}
+        node_in = node_out.get("unsafeInputBigInt") or {}
+        checks["unsafeInputBigIntMatch"] = (
+            "unsafeInputBigInt" in py_out
+            and "unsafeInputBigInt" in node_out
+            and py_in.get("totalGrosze") == node_in.get("totalGrosze") == "22527005336107228493"
+            and py_in.get("outputDigest") == node_in.get("outputDigest")
+        )
     verdict = "MATCH" if all(checks.values()) else "MISMATCH"
     return {
         "schema": REPORT_SCHEMA,

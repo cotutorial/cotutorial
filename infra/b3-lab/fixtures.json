@@ -18,6 +18,13 @@
       {"sku": "Z", "quantity": 3, "unitPriceGrosze": 3002399751580331, "unit": "grosze", "currency": "PLN", "active": true}
     ]
   },
+  "unsafeInputBigInt": {
+    "schema": "cotutorial.multi-dsl.product-list/v1",
+    "items": [
+      {"sku": "BIG-PRICE", "quantity": 1, "unitPriceGrosze": 9007199254740993, "unit": "grosze", "currency": "PLN", "active": true},
+      {"sku": "BIG-QTY", "quantity": 9007199254740995, "unitPriceGrosze": 2500, "unit": "grosze", "currency": "PLN", "active": true}
+    ]
+  },
   "caseOrder": {
     "schema": "cotutorial.multi-dsl.product-list/v1",
     "items": [
