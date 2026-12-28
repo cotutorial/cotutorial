@@ -81,6 +81,32 @@ def test_a_timeout_is_reported_with_its_budget_command_and_output() -> None:
     assert result["stdout"] == "started\n"
 
 
+def test_timeout_message_preserves_command_tail_for_long_executable_paths() -> None:
+    import subprocess
+
+    long_python = (
+        "/home/tom/github/cotutorial/cotutorial/.worktrees/"
+        "ticket-269--preserve-command-tail-in-shell-probe-timeout-messages-for-long-worktree-paths-"
+        "extra-padding-for-wellmanifest-worktrees-v5-slug/.venv/bin/python"
+    )
+    secret = "sk-live-secret1234567890"
+    command = (
+        f'{long_python} -c "import os,time;'
+        f"os.environ['API_KEY']='{secret}';print('started',flush=True);time.sleep(30)\""
+    )
+    exc = subprocess.TimeoutExpired(cmd=command, timeout=1, output=b"started\n")
+    result = runner._timed_out_probe(command, 1, exc)
+
+    prefix = "shell probe timed out after 1s: "
+    assert result["timed_out"] is True
+    assert result["message"].startswith(prefix)
+    preview = result["message"][len(prefix) :]
+    assert len(preview) <= 200
+    assert "..." in preview
+    assert "time.sleep" in result["message"]
+    assert secret not in result["message"]
+
+
 def test_a_missing_command_still_did_not_run() -> None:
     result = runner.execute_read_probe({"type": "shell", "command": "/nonexistent/probe"}, allow_shell=True)
 
