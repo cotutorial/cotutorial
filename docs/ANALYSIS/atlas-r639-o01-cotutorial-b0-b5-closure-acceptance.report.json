@@ -1,0 +1,151 @@
+{
+  "schema": "cotutorial.analysis.atlas_r639_o01_closure/v1",
+  "atlas_release": "r6.39",
+  "review_label": "O01",
+  "task_ids": [
+    "cotutorial/docs/ct-01",
+    "semcod/apifit/ap-01",
+    "semcod/apifit/ap-02",
+    "uritime/uribus/ub-01",
+    "uritime/uribus/ub-02",
+    "wellmanifest/validation-attestation/va-readback-01"
+  ],
+  "repository": "cotutorial/cotutorial",
+  "ticket": "ticket-274",
+  "verified_at_utc": "2026-12-28T21:53:02Z",
+  "source_revision": "8009db8439e10c04de62938021bd34755df3c58d",
+  "baseline_reported_in_r639": "b9618fdadbf46c5d988c3ba038fad32872dee1ea",
+  "canonical_atlas_ids_created": 0,
+  "execution_authority": false,
+  "acceptance_granted": false,
+  "auto_import": false,
+  "production_gate": "HOLD",
+  "prs_since_b9618fd": [
+    {
+      "pr": 344,
+      "sha": "c32bf85422",
+      "actor": "app/ifuri-validator-agent",
+      "merge_class": "autonomous-validator-proof",
+      "summary": "mock delegated DNS lookups in test_probe_http_compression_and_subdomain_delete (ticket-266)"
+    },
+    {
+      "pr": 345,
+      "sha": "00a64d9a3f",
+      "actor": "app/ifuri-validator-agent",
+      "merge_class": "autonomous-validator-proof",
+      "summary": "Atlas r6.38 N01 full local acceptance & GOV-WORK-START-001 readback (ticket-267)"
+    },
+    {
+      "pr": 346,
+      "sha": "ae73b0ed3e",
+      "actor": "app/ifuri-validator-agent",
+      "merge_class": "autonomous-validator-proof",
+      "summary": "exact Decimal parsing for JSON Schema numeric equality (ticket-268)"
+    },
+    {
+      "pr": 347,
+      "sha": "066c107226",
+      "actor": "app/ifuri-validator-agent",
+      "merge_class": "autonomous-validator-proof",
+      "summary": "preserve command tail in timeout probe messages for long paths (ticket-269)"
+    },
+    {
+      "pr": 348,
+      "sha": "9a623a0c84",
+      "actor": "tom-sapletta-com",
+      "merge_class": "manual-owner-override",
+      "summary": "Atlas r6.39 O01 B2-B4 Multi-DSL contract parity and trace prevalidation (ticket-270)"
+    },
+    {
+      "pr": 349,
+      "sha": "b3e55de906",
+      "actor": "app/ifuri-validator-agent",
+      "merge_class": "autonomous-validator-proof",
+      "summary": "Atlas r6.39 O01 B5 consumers, 12-scenario benchmark, YAML fallback and uribus Decimal read (ticket-271)"
+    },
+    {
+      "pr": 350,
+      "sha": "8009db8439",
+      "actor": "app/ifuri-validator-agent",
+      "merge_class": "autonomous-validator-proof",
+      "summary": "test real Rust kernel via _load_kernel and remove skipTest in closure B2-B4 (ticket-272)"
+    }
+  ],
+  "gates": {
+    "B0": {
+      "status": "PASS_LOCAL",
+      "head_sha": "8009db8439e10c04de62938021bd34755df3c58d",
+      "version_output": "cotutorial 0.12.0 (source=0.12.0@8009db8, installed=not-installed[unknown], dist=no-local-dist-wheel, sorust:source-dev abi=v1 rust=49240031db71)",
+      "rust_kernel": {
+        "crate": "crates/cotutorial-kernel",
+        "version": "0.2.0",
+        "release_so_sha256": "49240031db71cb1a23ad2e839abbe1128bd83c483ac5f551a87359d06e2be37d",
+        "cargo_test_locked": "9 passed; 0 failed; 0 ignored"
+      },
+      "subcommand_count": 32,
+      "builtin_templates_json_count": 13,
+      "node_version": "v20.19.5",
+      "docker_required": false,
+      "docker_compose_files_count": 0,
+      "preserved_foreign_state": {
+        "primary_cotutorial_zip_bytes": 3985885,
+        "primary_cotutorial_zip_touched": false,
+        "ticket_224_local_sha": "6601d863aa670066e7bbf2cc7ad0d7b1757b356c",
+        "ticket_224_touched": false,
+        "ticket_273_worktree_touched": false
+      }
+    },
+    "B1": {
+      "status": "PASS_LOCAL_GOVERNED",
+      "command": "PYTHONDONTWRITEBYTECODE=1 wellman run --allow-primary-venv -- <primary>/.venv/bin/pytest -q -rs",
+      "governance_gate": "GOV-PASS: passed (0 errors, 0 warnings)",
+      "test_file_count": 110,
+      "passed": 1267,
+      "failed": 0,
+      "skipped": 0,
+      "subtests_passed": 74,
+      "elapsed_s": 125.62
+    },
+    "B2_B3_B4": {
+      "status": "PASS_OFFLINE_CONTRACTS",
+      "command": "PYTHONDONTWRITEBYTECODE=1 wellman run --allow-primary-venv -- <primary>/.venv/bin/pytest -v -rs tests/test_cotutorial_closure_b2_b4.py tests/test_cotutorial_closure_b5.py tests/test_evidence_acceptance.py tests/test_registry_evidence.py tests/test_registry_metadata.py",
+      "governance_gate": "GOV-PASS: passed (0 errors, 0 warnings)",
+      "passed": 63,
+      "failed": 0,
+      "skipped": 0,
+      "subtests_passed": 74,
+      "elapsed_s": 0.7,
+      "rust_kernel_spot_check": "PASSED (no skipTest)",
+      "python_node_parity": "PASSED",
+      "compose_lab": "NOT_RUN (docker.required=false, 0 compose files)"
+    },
+    "B5": {
+      "status": "PASS_DETERMINISTIC_ONLY",
+      "suite_schema": "cotutorial.b5.suite-result/v1",
+      "suite_digest": "sha256:b8f237997288a88ad9e5959029f34bb9b65395aef730aadefa0c8f1ea7f9fc86",
+      "scenario_count": 12,
+      "valid_allow_count": 8,
+      "negative_refuse_count": 4,
+      "matched_count": 12,
+      "deterministic_match_rate": 1.0,
+      "execution_authority": false,
+      "acceptance_granted": false,
+      "production_gate": "HOLD",
+      "live_multi_llm_sessions": {
+        "gemini": "NOT_RUN",
+        "claude": "NOT_RUN",
+        "codex": "NOT_RUN",
+        "tokens": null,
+        "cost_micro_usd": null,
+        "latency_p50_ms": null,
+        "latency_p95_ms": null
+      }
+    }
+  },
+  "not_run_boundaries": [
+    "compose_lab_runtime",
+    "live_multi_llm_benchmark_gemini_claude_codex",
+    "live_personauth_tellmesh_lockerless_onitok_metadata",
+    "production_deployment_or_execution"
+  ]
+}
