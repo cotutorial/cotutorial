@@ -11,7 +11,7 @@ import re
 from decimal import Decimal
 from typing import Any
 
-from .evidence import _comparison_value, _load_json
+from .evidence import _comparison_value
 
 PRODUCT_CONTRACT_SCHEMA = "cotutorial.multi-dsl.product-list/v1"
 RESULT_CONTRACT_SCHEMA = "cotutorial.multi-dsl.product-totals/v1"
@@ -35,6 +35,10 @@ _POLICY_SUM_RE = re.compile(
     r"^SUM\s+quantity\s*\*\s*unitPriceGrosze\s+AS\s+totalGrosze\s*$",
     re.IGNORECASE,
 )
+_YAML_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_CANON_INT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
+_CANON_FLOAT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)\.[0-9]+")
+_LITERAL_STR_RE = re.compile(r'"[^"]*"|\'[^\']*\'')
 _FENCED_BLOCK_RE = re.compile(r"```[^\n]*\n.*?```", re.DOTALL)
 _FORBIDDEN_DSL_KEYWORDS = frozenset({
     "DELETE", "UPDATE", "INSERT", "DROP", "ALTER", "EXEC", "EXECUTE",
@@ -87,8 +91,6 @@ def validate_declared_type(type_name: Any) -> dict[str, Any]:
 def _require_strict_int(value: Any, where: str, *, allow_zero: bool = True) -> int:
     if type(value) is bool:
         raise ContractError("boolean_vs_number", where, status="MISMATCH")
-    if type(value) is Decimal or type(value) is float:
-        raise ContractError("integer_required", where, status="MISMATCH")
     if type(value) is not int:
         raise ContractError("integer_required", where, status="MISMATCH")
     if value < 0 or (not allow_zero and value == 0):
@@ -104,14 +106,12 @@ def _strict_equal(left: Any, right: Any, path: str) -> None:
             raise ContractError("lossy_roundtrip", path, status="MISMATCH")
         for key in left:
             _strict_equal(left[key], right[key], f"{path}/{key}")
-        return
-    if isinstance(left, list):
+    elif isinstance(left, list):
         if len(left) != len(right):
             raise ContractError("lossy_roundtrip", path, status="MISMATCH")
         for idx, (a, b) in enumerate(zip(left, right)):
             _strict_equal(a, b, f"{path}/{idx}")
-        return
-    if left != right:
+    elif left != right:
         raise ContractError("lossy_roundtrip", path, status="MISMATCH")
 
 
@@ -133,7 +133,7 @@ def validate_product_document(doc: Any) -> dict[str, Any]:
         raise ContractError("version_conflict", "schema", status="MISMATCH")
     extra_top = set(doc.keys()) - {"schema", "items"}
     if extra_top:
-        raise ContractError("unknown_field", sorted(extra_top)[0])
+        raise ContractError("unknown_field", min(extra_top))
     items = doc.get("items")
     if not isinstance(items, list) or not items:
         raise ContractError("missing_items", "items")
@@ -145,7 +145,7 @@ def validate_product_document(doc: Any) -> dict[str, Any]:
             raise ContractError("object_required", f"items/{idx}")
         extra = set(raw.keys()) - ALLOWED_PRODUCT_FIELDS
         if extra:
-            raise ContractError("unknown_field", f"items/{idx}/{sorted(extra)[0]}")
+            raise ContractError("unknown_field", f"items/{idx}/{min(extra)}")
         for req_field in REQUIRED_PRODUCT_FIELDS:
             presence = classify_field_presence(raw, req_field)
             if presence == "MISSING":
@@ -168,33 +168,35 @@ def validate_product_document(doc: Any) -> dict[str, Any]:
             raise ContractError("unit_mismatch", f"items/{idx}/unit", status="MISMATCH")
         if raw["currency"] != "PLN":
             raise ContractError("currency_mismatch", f"items/{idx}/currency", status="MISMATCH")
-
         active_presence = classify_field_presence(raw, "active")
-        if active_presence == "MISSING":
-            active = True
-        elif active_presence == "NULL":
+        if active_presence == "NULL":
             raise ContractError("null_not_allowed", f"items/{idx}/active")
-        elif type(raw["active"]) is not bool:
+        if active_presence == "PRESENT" and type(raw["active"]) is not bool:
             raise ContractError("boolean_required", f"items/{idx}/active", status="MISMATCH")
-        else:
-            active = raw["active"]
-
+        active = True if active_presence == "MISSING" else raw["active"]
         normalized_items.append({
-            "sku": sku,
-            "quantity": quantity,
-            "unitPriceGrosze": unit_price,
-            "unit": "grosze",
-            "currency": "PLN",
-            "active": active,
+            "sku": sku, "quantity": quantity, "unitPriceGrosze": unit_price,
+            "unit": "grosze", "currency": "PLN", "active": active,
         })
 
     normalized = {"schema": PRODUCT_CONTRACT_SCHEMA, "items": normalized_items}
     return {**normalized, "inputDigest": payload_digest(normalized)}
 
 
+def _no_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ContractError("duplicate_key", key, status="MISMATCH")
+        obj[key] = value
+    return obj
+
+
 def _reject_non_finite_json(raw: str) -> Any:
     try:
-        return _load_json(raw)
+        return json.loads(raw, parse_float=Decimal, object_pairs_hook=_no_duplicate_pairs)
+    except ContractError:
+        raise
     except (TypeError, ValueError) as exc:
         raise ContractError("invalid_json", "input") from exc
 
@@ -204,47 +206,56 @@ def load_products_json(text: str) -> dict[str, Any]:
     parsed = _reject_non_finite_json(text)
     if not isinstance(parsed, dict):
         raise ContractError("object_required", "json")
-    # Ensure no NaN/Infinity slipped through
+    validated = validate_product_document(parsed)
     canonical = json.loads(json.dumps(parsed, sort_keys=True, allow_nan=False))
     verify_lossless_roundtrip(parsed, canonical)
-    return validate_product_document(parsed)
+    return validated
+
+
+_YAML_BOOL_MAP = {"true": True, "yes": True, "on": True, "false": False, "no": False, "off": False}
 
 
 def _parse_yaml_scalar_subset(raw: str) -> Any:
-    """Parse one YAML 1.1 scalar deterministically for the dependency-free subset parser."""
+    """Parse one YAML scalar with strict canonical base-10 integer grammar."""
     token = raw.strip()
-    if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
-        return token[1:-1]
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        try:
+            decoded = json.loads(token)
+        except ValueError as exc:
+            raise ContractError("invalid_yaml", "bad_string") from exc
+        if not isinstance(decoded, str):
+            raise ContractError("invalid_yaml", "bad_string")
+        return decoded
+    if len(token) >= 2 and token[0] == "'" and token[-1] == "'":
+        return token[1:-1].replace("''", "'")
+    if token == "[]":
+        return []
     lower = token.lower()
     if lower in ("", "null", "~"):
         return None
-    if lower in ("true", "yes", "on"):
-        return True
-    if lower in ("false", "no", "off"):
-        return False
-    if re.fullmatch(r"-?[0-9]+", token):
+    if lower in _YAML_BOOL_MAP:
+        return _YAML_BOOL_MAP[lower]
+    if _CANON_INT_RE.fullmatch(token):
         return int(token)
-    if re.fullmatch(r"-?[0-9]+\.[0-9]+", token):
-        return float(token)
-    return token
+    return float(token) if _CANON_FLOAT_RE.fullmatch(token) else token
 
 
 def _split_yaml_kv(text: str) -> tuple[str, str]:
     if ":" not in text:
         raise ContractError("invalid_yaml", "missing_colon")
-    key, value = text.split(":", 1)
-    key = key.strip()
-    if not key:
-        raise ContractError("invalid_yaml", "empty_key")
-    return key, value.strip()
+    key, value = (part.strip() for part in text.split(":", 1))
+    if not _YAML_KEY_RE.fullmatch(key):
+        raise ContractError("invalid_yaml", "invalid_key")
+    return key, value
 
 
 def _parse_products_yaml_subset(text: str) -> dict[str, Any]:
-    """Deterministic zero-dependency YAML subset parser for product-list documents."""
+    """Single deterministic YAML parser for product-list documents (indent 0 or 2 lists)."""
     if not isinstance(text, str):
         raise ContractError("invalid_yaml", "input")
     doc: dict[str, Any] = {}
     items: list[dict[str, Any]] | None = None
+    list_indent: int | None = None
     item_indent: int | None = None
     for raw_line in text.splitlines():
         if "\t" in raw_line:
@@ -253,24 +264,26 @@ def _parse_products_yaml_subset(text: str) -> dict[str, Any]:
         if not stripped or stripped.startswith("#"):
             continue
         indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent == 0:
-            item_indent = None
-            key, val = _split_yaml_kv(stripped)
-            if key == "items" and val == "":
-                items = []
-                doc["items"] = items
-            else:
-                doc[key] = _parse_yaml_scalar_subset(val)
-            continue
-        if items is None:
-            raise ContractError("invalid_yaml", "unexpected_indent")
-        if stripped.startswith("- "):
+        if items is not None and stripped.startswith("- "):
+            if list_indent is not None and indent != list_indent:
+                raise ContractError("invalid_yaml", "bad_indent")
+            list_indent, item_indent = indent, indent + 2
             key, val = _split_yaml_kv(stripped[2:].strip())
             items.append({key: _parse_yaml_scalar_subset(val)})
-            item_indent = indent + 2
         elif items and item_indent is not None and indent == item_indent:
             key, val = _split_yaml_kv(stripped)
+            if key in items[-1]:
+                raise ContractError("duplicate_key", key, status="MISMATCH")
             items[-1][key] = _parse_yaml_scalar_subset(val)
+        elif indent == 0:
+            items = list_indent = item_indent = None
+            key, val = _split_yaml_kv(stripped)
+            if key in doc:
+                raise ContractError("duplicate_key", key, status="MISMATCH")
+            if key == "items" and val == "":
+                items = doc["items"] = []
+            else:
+                doc[key] = _parse_yaml_scalar_subset(val)
         else:
             raise ContractError("invalid_yaml", "bad_indent")
     if not doc:
@@ -279,27 +292,12 @@ def _parse_products_yaml_subset(text: str) -> dict[str, Any]:
 
 
 def load_products_yaml(text: str) -> dict[str, Any]:
-    """Load, validate, and verify lossless round-trip of a YAML product list."""
-    try:
-        import yaml
-    except ModuleNotFoundError:
-        parsed = _parse_products_yaml_subset(text)
-        json_rt = json.loads(json.dumps(parsed, sort_keys=True, allow_nan=False))
-        verify_lossless_roundtrip(parsed, json_rt)
-        return validate_product_document(parsed)
-
-    try:
-        parsed = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise ContractError("invalid_yaml", "input") from exc
-    if not isinstance(parsed, dict):
-        raise ContractError("object_required", "yaml")
-    # Verify YAML -> JSON -> YAML preserves exact types and keys (catches bool/int coercions).
+    """Load, validate, and verify lossless round-trip of a YAML product list identically everywhere."""
+    parsed = _parse_products_yaml_subset(text)
+    validated = validate_product_document(parsed)
     json_rt = json.loads(json.dumps(parsed, sort_keys=True, allow_nan=False))
-    yaml_rt = yaml.safe_load(yaml.safe_dump(parsed, sort_keys=True))
     verify_lossless_roundtrip(parsed, json_rt)
-    verify_lossless_roundtrip(parsed, yaml_rt)
-    return validate_product_document(parsed)
+    return validated
 
 
 def _parse_literal(raw: str, where: str) -> str | int | bool:
@@ -308,19 +306,28 @@ def _parse_literal(raw: str, where: str) -> str | int | bool:
         return True
     if token.lower() == "false":
         return False
-    if re.fullmatch(r"-?[0-9]+", token):
+    if _CANON_INT_RE.fullmatch(token):
         return int(token)
-    if (len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"')):
+    if _LITERAL_STR_RE.fullmatch(token):
         return token[1:-1]
     raise ContractError("invalid_literal", where)
 
 
 def _field_type(field: str) -> str:
-    if field in ("quantity", "unitPriceGrosze"):
-        return "integer"
-    if field == "active":
-        return "boolean"
-    return "string"
+    return "integer" if field in ("quantity", "unitPriceGrosze") else ("boolean" if field == "active" else "string")
+
+
+def _matches_predicate(item: dict[str, Any], pred: dict[str, Any]) -> bool:
+    left, right, op = item[pred["field"]], pred["value"], pred["op"]
+    ops = {
+        "==": lambda a, b: type(a) is type(b) and a == b,
+        "!=": lambda a, b: not (type(a) is type(b) and a == b),
+        ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b,
+        ">": lambda a, b: a > b, "<": lambda a, b: a < b,
+    }
+    if op not in ops:
+        raise ContractError("unsupported_operator", op)
+    return ops[op](left, right)
 
 
 def _parse_predicate(expr: str, code: str) -> dict[str, Any]:
@@ -350,7 +357,7 @@ def parse_oql_query(query: str) -> dict[str, Any]:
     upper_tokens = set(re.findall(r"[A-Za-z_]+", query.upper()))
     forbidden = upper_tokens & _FORBIDDEN_DSL_KEYWORDS
     if forbidden:
-        raise ContractError("unsupported_oql_semantics", sorted(forbidden)[0])
+        raise ContractError("unsupported_oql_semantics", min(forbidden))
     if " OR " in f" {query.upper()} " or "(" in query or ")" in query or ";" in query:
         raise ContractError("unsupported_oql_semantics", "compound_or_subquery")
     match = _OQL_SELECT_RE.fullmatch(query.strip())
@@ -398,6 +405,8 @@ def parse_policy_dsl(policy_text: str) -> dict[str, Any]:
             predicates.append(_parse_predicate(line[len("FILTER"):], "unsupported_policy_dsl_semantics"))
             continue
         if _POLICY_SUM_RE.fullmatch(line):
+            if has_sum:
+                raise ContractError("unsupported_policy_dsl_semantics", "duplicate_sum")
             has_sum = True
             continue
         raise ContractError("unsupported_policy_dsl_semantics", first_word)
@@ -406,23 +415,17 @@ def parse_policy_dsl(policy_text: str) -> dict[str, Any]:
     return {"name": name, "requirements": requirements, "predicates": predicates, "order": "ASC"}
 
 
-def _matches_predicate(item: dict[str, Any], pred: dict[str, Any]) -> bool:
-    left = item[pred["field"]]
-    right = pred["value"]
-    op = pred["op"]
-    if op == "==":
-        return type(left) is type(right) and left == right
-    if op == "!=":
-        return not (type(left) is type(right) and left == right)
-    if op == ">=":
-        return left >= right
-    if op == "<=":
-        return left <= right
-    if op == ">":
-        return left > right
-    if op == "<":
-        return left < right
-    raise ContractError("unsupported_operator", op)
+def _validate_predicate(pred: Any) -> dict[str, Any]:
+    if not isinstance(pred, dict):
+        raise ContractError("unsupported_filter", "predicate")
+    field, op, val = pred.get("field"), pred.get("op"), pred.get("value")
+    if field not in ALLOWED_FILTER_FIELDS or op not in ALLOWED_OPS:
+        raise ContractError("unsupported_filter", str(field))
+    expected = _field_type(field)
+    ok = (expected == "integer" and type(val) is int) or (expected == "boolean" and type(val) is bool) or (expected == "string" and type(val) is str)
+    if not ok or (expected in ("boolean", "string") and op not in ("==", "!=")):
+        raise ContractError("unsupported_filter", str(field))
+    return pred
 
 
 def evaluate_products(
@@ -433,31 +436,31 @@ def evaluate_products(
     order: str = "ASC",
 ) -> dict[str, Any]:
     """Deterministically validate, filter, and total products in exact integer grosze."""
-    clean_input = {"schema": doc.get("schema"), "items": doc.get("items")} if isinstance(doc, dict) else doc
-    validated = validate_product_document(clean_input)
+    if not isinstance(order, str) or order.upper() not in _ORDER_KEYWORDS:
+        raise ContractError("unsupported_order", str(order))
+    if isinstance(doc, dict) and "inputDigest" in doc and set(doc) <= {"schema", "items", "inputDigest"}:
+        validated = validate_product_document({"schema": doc.get("schema"), "items": doc.get("items")})
+        if not isinstance(doc["inputDigest"], str) or doc["inputDigest"] != validated["inputDigest"]:
+            raise ContractError("digest_mismatch", "inputDigest", status="MISMATCH")
+    else:
+        validated = validate_product_document(doc)
+    checked_reqs = [_validate_predicate(req) for req in (requirements or [])]
+    checked_preds = [_validate_predicate(pred) for pred in (predicates or [])]
     items = validated["items"]
-    for req in requirements or []:
+    for req in checked_reqs:
         for item in items:
             if not _matches_predicate(item, req):
                 raise ContractError(
                     "policy_requirement_failed", f"{item['sku']}/{req['field']}", status="MISMATCH"
                 )
-    matched = [
-        item for item in items if all(_matches_predicate(item, pred) for pred in (predicates or []))
-    ]
+    matched = [item for item in items if all(_matches_predicate(item, p) for p in checked_preds)]
     matched.sort(key=lambda row: row["sku"], reverse=(order.upper() == "DESC"))
     total_qty = sum(item["quantity"] for item in matched)
     total_grosze = sum(item["quantity"] * item["unitPriceGrosze"] for item in matched)
     result_core = {
-        "schema": RESULT_CONTRACT_SCHEMA,
-        "unit": "grosze",
-        "currency": "PLN",
-        "itemCount": len(matched),
-        "totalQuantity": total_qty,
-        "totalGrosze": total_grosze,
-        "matchedSkus": [item["sku"] for item in matched],
-        "items": matched,
-        "executionAuthority": False,
+        "schema": RESULT_CONTRACT_SCHEMA, "unit": "grosze", "currency": "PLN",
+        "itemCount": len(matched), "totalQuantity": total_qty, "totalGrosze": total_grosze,
+        "matchedSkus": [item["sku"] for item in matched], "items": matched, "executionAuthority": False,
     }
     return {**result_core, "outputDigest": payload_digest(result_core)}
 
@@ -471,12 +474,7 @@ def evaluate_oql(doc: dict[str, Any], query: str) -> dict[str, Any]:
 def evaluate_policy_dsl(doc: dict[str, Any], policy_text: str) -> dict[str, Any]:
     """Evaluate a restricted read-only Policy DSL document against a validated product document."""
     parsed = parse_policy_dsl(policy_text)
-    return evaluate_products(
-        doc,
-        predicates=parsed["predicates"],
-        requirements=parsed["requirements"],
-        order=parsed["order"],
-    )
+    return evaluate_products(doc, predicates=parsed["predicates"], requirements=parsed["requirements"], order=parsed["order"])
 
 
 def inspect_markdown_document(markdown_text: str) -> dict[str, Any]:

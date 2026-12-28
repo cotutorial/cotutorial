@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-275",
+  "summary": "Reconcile B2 differential parity, strict integer grammar, duplicate keys, digest binding and BigInt Node evaluator",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-275/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/multi_dsl_contract.py",
+    "tests/test_cotutorial_closure_b2_b4.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
