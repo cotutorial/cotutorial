@@ -147,6 +147,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", "-v", action="store_true", help="Show 3-fact version and native .so verification")
     sub = parser.add_subparsers(dest="command")
+    from cotutorial.google_pay_scan import register as register_google_scan
+    register_google_scan(sub.add_parser("google-scan", help="Read Google transactions on Twinerd"))
 
     p_login = sub.add_parser("login", help="Sign in via PersonAuth RFC 8628 Device Grant")
     p_login.add_argument("--issuer", default=DEFAULT_ISSUER)
@@ -1006,6 +1008,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if not args.command:
         parser.print_help()
         return 0
+
+    if args.command == "google-scan":
+        from cotutorial.google_pay_scan import run
+        return run(args)
 
     if args.command == "login":
         flow = start_device_flow(issuer=args.issuer, client_id=args.client_id)
