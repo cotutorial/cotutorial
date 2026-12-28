@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -78,16 +79,27 @@ def _receipt(expected, receipt, issues):
     return by_id, overall, "MATCH"
 
 
+def _load_json(text: str) -> Any:
+    """Decode JSON numbers with exact Decimal precision for floats/exponents."""
+    return json.loads(text, parse_float=Decimal)
+
+
 def _comparison_value(value: Any) -> Any:
     """JSON Schema Core 4.2.2 equality on decoded results, never on signed bytes."""
     if isinstance(value, dict):
         return {key: _comparison_value(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_comparison_value(item) for item in value]
-    if type(value) in (int, float):
-        if isinstance(value, float) and not math.isfinite(value):
+    if type(value) is Decimal:
+        if not value.is_finite():
             raise ValueError("non-finite JSON number")
         return ("number", value)
+    if type(value) is int:
+        return ("number", Decimal(value))
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError("non-finite JSON number")
+        return ("number", Decimal(str(value)))
     # In Python bool is an int subclass and True == 1. JSON has distinct types.
     if value is None or type(value) in (str, bool):
         return (type(value), value)
@@ -211,10 +223,21 @@ def compare_run_evidence(expected: dict, records: Iterable[dict], receipt: dict 
 def _read_events(path: Path, reader: str):
     if reader == "uribus":
         from uribus.records import read_jsonl
-        return read_jsonl(path, strict=True)
+        records = read_jsonl(path, strict=True)
+        with path.open(encoding="utf-8") as stream:
+            raw_rows = [_load_json(line) for line in stream if line.strip()]
+        if len(raw_rows) == len(records):
+            for record, raw in zip(records, raw_rows):
+                raw_meta = raw.get("metadata") if isinstance(raw, dict) else None
+                rec_meta = record.get("metadata") if isinstance(record, dict) else None
+                if isinstance(raw_meta, dict) and "result" in raw_meta and isinstance(rec_meta, dict):
+                    merged = dict(rec_meta)
+                    merged["result"] = raw_meta["result"]
+                    record["metadata"] = merged
+        return records
     # Dependency-free path for local fixtures. Never glob, query or normalize.
     with path.open(encoding="utf-8") as stream:
-        return [json.loads(line) for line in stream if line.strip()]
+        return [_load_json(line) for line in stream if line.strip()]
 
 
 def main(argv=None):
@@ -234,7 +257,7 @@ def main(argv=None):
             report = registry_freshness(load_repo_registry(args.snapshot, refresh=False), now=args.at)
             ok = report["freshness"] == "FRESH" and report["publication"] == "VALID"
         else:
-            expected = json.loads(args.expected.read_text(encoding="utf-8"))
+            expected = _load_json(args.expected.read_text(encoding="utf-8"))
             receipt = json.loads(args.receipt.read_text(encoding="utf-8")) if args.receipt else None
             report = compare_run_evidence(expected, _read_events(args.events, args.reader), receipt)
             ok = report["verdict"] == "MATCH"

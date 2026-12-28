@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-268",
+  "summary": "Use exact Decimal parsing for JSON Schema numeric equality in evidence comparator",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-268/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/evidence.py",
+    "tests/test_evidence_acceptance.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
