@@ -28,6 +28,14 @@ def _canonical(payload: Dict[str, Any]) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+def receipt_digest(doc: Dict[str, Any]) -> str:
+    """Hash the unsigned receipt body without consulting identity or session state."""
+    body = {key: value for key, value in doc.items() if key != "digest"}
+    if "signature" in body:
+        body["signature"] = None
+    return "sha256:" + hashlib.sha256(_canonical(body)).hexdigest()
+
+
 def _personauth_session() -> Optional[Dict[str, Any]]:
     """Return stored PersonAuth credentials without contacting the issuer.
 
@@ -121,7 +129,7 @@ def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -
     }
     # The digest covers the receipt body with ``signature`` still null, so the unsigned
     # body is what a verifier hashes; the signature then authenticates that digest.
-    receipt["digest"] = "sha256:" + hashlib.sha256(_canonical(receipt)).hexdigest()
+    receipt["digest"] = receipt_digest(receipt)
     if session:
         receipt["signature"] = {
             "alg": SIGNATURE_ALG,
@@ -166,13 +174,8 @@ def verify_run_receipt(path: str | Path) -> Dict[str, Any]:
         report["ok"] = False
         return report
 
-    body = {key: value for key, value in doc.items() if key != "digest"}
-    # The digest covers the unsigned body: the emitter blanks ``signature`` before hashing
-    # and the signature then authenticates that digest, so old unsigned receipts still match.
-    if "signature" in body:
-        body["signature"] = None
     declared = str(doc.get("digest") or "")
-    recomputed = "sha256:" + hashlib.sha256(_canonical(body)).hexdigest()
+    recomputed = receipt_digest(doc)
     report["declaredDigest"] = declared
     report["recomputedDigest"] = recomputed
     report["digestMatches"] = declared == recomputed
