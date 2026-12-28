@@ -54,7 +54,9 @@ are flagged and retained for review across sources.
 
 ## Verification
 
-The optional test COTUTORIAL_TEST_GOOGLE_TWINERD=1 runs Chrome on the default
+The pytest suite exercises all five views with synthetic page responses.
+Run `PYTHONPATH=src python tests/test_google_pay_scan.py` for the additional
+browser integration check. It runs Chrome on the default
 Twinerd target in an isolated test profile with locally intercepted test pages.
 It exercises all five views, including a second overlapping page of payments.
 A live signed-in Google account is outside the automated test scope.

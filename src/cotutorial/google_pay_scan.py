@@ -25,7 +25,9 @@ from .google_pay_rows import FIELDS, digest, parse_row, reconcile
 
 def register(parser):
     parser.add_argument("--vm", default="default", help="Attached local Twinerd target")
-    parser.add_argument("--year", type=int, default=date.today().year)
+    parser.add_argument(
+        "--year", type=int, help="Calendar year (defaults to current year)"
+    )
     parser.add_argument("--source", choices=["all", *dom.URLS], default="all")
     parser.add_argument("--max-pages", type=int, default=120)
     mode = parser.add_mutually_exclusive_group()
@@ -199,6 +201,8 @@ def scan(ctx, root, args, account):
 
 
 def run(args):
+    if args.year is None:
+        args.year = date.today().year
     try:
         if not 2000 <= args.year <= 2099 or not 1 <= args.max_pages <= 1000:
             raise tw.StopScan("invalid_range")
