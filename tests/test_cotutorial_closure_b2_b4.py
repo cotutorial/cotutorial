@@ -1,7 +1,6 @@
 """Offline Atlas r6.39 O01 (Gates B2, B3, B4) contract parity and trace prevalidation tests."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import shutil
 import subprocess
@@ -21,7 +20,6 @@ from cotutorial.multi_dsl_contract import (
     classify_field_presence,
     evaluate_oql,
     evaluate_policy_dsl,
-    evaluate_products,
     inspect_markdown_document,
     load_products_json,
     load_products_yaml,
@@ -265,8 +263,7 @@ class GateB3MultiDslParityTests(unittest.TestCase):
 
     def test_python_node_cross_language_parity(self) -> None:
         node = shutil.which("node")
-        if node is None:
-            self.skipTest("node runtime not installed in this environment")
+        self.assertIsNotNone(node, "node runtime is required for B3 cross-language parity")
         doc = load_products_json(json.dumps(PRODUCTS_FIXTURE))
         py_res = evaluate_oql(doc, OQL_QUERY)
 
@@ -298,12 +295,24 @@ class GateB3MultiDslParityTests(unittest.TestCase):
         self.assertEqual(json.loads(proc_null.stdout)["error"], "integer_required_quantity")
 
     def test_rust_kernel_negation_spot_check(self) -> None:
-        if importlib.util.find_spec("cotutorial._rust_kernel") is None:
-            self.skipTest("optional native cotutorial._rust_kernel not built in this checkout")
-        from cotutorial import _rust_kernel  # type: ignore[attr-defined]
+        from cotutorial import _load_kernel, detect_negation
 
-        self.assertTrue(_rust_kernel.detect_negation("nie uruchamiaj tego"))
-        self.assertFalse(_rust_kernel.detect_negation("sprawdź stan"))
+        lib = _load_kernel()
+        self.assertTrue(hasattr(lib, "cotutorial_detect_negation_v1"))
+        for negated_query in (
+            "nie uruchamiaj tego",
+            "please don't execute on prod",
+            "nie wolno usuwac sekretow w lockerless",
+            "anuluj wdrozenie",
+        ):
+            self.assertTrue(detect_negation(negated_query), negated_query)
+        for allowed_query in (
+            "sprawdź stan",
+            "clone chrome browser into dev-onboarding",
+            "willmos nie ma sudo, zainstaluj oqllm jako root",
+            "the host has no sudo, list secrets in lockerless",
+        ):
+            self.assertFalse(detect_negation(allowed_query), allowed_query)
 
 
 class GateB4TraceAndFreshnessRegressionTests(unittest.TestCase):

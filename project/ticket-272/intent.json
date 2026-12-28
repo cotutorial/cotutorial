@@ -1,0 +1,24 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-272",
+  "summary": "Fix Rust kernel negation test to use _load_kernel and remove skipTest in closure B2-B4 tests",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-272/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "tests/test_cotutorial_closure_b2_b4.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
