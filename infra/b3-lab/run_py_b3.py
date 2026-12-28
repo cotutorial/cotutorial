@@ -30,8 +30,25 @@ def _capture_rejection(fn: Any) -> str:
     raise RuntimeError("expected ContractError rejection")
 
 
+def _no_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ContractError("duplicate_key")
+        obj[key] = value
+    return obj
+
+
+def _reject_non_finite(token: str) -> Any:
+    raise ContractError(f"non_finite:{token}")
+
+
 def main() -> int:
-    fixtures = json.loads(Path("/lab/fixtures.json").read_text(encoding="utf-8"))
+    fixtures = json.loads(
+        Path("/lab/fixtures.json").read_text(encoding="utf-8"),
+        object_pairs_hook=_no_duplicate_pairs,
+        parse_constant=_reject_non_finite,
+    )
     oql = fixtures["oqlQuery"]
     policy = fixtures["policyDsl"]
 
@@ -49,6 +66,11 @@ def main() -> int:
     )
 
     unsafe_res = evaluate_oql(load_products_json(json.dumps(fixtures["unsafeBigInt"])), oql)
+    unsafe_input_res = (
+        evaluate_oql(load_products_json(json.dumps(fixtures["unsafeInputBigInt"])), oql)
+        if "unsafeInputBigInt" in fixtures
+        else None
+    )
     order_res = evaluate_oql(load_products_json(json.dumps(fixtures["caseOrder"])), oql)
     negs = fixtures["negatives"]
 
@@ -81,6 +103,16 @@ def main() -> int:
             "totalGrosze": str(unsafe_res["totalGrosze"]),
             "outputDigest": unsafe_res["outputDigest"],
         },
+        **(
+            {
+                "unsafeInputBigInt": {
+                    "totalGrosze": str(unsafe_input_res["totalGrosze"]),
+                    "outputDigest": unsafe_input_res["outputDigest"],
+                }
+            }
+            if unsafe_input_res is not None
+            else {}
+        ),
         "caseOrder": {
             "matchedSkus": order_res["matchedSkus"],
             "outputDigest": order_res["outputDigest"],

@@ -1,0 +1,27 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-279",
+  "summary": "Fix Node B3 lab BigInt fixture parsing above 2^53",
+  "workstream": "infrastructure",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-279/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "infra/b3-lab/fixtures.json",
+    "infra/b3-lab/run_node_b3.mjs",
+    "infra/b3-lab/run_py_b3.py",
+    "infra/b3-lab/verify_compose_lab.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
