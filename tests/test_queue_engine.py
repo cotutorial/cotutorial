@@ -735,3 +735,22 @@ def test_failed_shell_task_records_the_cause_and_not_the_start_of_the_traceback(
     assert result.status == "retry"
     assert result.error is not None and result.error.endswith(cause)
     assert len(result.error) <= 500
+
+
+def test_probe_without_a_check_waits_for_a_person_and_noop_is_done(tmp_path: Path) -> None:
+    store = QueueStore(tmp_path / "queues.sqlite3")
+    probe, _ = store.enqueue("live:autonomy", title="Profile missing", kind="probe", dedupe_key="gap-1")
+    noop, _ = store.enqueue("live:autonomy", title="Ping", kind="noop")
+
+    result = ContinuousQueueRunner(store).drain()
+
+    assert result["counters"]["done"] == 1
+    assert result["counters"]["awaiting_human"] == 1
+    tasks = {task.task_id: task for task in store.list_tasks(queue_name="live:autonomy")}
+    assert tasks[noop.task_id].status == "done"
+    assert tasks[probe.task_id].status == "awaiting_human"
+    assert tasks[probe.task_id].receipt["checked"] is False
+    assert "no check" in tasks[probe.task_id].last_error
+    # The same observation must not start a second task while the first one waits.
+    again, created = store.enqueue("live:autonomy", title="Profile missing", kind="probe", dedupe_key="gap-1")
+    assert (again.task_id, created) == (probe.task_id, False)
