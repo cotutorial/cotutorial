@@ -1461,3 +1461,94 @@ def test_render_partitioned_repo_registry_markdown_rejects_invalid_schema():
 
     with pytest.raises(ValueError, match="invalid partitioned repo registry schema"):
         render_partitioned_repo_registry_markdown({"schema": "wrong"})
+
+
+def test_discovers_src_dockuri_v1_manifest_and_preserves_hold(tmp_path):
+    root = tmp_path / "workspace"
+    rel = "semcod/src-only-pkg"
+    _repo(root, rel, revision="a" * 40, pyproject=True)
+    uri = "proc://semcod-src-only-pkg/status/v1"
+    _write_dockuri_v1(
+        root / rel / "src" / "dockuri.json",
+        app="src-only-pkg",
+        operations=[
+            {
+                "id": "src_pkg_status",
+                "uri": uri,
+                "desc": "Read-only status from src/dockuri.json.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            }
+        ],
+    )
+    registry = build_repo_registry([root], now="2026-12-29T18:05:00Z", ttl_seconds=60, include_dockuri_v1=True)
+    ops = registry["apiFitCatalog"]["operations"]
+    assert [op["uri"] for op in ops] == [uri]
+    assert ops[0]["owner"] == rel
+
+    bundle = build_partitioned_repo_registries(
+        [root], now="2026-12-29T18:05:00Z", ttl_seconds=60, include_dockuri_v1=True, max_operations_per_partition=MAX_OPERATIONS
+    )
+    assert bundle["totalOperations"] == 1
+    assert bundle["duplicateUriCount"] == 0
+    assert bundle["productionGate"] == "HOLD"
+
+
+def test_src_dockuri_v1_deduplicates_with_operations_manifest(tmp_path):
+    root = tmp_path / "workspace"
+    rel = "wellmanifest/dual-pkg"
+    _repo(root, rel, revision="b" * 40, pyproject=True)
+    shared_uri = "proc://wellmanifest-dual-pkg/shared/v1"
+    src_only_uri = "proc://wellmanifest-dual-pkg/src-only/v1"
+    _write_dockuri_v1(
+        root / rel / "operations" / "dockuri.json",
+        app="dual-pkg",
+        operations=[{"id": "shared", "uri": shared_uri, "desc": "Shared.", "effects": ["read"], "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}}],
+    )
+    _write_dockuri_v1(
+        root / rel / "src" / "dockuri.json",
+        app="dual-pkg",
+        operations=[
+            {"id": "shared_dup", "uri": shared_uri, "desc": "Dup.", "effects": ["read"], "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}},
+            {"id": "src_only", "uri": src_only_uri, "desc": "Unique.", "effects": ["read"], "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}},
+        ],
+    )
+    registry = build_repo_registry([root], now="2026-12-29T18:05:00Z", ttl_seconds=60, include_dockuri_v1=True)
+    uris = [op["uri"] for op in registry["apiFitCatalog"]["operations"]]
+    assert sorted(uris) == sorted([shared_uri, src_only_uri])
+
+
+def test_src_dockuri_v1_rejects_authority_grant_and_symlink(tmp_path):
+    root = tmp_path / "workspace"
+    bad_rel = "semcod/bad-grant"
+    _repo(root, bad_rel, revision="c" * 40, pyproject=True)
+    bad_path = root / bad_rel / "src" / "dockuri.json"
+    bad_path.parent.mkdir(parents=True, exist_ok=True)
+    bad_path.write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.dockuri/manifest/v1",
+                "app": "bad-grant",
+                "authority": "catalog_only_no_execution_grant",
+                "grants_execution_authority": True,
+                "operations": [{"id": "bad", "uri": "proc://semcod-bad/op/v1", "desc": "Bad.", "effects": ["read"]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sym_rel = "semcod/sym-src"
+    _repo(root, sym_rel, revision="d" * 40, pyproject=True)
+    target = tmp_path / "outside.json"
+    _write_dockuri_v1(
+        target,
+        app="sym-src",
+        operations=[{"id": "sym", "uri": "proc://semcod-sym/op/v1", "desc": "Sym.", "effects": ["read"], "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}}],
+    )
+    sym_dir = root / sym_rel / "src"
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    (sym_dir / "dockuri.json").symlink_to(target)
+
+    registry = build_repo_registry([root], now="2026-12-29T18:05:00Z", ttl_seconds=60, include_dockuri_v1=True)
+    assert registry["apiFitCatalog"]["operations"] == []

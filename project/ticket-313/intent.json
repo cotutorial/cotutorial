@@ -1,0 +1,75 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-313",
+  "summary": "Discover src/dockuri.json v1 manifests in repo registry",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-313/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "1250b4825526fc161eb7c1cf1776a49cac00532e",
+    "targetBranch": "main",
+    "outcome": "Add (\"src\", \"dockuri.json\") to _DOCKURI_V1_MANIFEST_PATHS in src/cotutorial/repo_registry.py to close GAP-COTUTORIAL-REPO-REGISTRY-SRC-DOCKURI-DISCOVERY (+54 unique URIs across 11 repos, 315->369) while preserving MAX_OPERATIONS=64, deduplication, symlink rejection, and HOLD.",
+    "nonGoals": [
+      "Raising or bypassing MAX_OPERATIONS=64",
+      "Adding runtime dependencies or changing execution authority"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Reuse existing _discover_dockuri_manifest_v1_operations() URI deduplication, symlink check, schema/authority/read-only enforcement by appending (\"src\", \"dockuri.json\") to _DOCKURI_V1_MANIFEST_PATHS.",
+      "components": [
+        {
+          "name": "repo-registry-dockuri-discovery",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "ruff check src/cotutorial/repo_registry.py tests/test_repo_registry.py",
+          "PYTHONDONTWRITEBYTECODE=1 pytest --noconftest -q -o addopts=\"\" -p no:wellmanifest_governance tests/test_repo_registry.py"
+        ],
+        "evidence": "project/ticket-313/README.md"
+      }
+    ]
+  }
+}
