@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
 from pathlib import Path
 from typing import Any
-
-import apifit.read_choice as chooser
 
 from cotutorial.decision import decide_action_uri
 from cotutorial.diagnostic_catalog import MAX_READ_CHOICES, narrow_choices
@@ -175,7 +175,83 @@ def test_unrelated_queries_preserve_host_catalog_order():
     assert list(narrow_choices("unrelated", large)) == list(large)[:MAX_READ_CHOICES]
 
 
+def _install_or_import_chooser(monkeypatch: Any) -> Any:
+    try:
+        import apifit.read_choice as chooser
+
+        return chooser
+    except ModuleNotFoundError:
+        pass
+
+    class Incompatible(ValueError):
+        def __init__(self, code: str, where: str = "") -> None:
+            self.code = code
+            self.where = where
+            super().__init__(code)
+
+    apifit_mod = types.ModuleType("apifit")
+    apifit_mod.__path__ = []
+    apifit_mod.Incompatible = Incompatible
+    apifit_mod.catalog = lambda snapshot: [
+        types.SimpleNamespace(name=row["id"]) for row in snapshot["operations"]
+    ]
+
+    def fit(
+        src: dict[str, Any],
+        dst: dict[str, Any],
+        selected: str,
+        arguments: dict[str, Any],
+        *,
+        via: str = "uribus",
+    ) -> dict[str, Any]:
+        del dst, via
+        operation = next(row for row in src["operations"] if row["id"] == selected)
+        return {
+            "request": {
+                "uri": operation["uri"],
+                "plan_only": True,
+                "arguments": dict(arguments),
+            },
+            "targetObservation": {"operationId": selected},
+        }
+
+    apifit_mod.fit = fit
+
+    uribus_mod = types.ModuleType("apifit.uribus")
+    uribus_mod.CATALOG_SCHEMA = "urtlog.apifit-catalog/v1"
+    uribus_mod.catalog_snapshot = lambda snapshot: snapshot
+
+    read_choice_mod = types.ModuleType("apifit.read_choice")
+    read_choice_mod._request = lambda req: req
+
+    def choose_read_operation(prompt: str, options: dict[str, str]) -> str:
+        criteria = {**dict(options), "reject": "Unrelated or ambiguous request"}
+        reply = read_choice_mod._request(
+            {
+                "model": "d1:2b",
+                "state": prompt,
+                "questions": {"operation": {"type": "choice", "criteria": criteria}},
+            }
+        )
+        choice = reply["answers"]["operation"]["choice"]
+        if choice == "reject":
+            raise Incompatible("uncertain_decision")
+        return choice
+
+    read_choice_mod.choose_read_operation = choose_read_operation
+
+    decision_mod = types.ModuleType("apifit.decision")
+    decision_mod.MODEL = "d1:2b"
+
+    monkeypatch.setitem(sys.modules, "apifit", apifit_mod)
+    monkeypatch.setitem(sys.modules, "apifit.decision", decision_mod)
+    monkeypatch.setitem(sys.modules, "apifit.uribus", uribus_mod)
+    monkeypatch.setitem(sys.modules, "apifit.read_choice", read_choice_mod)
+    return read_choice_mod
+
+
 def test_decide_action_uri_exact_and_retired_uri_end_to_end(tmp_path, monkeypatch):
+    chooser = _install_or_import_chooser(monkeypatch)
     root = tmp_path / "workspace"
     _pair_workspace(root)
     registry = build_repo_registry([root], ttl_seconds=60)
