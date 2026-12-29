@@ -73,6 +73,10 @@ _RFC3339_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$",
     re.ASCII,
 )
+_SHA256_HEX_RE = re.compile(r"^(?:sha256:)?([0-9a-f]{64})$", re.ASCII)
+_BOUND_TASK_AUDIT_STATUSES = frozenset(
+    {"VALID_JSON_BOUND", "VERIFIED", "UNVERSIONED_OR_INCOMPLETE_EVIDENCE"}
+)
 
 
 def _non_authority_footer() -> dict[str, Any]:
@@ -1044,6 +1048,56 @@ def _normalize_version(value: Any) -> str | None:
     return None
 
 
+def _normalize_sha256_hex(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _SHA256_HEX_RE.fullmatch(value.strip())
+    if not match:
+        return None
+    return match.group(1)
+
+
+def _is_valid_positive_version(value: Any) -> bool:
+    if type(value) is int:
+        return value >= 1
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned or cleaned == "0":
+            return False
+        if cleaned.startswith("-") and cleaned[1:].isdigit():
+            return False
+        if cleaned.isdigit() and int(cleaned) < 1:
+            return False
+        return True
+    return False
+
+
+def _extract_task_audits_for_join(
+    source: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
+) -> tuple[bool, list[Mapping[str, Any]]]:
+    if not isinstance(source, Mapping):
+        return False, []
+    candidates: list[Mapping[str, Any]] = [source]
+    nested = source.get("consolidated_result")
+    if isinstance(nested, Mapping) and not any(
+        isinstance(source.get(key), Sequence) and not isinstance(source.get(key), (str, bytes))
+        for key in ("rows", "files", "audits", "evaluations")
+    ):
+        candidates.append(nested)
+    for container in candidates:
+        evals = container.get("evaluations")
+        raw_task_audits = container.get("task_audits")
+        if (
+            isinstance(evals, Sequence)
+            and not isinstance(evals, (str, bytes))
+            and len(evals) > 0
+            and isinstance(raw_task_audits, Sequence)
+            and not isinstance(raw_task_audits, (str, bytes))
+        ):
+            return True, [row for row in raw_task_audits if isinstance(row, Mapping)]
+    return False, []
+
+
 def _collect_gap_codes(row: Mapping[str, Any]) -> list[str]:
     codes: list[str] = []
     single = _clean_str(row.get("gap_code") or row.get("code")).upper()
@@ -1109,15 +1163,42 @@ def project_bottleneck_records(
         urg_file_audits,
         ("rows", "files", "audits", "evaluations", "task_audits"),
     )
+    has_task_audits_join, task_audit_rows = _extract_task_audits_for_join(urg_file_audits)
     pf_rows, pf_as_of = _extract_rows_with_default_observed(planfile_tasks, ("tasks", "rows"))
     _scan_for_secrets(
         {
             "readback_receipts": rb_rows,
             "urg_criterion_gaps": gap_rows,
             "urg_file_audits": audit_rows,
+            "urg_task_audits": task_audit_rows,
             "planfile_tasks": pf_rows,
         }
     )
+
+    task_audit_by_ref: dict[str, Mapping[str, Any]] = {}
+    task_audit_sig_by_ref: dict[str, tuple[str, str, str]] = {}
+    conflicted_task_refs: set[str] = set()
+    if has_task_audits_join:
+        for ta in task_audit_rows:
+            ta_repo, ta_task_id = _split_task_ref(ta)
+            ta_ref = _clean_str(ta.get("task_ref") or ta.get("taskRef"))
+            if not ta_ref and ta_repo and ta_task_id:
+                ta_ref = f"{ta_repo}/{ta_task_id}"
+            if not ta_ref:
+                continue
+            ta_ev = _clean_str(ta.get("evidence_ref") or ta.get("evidenceRef"))
+            ta_raw_sha = _clean_str(ta.get("source_hash") or ta.get("sha256") or ta.get("file_sha256"))
+            ta_sig = (
+                ta_ev,
+                _normalize_sha256_hex(ta_raw_sha) or ta_raw_sha,
+                _clean_str(ta.get("file_status") or ta.get("status")).upper(),
+            )
+            if ta_ref in task_audit_sig_by_ref:
+                if task_audit_sig_by_ref[ta_ref] != ta_sig:
+                    conflicted_task_refs.add(ta_ref)
+            else:
+                task_audit_by_ref[ta_ref] = ta
+                task_audit_sig_by_ref[ta_ref] = ta_sig
 
     projected: list[dict[str, Any]] = []
 
@@ -1187,16 +1268,21 @@ def project_bottleneck_records(
         repo, task_id = _split_task_ref(row)
         gap_codes = _collect_gap_codes(row)
         audit_status = _clean_str(row.get("file_status") or row.get("status")).upper()
-        blockers = []
+        blockers: list[str] = []
+
+        def _add_audit_blocker(name: str) -> None:
+            if name not in blockers:
+                blockers.append(name)
+
         if audit_status in {"ABSENT", "MISSING_REF"}:
             stage = "UNKNOWN"
-            blockers.append("missing_evidence_ref")
+            _add_audit_blocker("missing_evidence_ref")
         elif audit_status == "HASH_MISMATCH":
             stage = "UNKNOWN"
-            blockers.append("hash_mismatch")
+            _add_audit_blocker("hash_mismatch")
         elif audit_status == "NON_JSON":
             stage = "UNKNOWN"
-            blockers.append("missing_data")
+            _add_audit_blocker("missing_data")
         elif audit_status in {"VERIFIED", "VALID_JSON_BOUND", "EVIDENCE_BOUND"}:
             # Verified/bound bytes alone bind evidence; they never grant independent acceptance.
             stage = "EVIDENCE_BOUND"
@@ -1204,7 +1290,83 @@ def project_bottleneck_records(
             stage = "UNKNOWN"
             blockers = _map_gap_codes_to_blockers(gap_codes)
             if not blockers:
-                blockers.append("missing_data")
+                _add_audit_blocker("missing_data")
+
+        row_ev_ref = _clean_str(row.get("evidence_ref") or row.get("evidenceRef"))
+        row_hash = _clean_str(row.get("source_hash") or row.get("sha256") or row.get("file_sha256"))
+        out_ev_ref: str | None = row_ev_ref or None
+        out_hash: str | None = row_hash or None
+
+        if stage == "EVIDENCE_BOUND":
+            ver_norm = _normalize_version(row.get("version"))
+            for alt_field in ("criterion_version", "expected_version"):
+                if alt_field in row and row.get(alt_field) is not None and ver_norm is not None:
+                    alt_norm = _normalize_version(row.get(alt_field))
+                    if alt_norm is not None and alt_norm != ver_norm:
+                        stage = "UNKNOWN"
+                        _add_audit_blocker("version_mismatch")
+
+            if has_task_audits_join:
+                row_task_ref = _clean_str(row.get("task_ref") or row.get("taskRef"))
+                if not row_task_ref and repo and task_id:
+                    row_task_ref = f"{repo}/{task_id}"
+                ta = task_audit_by_ref.get(row_task_ref) if row_task_ref else None
+                ta_ev_ref = (
+                    _clean_str(ta.get("evidence_ref") or ta.get("evidenceRef"))
+                    if ta is not None
+                    else ""
+                )
+                ta_hash = (
+                    _clean_str(ta.get("source_hash") or ta.get("sha256") or ta.get("file_sha256"))
+                    if ta is not None
+                    else ""
+                )
+                joined_ev_ref = row_ev_ref or ta_ev_ref
+                joined_hash = row_hash or ta_hash
+                out_ev_ref = joined_ev_ref or None
+                out_hash = joined_hash or None
+
+                if not _is_valid_positive_version(row.get("version")):
+                    stage = "UNKNOWN"
+                    _add_audit_blocker("version_mismatch")
+
+                if not row_task_ref:
+                    stage = "UNKNOWN"
+                    _add_audit_blocker("missing_evidence_ref")
+                elif row_task_ref in conflicted_task_refs:
+                    stage = "UNKNOWN"
+                    _add_audit_blocker("contract_conflict")
+                elif ta is None:
+                    stage = "UNKNOWN"
+                    _add_audit_blocker("missing_evidence_ref")
+                else:
+                    ta_status = _clean_str(ta.get("file_status") or ta.get("status")).upper()
+                    if ta_status not in _BOUND_TASK_AUDIT_STATUSES:
+                        stage = "UNKNOWN"
+                        _add_audit_blocker(
+                            "hash_mismatch" if ta_status == "HASH_MISMATCH" else "missing_evidence_ref"
+                        )
+
+                if row_ev_ref and ta_ev_ref and row_ev_ref != ta_ev_ref:
+                    stage = "UNKNOWN"
+                    _add_audit_blocker("contract_conflict")
+                elif not joined_ev_ref:
+                    stage = "UNKNOWN"
+                    _add_audit_blocker("missing_evidence_ref")
+
+                if row_hash and ta_hash:
+                    r_hex = _normalize_sha256_hex(row_hash)
+                    t_hex = _normalize_sha256_hex(ta_hash)
+                    if r_hex is None or t_hex is None or r_hex != t_hex:
+                        stage = "UNKNOWN"
+                        _add_audit_blocker("hash_mismatch")
+                elif _normalize_sha256_hex(joined_hash) is None:
+                    stage = "UNKNOWN"
+                    _add_audit_blocker("hash_mismatch")
+
+                if stage == "EVIDENCE_BOUND":
+                    out_hash = _normalize_sha256_hex(joined_hash)
+
         projected.append(
             {
                 "repo": repo,
@@ -1213,10 +1375,8 @@ def project_bottleneck_records(
                 "version": _normalize_version(row.get("version")),
                 "stage": stage,
                 "producer_actor": row.get("producer_actor") or row.get("actor"),
-                "evidence_ref": row.get("evidence_ref") or row.get("evidenceRef"),
-                "source_hash": (
-                    row.get("source_hash") or row.get("sha256") or row.get("file_sha256")
-                ),
+                "evidence_ref": out_ev_ref,
+                "source_hash": out_hash,
                 "observed_at": row.get("observed_at") or row.get("observedAt") or audit_as_of,
                 "blockers": blockers,
             }
