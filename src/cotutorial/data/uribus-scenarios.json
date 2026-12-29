@@ -2521,6 +2521,135 @@
           "description": "Missing binding or receipt = HOLD; no automatic import, no remote code execution, production HOLD."
         }
       ]
+    },
+    {
+      "id": "fabless-tender-design-draft",
+      "title": "Fabless Tender Design & Analysis (DRAFT) — synthetic read-only intake",
+      "summary": "Synthetic-only DRAFT scenario (submission_authority=false, execution_authority=false, production_gate=HOLD) for analyzing private RFQ or public SWZ/OPZ documents without executing macros, submitting bids, or contacting providers automatically.",
+      "tags": [
+        "fabless",
+        "tender",
+        "rfq",
+        "swz",
+        "draft",
+        "p04",
+        "read-only",
+        "synthetic"
+      ],
+      "steps": [
+        {
+          "id": "step-1-tender-intake",
+          "title": "Validate immutable tender intake document and reject active content",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Verify sourceRef, SHA-256, revision, publication/amendment/deadline dates, and reject macros or active payloads.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: tender_intake has no native registered proc:// URI yet; validate immutable document digest, dates, and reject active content"
+          },
+          "actions": [
+            {
+              "uri": "proc://cotutorial/catalog/federated"
+            }
+          ]
+        },
+        {
+          "id": "step-2-dsllm-requirements",
+          "title": "Extract typed mandatory requirements and preferences (DSLLM draft)",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-tender-intake"
+          ],
+          "description": "Separate mandatory hard gates from preferences with source_ref citations; keep ambiguous norms as UNKNOWN.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: dsllm_requirements has no native registered proc:// URI yet; extract typed requirements with source_ref and UNKNOWN markers"
+          }
+        },
+        {
+          "id": "step-3-geography-mode",
+          "title": "Resolve delivery location (TERYT/NUTS) and stage execution modes",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-dsllm-requirements"
+          ],
+          "description": "Keep delivery location independent from provider headquarters and allow remote/hybrid stages where permitted.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: geography_mode has no native registered proc:// URI yet; evaluate delivery location independently of headquarters"
+          }
+        },
+        {
+          "id": "step-4-policy-dsl-gates",
+          "title": "Evaluate inert Policy DSL mandatory gates vs preferences",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-geography-mode"
+          ],
+          "description": "Verify preferences never override failed mandatory requirements or missing certificates; missing evidence remains UNKNOWN.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: policy_dsl_gates has no native registered proc:// URI yet; enforce inert Policy DSL hard gates over preferences"
+          }
+        },
+        {
+          "id": "step-5-urifront-confirmation-form",
+          "title": "Project source-bound confirmation form draft (URIFront)",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-policy-dsl-gates"
+          ],
+          "description": "Bind confirmation form to exact document revision and SHA-256 so document updates invalidate stale forms.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: urifront_confirmation_form has no native registered proc:// URI yet; render revision-pinned confirmation form projection"
+          }
+        },
+        {
+          "id": "step-6-confidential-shortlist",
+          "title": "Build private candidate shortlist with isolated confidential bids",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-5-urifront-confirmation-form"
+          ],
+          "description": "Generate private shortlist without disclosing competitor bids or auto-contacting providers.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: confidential_shortlist has no native registered proc:// URI yet; isolate competitor bids inside private shortlist"
+          }
+        },
+        {
+          "id": "step-7-engagement-kpi-capture",
+          "title": "Record pseudonymous engagement KPI denominators and UNKNOWN states",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-6-confidential-shortlist"
+          ],
+          "description": "Track analysis time, unreferenced requirements, verified candidates, and completed deals with explicit UNKNOWN when evidence is absent.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: engagement_kpi_capture has no native registered proc:// URI yet; record neutral engagement KPIs without paid rank boosts"
+          }
+        },
+        {
+          "id": "step-8-human-owner-review",
+          "title": "Owner reviews tender analysis and shortlist draft",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "boundary_code": "fabless_tender_owner_review",
+          "depends_on": [
+            "step-7-engagement-kpi-capture"
+          ],
+          "description": "submission_authority=false, auto_contact_providers=false, production_gate=HOLD."
+        }
+      ]
     }
   ]
 }
