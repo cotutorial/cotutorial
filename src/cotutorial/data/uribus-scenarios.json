@@ -1897,6 +1897,135 @@
           ]
         }
       ]
+    },
+    {
+      "id": "planfile-reconcile",
+      "title": "Planfile Reconcile — read-only three-way comparison and return package",
+      "summary": "Read-only advisory three-way reconciliation workflow (execution_authority=false, auto_import=false, production_gate=HOLD) reusing the live CoTutorial Registry (proc://cotutorial/catalog/federated) and native Planfile TicketProposalV1.proposal_hash. Reports unregistered cross-repo bindings as explicit GAP entries without inventing URIs, mutating local tickets, or executing arbitrary commands.",
+      "tags": [
+        "planfile",
+        "reconcile",
+        "readback",
+        "registry",
+        "scope",
+        "report",
+        "read-only"
+      ],
+      "steps": [
+        {
+          "id": "step-1-resolve-registry",
+          "title": "Resolve live CoTutorial Registry and verify read-only operations",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Read the live CoTutorial federated catalog and repository descriptors to confirm which logical bindings already have registered read-only proc:// URIs and which must be reported as GAP entries without inventing identifiers.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "registry resolution requires checking the live CoTutorial catalog and target repository descriptors"
+          },
+          "actions": [
+            {
+              "uri": "proc://cotutorial/catalog/federated"
+            }
+          ]
+        },
+        {
+          "id": "step-2-read-scope-and-revision",
+          "title": "Read authorized project scope and repository revision metadata",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-resolve-registry"
+          ],
+          "description": "Confirm the explicit authorized scope list, repository HEAD revisions, completeness flags, and canonical ticket identities without scanning unrelated directories or mutating state.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: read_project_scope_revision has no native registered proc:// URI yet; operator must supply explicit authorized scope and revision metadata"
+          }
+        },
+        {
+          "id": "step-3-read-ticket-proposals",
+          "title": "Read ticket proposal digests and native proposal_hash metadata",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-read-scope-and-revision"
+          ],
+          "description": "Compare incremental raw_sha256 file digests separately from native TicketProposalV1.proposal_hash semantic digests while checking schema version compatibility and dedupe_key uniqueness.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: read_ticket_proposals has no native registered proc:// URI yet; compare raw_sha256 and native TicketProposalV1.proposal_hash from explicit metadata"
+          }
+        },
+        {
+          "id": "step-4-compare-three-snapshots",
+          "title": "Compare BASE, LOCAL, and INCOMING snapshots read-only",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-read-ticket-proposals"
+          ],
+          "description": "Produce an advisory BASE-LOCAL-INCOMING reconciliation report classifying NO_CHANGE, REVIEW_NEW, REVIEW_UPDATE, KEEP_LOCAL, and HOLD without overwriting local adaptations, resetting active or DONE tickets, or auto-importing.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: compare_three_snapshots has no native registered proc:// URI yet; reuse native Planfile three-way comparison read-only"
+          }
+        },
+        {
+          "id": "step-5-collect-source-diffs",
+          "title": "Collect approved source diffs or emit metadata-only GAP",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-compare-three-snapshots"
+          ],
+          "description": "When raw digests differ, attach only explicitly reviewed, audience-approved non-secret fixture content with separate source and exported SHA-256 digests and unified diffs; otherwise emit metadata diff and SOURCE_CONTENT_NOT_SUPPLIED.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: source_diff has no native registered proc:// URI yet; attach only pre-approved non-secret content or emit SOURCE_CONTENT_NOT_SUPPLIED"
+          }
+        },
+        {
+          "id": "step-6-read-evidence-and-gaps",
+          "title": "Read scoped evidence index and unresolved GAP entries",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-compare-three-snapshots"
+          ],
+          "description": "Gather scoped references, hashes, and explicit coverage limits from the Planfile evidence journal, URG gaps, and URI Bus/URTLog receipts without closing criteria on report text alone.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: read_evidence_gaps has no native registered proc:// URI yet; collect Planfile evidence journal, URG gaps, and URI Bus receipts read-only"
+          }
+        },
+        {
+          "id": "step-7-build-and-verify-return-package",
+          "title": "Build and verify non-overwriting read-only return package",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-5-collect-source-diffs",
+            "step-6-read-evidence-and-gaps"
+          ],
+          "description": "Assemble manifest.json, decisions.jsonl, resume metadata, and approved diff artifacts into a new archive without overwriting prior packages; verify SHA-256 digests, audience visibility, no duplicates, and read-only posture.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: manifest_bundle and validate_return have no native registered proc:// URI yet; verify manifest SHA-256 hashes and no-overwrite semantics read-only"
+          }
+        },
+        {
+          "id": "step-8-human-reviews-return-package",
+          "title": "Owner reviews return package, GAP entries, and transfer boundary",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "boundary_code": "planfile_reconcile_return_review",
+          "depends_on": [
+            "step-7-build-and-verify-return-package"
+          ],
+          "description": "Review decisions.jsonl, manifest.json, unresolved GAP and UNKNOWN items, and audience visibility before approving any external transfer. This step grants no auto-import, no ticket mutation, and no execution authority."
+        }
+      ]
     }
   ]
 }
