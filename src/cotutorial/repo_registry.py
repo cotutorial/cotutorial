@@ -156,6 +156,23 @@ def _summarize_output_schemas(operations: Sequence[Mapping[str, Any]]) -> dict[s
     }
 
 
+def _collect_non_closed_operations(operations: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """Return sorted non-closed operation descriptors for operational audits."""
+    rows: list[dict[str, str]] = []
+    for operation in operations:
+        classification = _classify_output_schema(operation.get("outputSchema"))
+        if classification != "closed":
+            rows.append(
+                {
+                    "owner": str(operation.get("owner") or ""),
+                    "id": str(operation.get("id") or ""),
+                    "uri": str(operation.get("uri") or ""),
+                    "classification": classification,
+                }
+            )
+    return sorted(rows, key=lambda item: (item["owner"], item["uri"], item["id"]))
+
+
 def default_registry_path() -> Path:
     explicit = os.environ.get("COTUTORIAL_REPO_REGISTRY", "").strip()
     if explicit:
@@ -1068,6 +1085,7 @@ def build_partitioned_repo_registries(
 
     partitions: list[dict[str, Any]] = []
     union_uris: list[str] = []
+    all_non_closed: list[dict[str, str]] = []
     total_schema_counts = {
         "total": 0,
         "closed": 0,
@@ -1084,6 +1102,8 @@ def build_partitioned_repo_registries(
         )
         catalog = part_registry["apiFitCatalog"]
         part_schema_summary = _summarize_output_schemas(catalog["operations"])
+        part_non_closed = _collect_non_closed_operations(catalog["operations"])
+        all_non_closed.extend(part_non_closed)
         for key in total_schema_counts:
             total_schema_counts[key] += part_schema_summary[key]
         union_uris.extend(str(op.get("uri") or "") for op in catalog["operations"])
@@ -1097,9 +1117,16 @@ def build_partitioned_repo_registries(
                 "catalogDigest": catalog["catalogDigest"],
                 "revision": catalog["revision"],
                 "outputSchemaSummary": part_schema_summary,
+                "nonClosedOperations": part_non_closed,
                 "registry": part_registry,
             }
         )
+
+    non_closed_operations = sorted(
+        all_non_closed, key=lambda item: (item["owner"], item["uri"], item["id"])
+    )
+    if len(non_closed_operations) != total_schema_counts["total"] - total_schema_counts["closed"]:
+        raise ValueError("partitioned registry nonClosedOperations mismatch")
 
     schema_sum = (
         total_schema_counts["closed"]
@@ -1165,6 +1192,7 @@ def build_partitioned_repo_registries(
         "missingOperationCount": missing_operation_count,
         "unionUriDigest": union_uri_digest,
         "outputSchemaSummary": dict(total_schema_counts),
+        "nonClosedOperations": non_closed_operations,
         "partitionDigest": partition_digest,
         "executionAllowed": False,
         "authority": "advisory_only",
@@ -1301,6 +1329,8 @@ def write_partitioned_repo_registries(
         }
         if isinstance(part.get("outputSchemaSummary"), Mapping):
             part_ref["outputSchemaSummary"] = dict(part["outputSchemaSummary"])
+        if isinstance(part.get("nonClosedOperations"), list):
+            part_ref["nonClosedOperations"] = list(part["nonClosedOperations"])
         partition_refs.append(part_ref)
     index_payload = {k: v for k, v in bundle.items() if k != "partitions"}
     index_payload["partitions"] = partition_refs
@@ -1394,6 +1424,25 @@ def render_partitioned_repo_registry_markdown(bundle: Mapping[str, Any]) -> str:
             )
     else:
         lines.append("_none_")
+
+    non_closed = bundle.get("nonClosedOperations")
+    if isinstance(non_closed, list) and non_closed:
+        lines.extend(
+            [
+                "",
+                "## Non-Closed Output Schemas",
+                "",
+                "| Owner | Classification | URI |",
+                "|---|---|---|",
+            ]
+        )
+        for row in non_closed:
+            if not isinstance(row, Mapping):
+                continue
+            lines.append(
+                f"| `{_md_cell(row.get('owner'))}` | `{_md_cell(row.get('classification'))}`"
+                f" | `{_md_cell(row.get('uri'))}` |"
+            )
 
     return "\n".join(lines) + "\n"
 
