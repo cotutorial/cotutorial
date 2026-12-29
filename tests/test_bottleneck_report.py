@@ -514,3 +514,295 @@ def test_project_bottleneck_records_rejects_secrets():
         project_bottleneck_records(
             urg_criterion_gaps=[{"taskId": "gh" + "p_" + "B" * 24, "gap_code": "GAP-CRIT-MISSING-EVIDENCE-REF"}]
         )
+
+
+def test_lead_time_validity_and_waiting_summary_attribution():
+    no_lt_report = build_bottleneck_report(
+        [
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "u-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "TESTED",
+                "producer_actor": "agent:builder",
+                "observed_at": "2026-12-29T10:30:00Z",
+            },
+            {
+                "repo": "wellmanifest/report",
+                "task_id": "r-1",
+                "criterion_id": "AC-2",
+                "version": "1.0.0",
+                "stage": "UNKNOWN",
+                "producer_actor": "agent:doc",
+                "blockers": ["missing_evidence_ref"],
+                "observed_at": "2026-12-29T10:10:00Z",
+            },
+            {
+                "repo": "semcod/planfile",
+                "task_id": "pf-1",
+                "criterion_id": "AC-3",
+                "version": "1.0.0",
+                "stage": "UNKNOWN",
+                "producer_actor": "agent:pf",
+                "blockers": ["missing_text"],
+                "observed_at": "2026-12-29T10:20:00Z",
+            },
+            {
+                "repo": "wellmanifest/poa",
+                "task_id": "p-ok",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "ACCEPTED",
+                "producer_actor": "agent:builder",
+                "independent_verifier": "app/validator",
+                "evidence_ref": "receipt:poa:27",
+                "source_hash": "sha256:" + "5" * 64,
+            },
+        ],
+        **_base_kwargs(),
+    )
+    assert no_lt_report["metrics"]["lead_time_measurement_valid"] is False
+    assert no_lt_report["metrics"]["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
+    waiting = {(row["waiting_owner"], row["waiting_step"]): row for row in no_lt_report["waiting_summary"]}
+    assert ("UNASSIGNED_INDEPENDENT_VERIFIER", "independent_acceptance") in waiting
+    assert ("agent:doc", "evidence_binding") in waiting
+    assert ("agent:pf", "criterion_text_resolution") in waiting
+    assert all(row["waiting_owner"] != "app/validator" for row in no_lt_report["waiting_summary"])
+    assert sum(row["count"] for row in no_lt_report["waiting_summary"]) == 3
+
+    measured_report = build_bottleneck_report(
+        [
+            {
+                "repo": "wellmanifest/poa",
+                "task_id": "p-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "MERGED",
+                "producer_actor": "agent:builder",
+                "claimed_at": "2026-12-29T10:00:00Z",
+                "merged_at": "2026-12-29T10:30:00Z",
+            }
+        ],
+        **_base_kwargs(),
+    )
+    assert measured_report["metrics"]["lead_time_measurement_valid"] is True
+    assert measured_report["metrics"]["lead_time_status"] == "MEASURED"
+
+
+def test_compare_windows_cohort_summary_and_lead_time_status():
+    before = build_bottleneck_report(
+        [
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "u-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "CLAIMED",
+                "producer_actor": "agent:a",
+                "observed_at": "2026-12-29T10:00:00Z",
+            },
+            {
+                "repo": "wellmanifest/report",
+                "task_id": "r-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "TESTED",
+                "producer_actor": "agent:b",
+                "observed_at": "2026-12-29T10:05:00Z",
+            },
+        ],
+        **_base_kwargs(),
+    )
+    after = build_bottleneck_report(
+        [
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "u-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "MERGED",
+                "producer_actor": "agent:a",
+                "claimed_at": "2026-12-29T10:00:00Z",
+                "merged_at": "2026-12-29T10:20:00Z",
+            },
+            {
+                "repo": "wellmanifest/report",
+                "task_id": "r-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "ACCEPTED",
+                "producer_actor": "agent:b",
+                "independent_verifier": "app/validator",
+                "evidence_ref": "receipt:report:22",
+                "source_hash": "sha256:" + "8" * 64,
+                "claimed_at": "2026-12-29T10:05:00Z",
+                "merged_at": "2026-12-29T10:15:00Z",
+                "accepted_at": "2026-12-29T10:35:00Z",
+            },
+            {
+                "repo": "semcod/planfile",
+                "task_id": "pf-new",
+                "criterion_id": "AC-9",
+                "version": "1.0.0",
+                "stage": "CREATED",
+                "producer_actor": "agent:c",
+                "observed_at": "2026-12-29T10:40:00Z",
+            },
+        ],
+        **_base_kwargs(),
+    )
+    comp = compare_bottleneck_windows(before, after)
+    assert comp["status"] == "COMPARABLE"
+    assert comp["lead_time_measurement_valid"] is False
+    assert comp["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
+    cohort = comp["cohort_summary"]
+    assert cohort["before_count"] == 2
+    assert cohort["after_count"] == 3
+    assert cohort["matched_count"] == 2
+    assert cohort["added_count"] == 1
+    assert cohort["removed_count"] == 0
+    assert cohort["same_cohort"] is False
+    assert cohort["matched_cohort_deltas"] == {
+        "accepted_delta": 1,
+        "wip_delta": -1,
+        "stage_advancements": 2,
+        "stage_regressions": 0,
+    }
+    assert cohort["before_lead_time_valid_count"] == 0
+    assert cohort["after_lead_time_valid_count"] == 2
+
+    mismatch = compare_bottleneck_windows(
+        before,
+        build_bottleneck_report([], **_base_kwargs(scope_id="other-scope")),
+    )
+    assert mismatch["status"] == "SCOPE_MISMATCH"
+    assert mismatch["cohort_summary"] is None
+    assert mismatch["lead_time_measurement_valid"] is False
+    assert mismatch["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
+
+
+def test_cli_bottleneck_report_source_flags_and_snapshot_sources(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    snap = tmp_path / "snap_sources.json"
+    meta = _base_kwargs()
+    meta["sources"] = {
+        "planfile_tasks": [
+            {
+                "repository": "semcod/planfile",
+                "id": "pf-1",
+                "criterionId": "AC-1",
+                "version": "1.0.0",
+                "status": "DONE",
+                "actor": "agent:pf",
+            }
+        ]
+    }
+    snap.write_text(json.dumps(meta), encoding="utf-8")
+
+    receipts = tmp_path / "receipts.json"
+    receipts.write_text(
+        json.dumps(
+            {
+                "receipts": [
+                    {
+                        "repository": "wellmanifest/report",
+                        "taskId": "r-1",
+                        "criterionId": "AC-1",
+                        "version": "1.0.0",
+                        "status": "TESTED",
+                        "actor": "agent:r",
+                        "observedAt": "2026-12-29T10:15:00Z",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    gaps = tmp_path / "gaps.json"
+    gaps.write_text(
+        json.dumps(
+            {
+                "rows": [
+                    {
+                        "repository": "wellmanifest/urg",
+                        "taskId": "u-1",
+                        "criterionId": "AC-2",
+                        "version": "1.0.0",
+                        "gap_code": "GAP-CRIT-MISSING-EVIDENCE-REF",
+                        "actor": "agent:u",
+                        "observedAt": "2026-12-29T10:20:00Z",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    audits = tmp_path / "audits.json"
+    audits.write_text(
+        json.dumps(
+            [
+                {
+                    "repository": "wellmanifest/poa",
+                    "taskId": "p-1",
+                    "criterionId": "AC-1",
+                    "version": "1.0.0",
+                    "status": "VERIFIED",
+                    "actor": "agent:p",
+                    "evidenceRef": "file:poa.json",
+                    "sha256": "sha256:" + "3" * 64,
+                    "observedAt": "2026-12-29T10:25:00Z",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    rc = main(
+        [
+            "bottleneck-report",
+            "--input",
+            str(snap),
+            "--readback-receipts",
+            str(receipts),
+            "--urg-gaps",
+            str(gaps),
+            "--urg-audits",
+            str(audits),
+            "--json",
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["metrics"]["unique_items"] == 4
+    assert payload["metrics"]["accepted_count"] == 0
+    assert payload["metrics"]["lead_time_measurement_valid"] is False
+    assert payload["metrics"]["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
+    assert payload["waiting_summary"]
+
+    # Reject symlink source file and external source flags combined with --compare-after
+    link = tmp_path / "gaps_link.json"
+    link.symlink_to(gaps)
+    assert main(["bottleneck-report", "--input", str(snap), "--urg-gaps", str(link), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["detail"] == "snapshot_must_be_regular_file"
+
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap),
+                "--compare-after",
+                str(snap),
+                "--urg-gaps",
+                str(gaps),
+                "--json",
+            ]
+        )
+        == 2
+    )
+    assert (
+        json.loads(capsys.readouterr().out)["detail"]
+        == "source_flags_not_supported_with_compare_after"
+    )
