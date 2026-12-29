@@ -43,7 +43,7 @@ rust-manifest = "crates/cotutorial-kernel/Cargo.toml"
 rust-library = "cotutorial_kernel"
 artifact-package = "cotutorial"
 abi-version = 1
-resources = ["data/builtin-templates.json", "data/uribus-scenarios.json"]
+resources = ["data/builtin-templates.json", "data/uribus-scenarios.json", "data/api-registry.json"]
 
 [tool.wellmanifest]
 standard = "0.20.168"
