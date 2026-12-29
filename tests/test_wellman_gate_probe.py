@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cotutorial import runner
+from cotutorial import runner, wellman_gate_probe
 from cotutorial.models import Tutorial
 from cotutorial.wellman_gate_probe import (
     DISCRIMINATION_SCHEMA,
@@ -19,31 +19,42 @@ from cotutorial.wellman_gate_probe import (
     validate_git_fixture_root,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+
+def _setup_fixture_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    # Isolate _TMP_ROOT so tests remain deterministic even when CI clones below /tmp.
+    simulated_tmp = tmp_path / "simulated-tmp"
+    simulated_tmp.mkdir()
+    monkeypatch.setattr(wellman_gate_probe, "_TMP_ROOT", simulated_tmp.resolve())
+
+    valid_repo = tmp_path / "valid-repo"
+    (valid_repo / ".git").mkdir(parents=True)
+    non_git = tmp_path / "non-git-dir"
+    non_git.mkdir()
+    return simulated_tmp, valid_repo, non_git
 
 
-def test_validate_git_fixture_root_enforces_git_non_tmp_and_no_symlink(tmp_path):
+def test_validate_git_fixture_root_enforces_git_non_tmp_and_no_symlink(tmp_path, monkeypatch):
+    simulated_tmp, valid_repo, non_git = _setup_fixture_roots(tmp_path, monkeypatch)
+
+    inside_tmp = simulated_tmp / "inside-tmp"
+    (inside_tmp / ".git").mkdir(parents=True)
     with pytest.raises(ValueError, match="GOV-WORKTREE-ADMISSION-001"):
-        validate_git_fixture_root(tmp_path)
+        validate_git_fixture_root(inside_tmp)
 
     link = tmp_path / "repo-link"
-    link.symlink_to(REPO_ROOT)
+    link.symlink_to(valid_repo)
     with pytest.raises(ValueError, match="GOV-WORKTREE-ADMISSION-001"):
         validate_git_fixture_root(link)
 
-    non_git = REPO_ROOT / ".subactor" / "recovery" / "_non_git_fixture_check_297"
-    non_git.mkdir(parents=True, exist_ok=True)
-    try:
-        with pytest.raises(ValueError, match="GOV-WORKTREE-ADMISSION-005"):
-            validate_git_fixture_root(non_git)
-    finally:
-        non_git.rmdir()
+    with pytest.raises(ValueError, match="GOV-WORKTREE-ADMISSION-005"):
+        validate_git_fixture_root(non_git)
 
-    assert validate_git_fixture_root(REPO_ROOT) == REPO_ROOT.resolve()
+    assert validate_git_fixture_root(valid_repo) == valid_repo.resolve()
 
 
-def test_build_isolated_fleet_check_plan_is_read_only_and_valid(tmp_path):
-    plan = build_isolated_fleet_check_plan(REPO_ROOT)
+def test_build_isolated_fleet_check_plan_is_read_only_and_valid(tmp_path, monkeypatch):
+    _, valid_repo, _ = _setup_fixture_roots(tmp_path, monkeypatch)
+    plan = build_isolated_fleet_check_plan(valid_repo)
     assert plan["schema"] == TUTORIAL_SCHEMA
     assert len(plan["steps"]) == 2
     for step in plan["steps"]:
