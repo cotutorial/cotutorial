@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-288",
+  "summary": "Add Atlas r6.49/r6.50 read-only service-composition and uriexchange-bridge draft scenarios",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-288/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "tests/test_r650_draft_scenarios.py",
+    "tests/test_registry_metadata.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

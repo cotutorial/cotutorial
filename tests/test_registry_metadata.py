@@ -218,7 +218,7 @@ class Metadata(unittest.TestCase):
             for item in items:
                 for err in check.iter_errors(item):
                     failures.setdefault(item["id"], []).append(err.validator)
-        self.assertEqual(counts, {"builtin-templates": 13, "uribus-scenarios": 22})
+        self.assertEqual(counts, {"builtin-templates": 13, "uribus-scenarios": 24})
         self.assertEqual(failures, {})
 
         def _tutorial_with_action(action):
