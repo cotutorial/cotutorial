@@ -620,6 +620,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     register_wellman_gate_probe_parser(p_wgp)
 
+    from cotutorial.runtime_parity import register_runtime_parity_parser
+
+    p_rp = sub.add_parser(
+        "runtime-parity",
+        help="Compare CoTutorial source checkout against installed runtime read-only without mutating venv",
+    )
+    register_runtime_parity_parser(p_rp)
+
     p_receipt = sub.add_parser("receipt", help="Inspect a cotutorial.run-receipt/v1 evidence file")
     receipt_sub = p_receipt.add_subparsers(dest="receipt_command", required=True)
     p_receipt_verify = receipt_sub.add_parser(
@@ -2387,6 +2395,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         from cotutorial.wellman_gate_probe import handle_wellman_gate_probe
 
         return handle_wellman_gate_probe(args)
+
+    if args.command == "runtime-parity":
+        from cotutorial.runtime_parity import handle_runtime_parity
+
+        return handle_runtime_parity(args)
 
     if args.command == "from-oql":
         src_path = Path(args.oql_file)
