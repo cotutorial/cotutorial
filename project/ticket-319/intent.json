@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-319",
+  "summary": "Propagate command_timeout to shell read probes in runner and uribus_runtime",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-319/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/runner.py",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_probe_command_timeout.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

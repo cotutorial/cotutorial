@@ -372,7 +372,12 @@ def _timed_out_probe(command: str, timeout: int, exc: subprocess.TimeoutExpired)
     return result
 
 
-def _probe_shell(probe: Dict[str, Any], *, allow_shell: bool = False) -> Dict[str, Any]:
+def _probe_shell(
+    probe: Dict[str, Any],
+    *,
+    allow_shell: bool = False,
+    command_timeout: Optional[int] = None,
+) -> Dict[str, Any]:
     """Run one declared verification command and judge it against its EXPECT clauses.
 
     The command is split with `shlex` and never handed to a shell interpreter, and it runs
@@ -391,10 +396,8 @@ def _probe_shell(probe: Dict[str, Any], *, allow_shell: bool = False) -> Dict[st
     argv = shlex.split(command)
     if not argv:
         return {"status": "failed", "probe": "shell", "message": "shell probe command is empty after parsing"}
-    try:
-        timeout = int(probe.get("timeout") or 20)
-    except (TypeError, ValueError):
-        timeout = 20
+    default_timeout = _parse_command_timeout(command_timeout, default=20)
+    timeout = _parse_command_timeout(probe.get("timeout"), default=default_timeout)
     try:
         res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
@@ -495,7 +498,12 @@ def _probe_needs_probe(probe: Dict[str, Any]) -> Dict[str, Any]:
     return {"status": "failed", "needs_human": True, "probe": "needs_probe", "message": message}
 
 
-def execute_read_probe(probe: Optional[Dict[str, Any]], *, allow_shell: bool = False) -> Dict[str, Any]:
+def execute_read_probe(
+    probe: Optional[Dict[str, Any]],
+    *,
+    allow_shell: bool = False,
+    command_timeout: Optional[int] = None,
+) -> Dict[str, Any]:
     if not probe or not isinstance(probe, dict):
         # A read step that observes nothing must not report success. `unverified` is not one
         # of the statuses that count as completed, so the run stops claiming it is green and
@@ -505,7 +513,7 @@ def execute_read_probe(probe: Optional[Dict[str, Any]], *, allow_shell: bool = F
             "message": "No probe configured; this step is not verified.",
         }
     if str(probe.get("type") or "") == "shell":
-        return _probe_shell(probe, allow_shell=allow_shell)
+        return _probe_shell(probe, allow_shell=allow_shell, command_timeout=command_timeout)
     handlers = {
         "gh_org_installations": _probe_gh_org_installations,
         "lockerless_entry_exists": _probe_lockerless_entry,
@@ -1298,7 +1306,11 @@ def run_tutorial(
                 "status": "unverified",
                 "message": f"{len(checks)} browser check(s) did not run. Authorize the scoped browser with --yes.",
             }
-        result = execute_read_probe(probe, allow_shell=allow_shell_probes)
+        result = execute_read_probe(
+            probe,
+            allow_shell=allow_shell_probes,
+            command_timeout=command_timeout,
+        )
         if override is not None:
             result = dict(result, probe_source="override")
         if browser_result is not None:

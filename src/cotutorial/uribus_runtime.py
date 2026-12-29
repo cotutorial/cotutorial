@@ -1008,7 +1008,9 @@ def execute_tutorial_uribus(
                     final_msg = " | ".join(p for p in step_msg_parts if p) or "Actions evaluated."
                     step_results[sid] = {"status": step_status, "message": final_msg, "actions": action_outcomes}
             elif step.kind == "read":
-                probe_options = {"allow_shell": True} if allow_shell_probes else {}
+                probe_options: Dict[str, Any] = {"command_timeout": command_timeout}
+                if allow_shell_probes:
+                    probe_options["allow_shell"] = True
                 if dry_run:
                     probe_res = execute_read_probe(step.probe, **probe_options)
                 else:
