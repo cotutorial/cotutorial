@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-292",
+  "summary": "Add Atlas r6.55 read-only wellman-reactor-acceptance-gate-draft scenario",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-292/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "tests/test_r655_wellman_gate_scenario.py",
+    "tests/test_registry_metadata.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
