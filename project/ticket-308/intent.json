@@ -1,0 +1,92 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-308",
+  "summary": "Verify URG audit envelopes and evidence files in bottleneck CLI",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-308/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/urg_audit.py",
+    "tests/test_urg_audit_cli.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "3fa79da06cf4ccf7ac0cf8a78f16f49bef04f047",
+    "targetBranch": "main",
+    "outcome": "Preserve per-document URG file bindings in bottleneck-report for embedded and external audits in both windows. Validate full report digests and support explicit independent evidence checks.",
+    "nonGoals": [
+      "No publication, import, independent acceptance, or runtime authority from evidence.",
+      "Do not change the ticket-307 projection module or add dependencies."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep each native report together through validation, then pass verified criterion rows to the projector. Read only caller-selected evidence files and check their exact bytes against a separately supplied index.",
+      "components": [
+        {
+          "name": "bottleneck-report",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "src/cotutorial/urg_audit.py",
+            "tests/test_urg_audit_cli.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add optional evidence index and evidence file arguments for each comparison window."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket branch commit or close the pull request before merge."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_bottleneck_report.py tests/test_urg_audit_cli.py"
+        ],
+        "evidence": "project/ticket-308/README.md"
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_bottleneck_report.py tests/test_urg_audit_cli.py"
+        ],
+        "evidence": "project/ticket-308/README.md"
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_bottleneck_report.py tests/test_urg_audit_cli.py"
+        ],
+        "evidence": "project/ticket-308/README.md"
+      }
+    ]
+  }
+}

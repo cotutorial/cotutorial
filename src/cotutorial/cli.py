@@ -582,6 +582,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bn.add_argument("--after-urg-gaps", action="append", default=[], metavar="PATH", help="After-window URG criterion-gap audit JSON file (repeatable; requires --compare-after)")
     p_bn.add_argument("--after-urg-audits", action="append", default=[], metavar="PATH", help="After-window URG evidence-file audit JSON file (repeatable; requires --compare-after)")
     p_bn.add_argument("--after-planfile-tasks", action="append", default=[], metavar="PATH", help="After-window Planfile tasks JSON file (repeatable; requires --compare-after)")
+    for prefix in ("--urg-", "--after-urg-"):
+        p_bn.add_argument(prefix + "evidence-index", metavar="PATH",
+                          help="Trusted JSON index for full URG audits in this window. Requires matching evidence files.")
+        p_bn.add_argument(prefix + "evidence", action="append", default=[], metavar="PATH",
+                          help="Verify bound criteria against these local JSON files and the index (repeatable).")
     p_bn.add_argument("--jsonl", action="store_true", help="Emit deterministic JSONL (single snapshot only)")
     p_bn.add_argument("--markdown", action="store_true", help="Emit deterministic read-only Markdown")
     p_bn.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -2108,32 +2113,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         from cotutorial.bottleneck_report import (
             build_bottleneck_report,
             compare_bottleneck_windows,
-            project_bottleneck_records,
             render_bottleneck_jsonl,
             render_bottleneck_markdown,
         )
-
-        def _load_json_payload(raw_path: str, *, allow_list: bool = False) -> dict | list:
-            snap_path = Path(raw_path)
-            if snap_path.is_symlink() or not snap_path.is_file():
-                raise ValueError("snapshot_must_be_regular_file")
-            if snap_path.stat().st_size > 2_097_152:
-                raise ValueError("snapshot_exceeds_size_limit")
-
-            def _unique(pairs: list[tuple[str, object]]) -> dict:
-                out: dict = {}
-                for key, value in pairs:
-                    if key in out:
-                        raise ValueError(f"duplicate_json_key:{key}")
-                    out[key] = value
-                return out
-
-            data = json.loads(snap_path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-            if allow_list and isinstance(data, list):
-                return data
-            if not isinstance(data, dict):
-                raise ValueError("snapshot_must_be_object")
-            return data
+        from cotutorial.urg_audit import load_json_payload as _load_json_payload
+        from cotutorial.urg_audit import project_window_sources
 
         def _load_source_rows(paths: list[str], keys: tuple[str, ...]) -> list[dict]:
             rows: list[dict] = []
@@ -2179,7 +2163,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             _append_from_dict(nested, nested_obs)
             return rows
 
-        def _build_from_snapshot(data: dict, extra_sources: dict | None = None) -> dict:
+        def _build_from_snapshot(data: dict, extra_sources: dict | None, index_path, evidence_paths) -> dict:
             has_records = "records" in data and data["records"] is not None
             raw_sources = data.get("sources")
             if raw_sources is not None and not isinstance(raw_sources, dict):
@@ -2188,25 +2172,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if not has_records and raw_sources is None and not has_cli_sources:
                 raise ValueError("records_or_sources_required")
 
-            combined: list = list(data["records"]) if has_records else []
-            if raw_sources is not None:
-                combined.extend(
-                    project_bottleneck_records(
-                        readback_receipts=raw_sources.get("readback_receipts") or (),
-                        urg_criterion_gaps=raw_sources.get("urg_criterion_gaps") or (),
-                        urg_file_audits=raw_sources.get("urg_file_audits") or (),
-                        planfile_tasks=raw_sources.get("planfile_tasks") or (),
-                    )
-                )
-            if has_cli_sources and extra_sources is not None:
-                combined.extend(
-                    project_bottleneck_records(
-                        readback_receipts=extra_sources.get("readback_receipts") or (),
-                        urg_criterion_gaps=extra_sources.get("urg_criterion_gaps") or (),
-                        urg_file_audits=extra_sources.get("urg_file_audits") or (),
-                        planfile_tasks=extra_sources.get("planfile_tasks") or (),
-                    )
-                )
+            combined = project_window_sources(data, extra_sources, index_path, evidence_paths)
             return build_bottleneck_report(
                 combined,
                 scope_id=data["scope_id"],
@@ -2235,6 +2201,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     args.after_readback_receipts,
                     args.after_urg_gaps,
                     args.after_urg_audits,
+                    args.after_urg_evidence_index is not None,
+                    args.after_urg_evidence,
                     args.after_planfile_tasks,
                 )
             )
@@ -2255,10 +2223,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         gaps,
                         ("rows", "gaps", "evaluations"),
                     ),
-                    "urg_file_audits": _load_source_rows(
-                        audits,
-                        ("rows", "files", "audits", "evaluations", "task_audits"),
-                    ),
+                    "urg_file_audits": [_load_json_payload(path, allow_list=True) for path in audits],
                     "planfile_tasks": _load_source_rows(tasks, ("tasks", "rows")),
                 }
 
@@ -2284,11 +2249,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
             )
             if sum(bool(flag) for flag in (args.json, args.jsonl, args.markdown)) > 1:
                 raise ValueError("conflicting_output_format_flags")
-            before = _build_from_snapshot(_load_json_payload(args.input), extra_sources)
+            before = _build_from_snapshot(
+                _load_json_payload(args.input), extra_sources, args.urg_evidence_index, args.urg_evidence
+            )
             if args.compare_after:
                 if args.jsonl:
                     raise ValueError("jsonl_not_supported_with_compare_after")
-                after = _build_from_snapshot(_load_json_payload(args.compare_after), after_extra_sources)
+                after = _build_from_snapshot(
+                    _load_json_payload(args.compare_after), after_extra_sources,
+                    args.after_urg_evidence_index, args.after_urg_evidence,
+                )
                 comparison = compare_bottleneck_windows(before, after)
                 if args.markdown:
                     print(render_bottleneck_markdown(comparison), end="")
