@@ -2266,6 +2266,261 @@
           }
         }
       ]
+    },
+    {
+      "id": "service-composition-draft",
+      "title": "Fabless Service Composition & Time Ranges (DRAFT) — multi-stage synthetic planning",
+      "summary": "Synthetic-only DRAFT contract scenario (execution_authority=false, auto_booking=false, production_gate=HOLD) for multi-stage service composition using explicit half-open UTC [start,end) windows with IANA timezones, DST/holiday checks, OQL/Policy DSL read-only evaluation, and customer confirmation of exact revision.",
+      "tags": [
+        "fabless",
+        "service-composition",
+        "time-range",
+        "draft",
+        "p04",
+        "read-only",
+        "synthetic"
+      ],
+      "steps": [
+        {
+          "id": "step-1-discover-registry",
+          "title": "Discover authorized read-only service and provider Registry entries",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Discover read-only Registry entries for stage providers without creating bookings or authority.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: discover_registry has no native registered proc:// URI yet; discover authorized read-only provider and offer entries"
+          },
+          "actions": [
+            {
+              "uri": "proc://cotutorial/catalog/federated"
+            }
+          ]
+        },
+        {
+          "id": "step-2-offer-revisions",
+          "title": "Read current offer and availability revisions",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-discover-registry"
+          ],
+          "description": "Fetch offer_revision, availability_revision, capacity, TTL, and half-open UTC [start,end) windows with IANA timezone.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: offer_revisions has no native registered proc:// URI yet; obtain current offer/availability revisions and TTLs"
+          }
+        },
+        {
+          "id": "step-3-validate-dag",
+          "title": "Validate stage inputs, outputs, and DAG precedence",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-offer-revisions"
+          ],
+          "description": "Check acyclic stage dependencies, parallel waves, and partial-order external inputs.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: validate_dag has no native registered proc:// URI yet; validate stage input/output contracts and precedence"
+          }
+        },
+        {
+          "id": "step-4-oql-time-ranges",
+          "title": "Propose feasible time ranges and alternatives via supported OQL dialect",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-validate-dag"
+          ],
+          "description": "Evaluate feasible half-open slots, DST/holidays, and alternative candidate offers when conflicts occur.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: oql_time_ranges has no native registered proc:// URI yet; propose feasible time ranges and alternatives using supported OQL dialect"
+          }
+        },
+        {
+          "id": "step-5-policy-dsl-restrictions",
+          "title": "Evaluate Policy DSL restrictions and unknowns",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-oql-time-ranges"
+          ],
+          "description": "Run inert Policy DSL checks for mandatory handoffs, stale offers, capacity/cost limits, and customer approval requirements.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: policy_dsl_restrictions has no native registered proc:// URI yet; evaluate inert Policy DSL restrictions and UNKNOWNs"
+          }
+        },
+        {
+          "id": "step-6-urifront-projection",
+          "title": "Project quote, timeline, and exportable artifacts",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-5-policy-dsl-restrictions"
+          ],
+          "description": "Render versioned quote, timeline, and HTML/SVG/JSON projections without adding booking logic in the UI layer.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: urifront_projection has no native registered proc:// URI yet; render quote, timeline, and exportable HTML/SVG/JSON artifacts"
+          }
+        },
+        {
+          "id": "step-7-handoff-readback",
+          "title": "Verify upstream handoff evidence and readback digests",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-6-urifront-projection"
+          ],
+          "description": "Confirm SHA-256 handoff evidence exists before advancing downstream stages; report missing items as HOLD.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: handoff_readback has no native registered proc:// URI yet; verify accepted SHA-256 handoff evidence and readback state"
+          }
+        },
+        {
+          "id": "step-8-human-confirms-revision",
+          "title": "Customer confirms exact composition revision and total",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "boundary_code": "service_composition_revision_confirmation",
+          "depends_on": [
+            "step-7-handoff-readback"
+          ],
+          "description": "Explicit customer confirmation of the exact quote revision and total; no automatic booking, no payment, production HOLD."
+        }
+      ]
+    },
+    {
+      "id": "uriexchange-bridge-draft",
+      "title": "URIExchange Artifact Bridge (DRAFT) — read-only synthetic roundtrip",
+      "summary": "Synthetic-only DRAFT scenario (execution_authority=false, auto_import=false, production_gate=HOLD) for URIExchange artifact-exchange roundtrip: missing binding or receipt = HOLD, no automatic import, no remote code execution.",
+      "tags": [
+        "uriexchange",
+        "exchange-bridge",
+        "artifact-exchange",
+        "draft",
+        "read-only",
+        "synthetic"
+      ],
+      "steps": [
+        {
+          "id": "step-1-read-manifest",
+          "title": "Read approved artifact exchange manifest",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Read the immutable manifest metadata, revision identifier, and supersedes chain without executing payloads.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: read_manifest has no native registered proc:// URI yet; read approved exchange manifest metadata"
+          },
+          "actions": [
+            {
+              "uri": "proc://cotutorial/catalog/federated"
+            }
+          ]
+        },
+        {
+          "id": "step-2-match-scope",
+          "title": "Match Scope audience and TellMesh permission boundary",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-read-manifest"
+          ],
+          "description": "Verify sender, receiver, Scope audience owner, and read-only permission boundaries; deny missing or expired grants.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: match_scope has no native registered proc:// URI yet; match Scope audience and permission boundary"
+          }
+        },
+        {
+          "id": "step-3-verify-sha-budgets",
+          "title": "Verify SHA-256 digests and Report ZIP size budgets",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-match-scope"
+          ],
+          "description": "Validate immutable artifact SHA-256 digests and Report size budgets before accepting metadata.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: verify_sha_budgets has no native registered proc:// URI yet; verify SHA-256 digests and Report size budgets"
+          }
+        },
+        {
+          "id": "step-4-record-receipt",
+          "title": "Record immutable transfer receipt metadata",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-verify-sha-budgets"
+          ],
+          "description": "Capture AnonFlow/URIExchange receipt metadata without granting import or code-execution rights.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: record_receipt has no native registered proc:// URI yet; record immutable transfer receipt metadata"
+          }
+        },
+        {
+          "id": "step-5-bounded-readback",
+          "title": "Perform bounded readback of exchanged artifact metadata",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-record-receipt"
+          ],
+          "description": "Confirm bounded readback matches manifest version and digest across restarts; treat mismatch as HOLD.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: bounded_readback has no native registered proc:// URI yet; perform bounded readback matching manifest SHA"
+          }
+        },
+        {
+          "id": "step-6-compare-proposals",
+          "title": "Compare repo-scoped proposals against local hashes",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-5-bounded-readback"
+          ],
+          "description": "Compare incoming TicketProposalV1 items against local Planfile state and hashes with zero automatic writes.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: compare_proposals has no native registered proc:// URI yet; compare proposals against local hashes without auto-import"
+          }
+        },
+        {
+          "id": "step-7-report-gaps",
+          "title": "Report registry, connector, and wheel parity gaps",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-6-compare-proposals"
+          ],
+          "description": "Emit explicit gap summary for missing bindings, tagged connector mismatches, and stale wheels; retain UNKNOWN where unverified.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: report_gaps has no native registered proc:// URI yet; report registry, connector, and wheel parity gaps"
+          }
+        },
+        {
+          "id": "step-8-human-owner-review",
+          "title": "Owner reviews exchange projection and gap report",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "boundary_code": "uriexchange_owner_review",
+          "depends_on": [
+            "step-7-report-gaps"
+          ],
+          "description": "Missing binding or receipt = HOLD; no automatic import, no remote code execution, production HOLD."
+        }
+      ]
     }
   ]
 }
