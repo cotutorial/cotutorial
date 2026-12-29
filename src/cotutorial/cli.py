@@ -567,9 +567,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "--include-dockuri-v1",
         action="store_true",
         default=None,
-        help="Include read-only operations from operations/dockuri.json and profiles/dockuri.json (wellmanifest.dockuri/manifest/v1)",
+        help="Include read-only operations from operations/, profiles/, and standard/dockuri.json (wellmanifest.dockuri/manifest/v1)",
     )
     p_repo_reg.add_argument("--json", action="store_true")
+
+    p_bn = sub.add_parser("bottleneck-report", help="Generate a read-only bottleneck report and optional two-window comparison (Atlas r6.56)")
+    p_bn.add_argument("--input", required=True, metavar="PATH", help="JSON snapshot containing scope/window metadata and observed records")
+    p_bn.add_argument("--compare-after", default=None, metavar="PATH", help="Second JSON snapshot to compare against --input over the same scope/release")
+    p_bn.add_argument("--jsonl", action="store_true", help="Emit deterministic JSONL (single snapshot only)")
+    p_bn.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_receipt = sub.add_parser("receipt", help="Inspect a cotutorial.run-receipt/v1 evidence file")
     receipt_sub = p_receipt.add_subparsers(dest="receipt_command", required=True)
@@ -2080,6 +2086,81 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 f"{summary['operations']} ApiFit operations -> {path}"
             )
         return 0
+
+    if args.command == "bottleneck-report":
+        from cotutorial.bottleneck_report import (
+            build_bottleneck_report,
+            compare_bottleneck_windows,
+            render_bottleneck_jsonl,
+        )
+
+        def _load_snapshot(raw_path: str) -> dict:
+            snap_path = Path(raw_path)
+            if snap_path.is_symlink() or not snap_path.is_file():
+                raise ValueError("snapshot_must_be_regular_file")
+            if snap_path.stat().st_size > 2_097_152:
+                raise ValueError("snapshot_exceeds_size_limit")
+
+            def _unique(pairs: list[tuple[str, object]]) -> dict:
+                out: dict = {}
+                for key, value in pairs:
+                    if key in out:
+                        raise ValueError(f"duplicate_json_key:{key}")
+                    out[key] = value
+                return out
+
+            data = json.loads(snap_path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+            if not isinstance(data, dict):
+                raise ValueError("snapshot_must_be_object")
+            return data
+
+        def _build_from_snapshot(data: dict) -> dict:
+            return build_bottleneck_report(
+                data["records"],
+                scope_id=data["scope_id"],
+                release_id=data["release_id"],
+                delta_sha256=data["delta_sha256"],
+                window_start=data["window_start"],
+                window_end=data["window_end"],
+                observed_at=data["observed_at"],
+                catalog_scopes=data.get("catalog_scopes"),
+                causal_hypotheses=data.get("causal_hypotheses"),
+            )
+
+        try:
+            if args.jsonl and args.compare_after:
+                raise ValueError("jsonl_not_supported_with_compare_after")
+            before = _build_from_snapshot(_load_snapshot(args.input))
+            if args.compare_after:
+                after = _build_from_snapshot(_load_snapshot(args.compare_after))
+                comparison = compare_bottleneck_windows(before, after)
+                if args.json:
+                    print(json.dumps(comparison, indent=2, ensure_ascii=False))
+                else:
+                    print(
+                        f"Bottleneck comparison: status={comparison['status']} "
+                        f"digest={comparison['comparison_digest']}"
+                    )
+                return 0
+            if args.jsonl:
+                print(render_bottleneck_jsonl(before), end="")
+                return 0
+            if args.json:
+                print(json.dumps(before, indent=2, ensure_ascii=False))
+            else:
+                metrics = before["metrics"]
+                print(
+                    f"Bottleneck report: scope={before['scope_id']} "
+                    f"accepted={metrics['accepted_count']} wip={metrics['wip_count']} "
+                    f"digest={before['report_digest']}"
+                )
+            return 0
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            if args.json:
+                print(json.dumps({"error": "bottleneck_report_failed", "detail": str(exc)}, ensure_ascii=False))
+            else:
+                print(f"bottleneck-report failed: {exc}", file=sys.stderr)
+            return 2
 
     if args.command == "from-oql":
         src_path = Path(args.oql_file)

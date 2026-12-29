@@ -303,3 +303,112 @@ def test_determinism_jsonl_secret_rejection_and_zero_filesystem_writes(tmp_path)
         os.chdir(old_cwd)
         os.chmod(ro_dir, stat.S_IRWXU)
     assert list(ro_dir.iterdir()) == []
+
+
+def _write_snapshot(path, records, **overrides):
+    payload = _base_kwargs(**overrides)
+    payload["records"] = records
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_cli_bottleneck_report_json_and_jsonl(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    snap = _write_snapshot(
+        tmp_path / "snap.json",
+        [
+            {
+                "repo": "wellmanifest/poa",
+                "task_id": "p-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "TESTED",
+                "producer_actor": "agent:a",
+                "observed_at": "2026-12-29T11:00:00Z",
+            }
+        ],
+    )
+    assert main(["bottleneck-report", "--input", str(snap), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["schema"] == BOTTLENECK_REPORT_SCHEMA
+    assert payload["acceptance_granted"] is False
+    assert payload["production_gate"] == "HOLD"
+
+    assert main(["bottleneck-report", "--input", str(snap), "--jsonl"]) == 0
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(lines) == 2
+    assert lines[0]["record_type"] == "summary"
+    assert lines[1]["record_type"] == "item"
+
+
+def test_cli_bottleneck_report_compare_after_and_scope_mismatch(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    before = _write_snapshot(
+        tmp_path / "before.json",
+        [
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "u-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "CLAIMED",
+                "producer_actor": "agent:a",
+                "observed_at": "2026-12-29T10:00:00Z",
+            }
+        ],
+    )
+    after = _write_snapshot(
+        tmp_path / "after.json",
+        [
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "u-1",
+                "criterion_id": "AC-1",
+                "version": "1.0.0",
+                "stage": "ACCEPTED",
+                "producer_actor": "agent:a",
+                "independent_verifier": "app/v",
+                "evidence_ref": "receipt:urg:1",
+                "source_hash": "sha256:" + "4" * 64,
+                "claimed_at": "2026-12-29T10:00:00Z",
+                "merged_at": "2026-12-29T10:30:00Z",
+                "accepted_at": "2026-12-29T11:00:00Z",
+            }
+        ],
+    )
+    assert main(["bottleneck-report", "--input", str(before), "--compare-after", str(after), "--json"]) == 0
+    comp = json.loads(capsys.readouterr().out)
+    assert comp["schema"] == WINDOW_COMPARISON_SCHEMA
+    assert comp["status"] == "COMPARABLE"
+    assert comp["deltas"]["accepted_delta"] == 1
+
+    other = _write_snapshot(tmp_path / "other.json", [], scope_id="different-scope")
+    assert main(["bottleneck-report", "--input", str(before), "--compare-after", str(other), "--json"]) == 0
+    mismatch = json.loads(capsys.readouterr().out)
+    assert mismatch["status"] == "SCOPE_MISMATCH"
+    assert mismatch["deltas"] is None
+
+    assert main(["bottleneck-report", "--input", str(before), "--compare-after", str(after), "--jsonl", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "bottleneck_report_failed"
+
+
+def test_cli_bottleneck_report_rejects_symlink_missing_and_secret(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    real = _write_snapshot(tmp_path / "real.json", [])
+    link = tmp_path / "link.json"
+    link.symlink_to(real)
+    assert main(["bottleneck-report", "--input", str(link), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["detail"] == "snapshot_must_be_regular_file"
+
+    assert main(["bottleneck-report", "--input", str(tmp_path / "missing.json"), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "bottleneck_report_failed"
+
+    secret_snap = _write_snapshot(
+        tmp_path / "secret.json",
+        [{"repo": "x/y", "task_id": "gh" + "p_" + "A" * 24, "stage": "CREATED"}],
+    )
+    assert main(["bottleneck-report", "--input", str(secret_snap), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["detail"] == "secret_material_forbidden"
