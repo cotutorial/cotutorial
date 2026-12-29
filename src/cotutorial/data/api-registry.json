@@ -1,0 +1,124 @@
+{
+  "schema": "wellmanifest.api-registry/v1",
+  "version": "1.0.0",
+  "services": [{"id": "cotutorial", "name": "Cotutorial", "protocol": "cli"}],
+  "endpoints": [
+    {
+      "id": "tutorials.ask", "service": "cotutorial", "protocol": "mcp",
+      "title": "Plan a Polish or English request", "readOnly": true,
+      "effects": ["read"],
+      "mcp": {"tool": "cotutorial_ask"},
+      "uri": {"uri": "proc://cotutorial/tutorial/ask/v1"},
+      "nlIntents": [
+        {"lang": "pl", "phrases": ["zaplanuj polecenie cotutorial"]},
+        {"lang": "en", "phrases": ["plan a cotutorial request"]}
+      ],
+      "parameters": [{"name": "query", "type": "string", "location": "body", "required": true}]
+    },
+    {
+      "id": "heyasa.preflight", "service": "cotutorial", "protocol": "mcp",
+      "title": "Inspect the local Heyasa² release package and production binding", "readOnly": true,
+      "roles": ["local"], "mcp": {"tool": "cotutorial_heyasa_preflight"},
+      "uri": {"uri": "proc://cotutorial/heyasa/preflight/v1", "allowedRoles": ["local"]},
+      "parameters": [{"name": "scope", "type": "string", "location": "body", "required": false,
+                      "enum": ["package", "deployment"], "default": "deployment"}]
+    },
+    {
+      "id": "heyasa.status", "service": "cotutorial", "protocol": "uri",
+      "title": "Check the Heyasa² public release", "readOnly": true,
+      "uri": {"uri": "proc://cotutorial/heyasa/status/v1"},
+      "parameters": []
+    },
+    {
+      "id": "dns.plan", "service": "cotutorial", "protocol": "cli",
+      "title": "Preview DNS and TLS steps", "readOnly": true,
+      "cli": {"commandTemplate": "cotutorial ask {query} --plan --json"},
+      "parameters": [{"name": "query", "type": "string", "location": "arg", "required": true}]
+    },
+    {
+      "id": "dns.inspect", "service": "cotutorial", "protocol": "uri",
+      "title": "Check delegation, TLS and HTTPS", "readOnly": true,
+      "uri": {"uri": "proc://cotutorial/dns/inspect/v1"},
+      "parameters": [
+        {"name": "domain", "type": "string", "location": "body", "required": true},
+        {"name": "panel", "type": "string", "location": "body", "required": true}
+      ]
+    },
+    {
+      "id": "dns.cutover", "service": "cotutorial", "protocol": "uri",
+      "title": "Ensure delegation and optionally TLS after verification", "readOnly": false,
+      "uri": {"uri": "proc://cotutorial/dns/cutover/v1", "sensitivity": "restricted"},
+      "parameters": [
+        {"name": "domain", "type": "string", "location": "body", "required": true},
+        {"name": "panel", "type": "string", "location": "body", "required": true},
+        {"name": "scope", "type": "string", "location": "body", "required": true, "enum": ["dns", "dns-www-tls"]},
+        {"name": "address", "type": "string", "location": "body", "required": true}
+      ]
+    },
+    {
+      "id": "health.query", "service": "cotutorial", "protocol": "uri",
+      "title": "Check CoTutorial service health", "readOnly": true,
+      "effects": ["pure"],
+      "uri": {"uri": "proc://cotutorial/health/query"},
+      "nlIntents": [
+        {"lang": "pl", "phrases": ["sprawdź stan usługi cotutorial"]},
+        {"lang": "en", "phrases": ["check cotutorial service health"]}
+      ],
+      "parameters": []
+    },
+    {
+      "id": "templates.list", "service": "cotutorial", "protocol": "mcp",
+      "title": "List built-in CoTutorial templates", "readOnly": true,
+      "effects": ["read"],
+      "mcp": {"tool": "cotutorial_templates"},
+      "uri": {"uri": "proc://cotutorial/templates/list"},
+      "nlIntents": [
+        {"lang": "pl", "phrases": ["pokaż szablony cotutorial"]},
+        {"lang": "en", "phrases": ["list cotutorial templates"]}
+      ],
+      "parameters": []
+    },
+    {
+      "id": "plans.get", "service": "cotutorial", "protocol": "mcp",
+      "title": "Retrieve addressable CoTutorial plan by template or run ID", "readOnly": true,
+      "effects": ["read"],
+      "mcp": {"tool": "cotutorial_plan_get"},
+      "uri": {"uri": "proc://cotutorial/plans/get"},
+      "nlIntents": [
+        {"lang": "pl", "phrases": ["pobierz plan cotutorial"]},
+        {"lang": "en", "phrases": ["get cotutorial plan"]}
+      ],
+      "parameters": [
+        {"name": "id", "type": "string", "location": "path", "required": true},
+        {"name": "format", "type": "string", "location": "query", "required": false, "default": "json", "enum": ["json", "markdown", "shell", "uribus_jsonl"]}
+      ]
+    },
+    {
+      "id": "twinerd.status", "service": "cotutorial", "protocol": "mcp",
+      "title": "Discover active Twinerd VMs, noVNC URLs, TellMesh links, and KVM connectors", "readOnly": true,
+      "effects": ["read"],
+      "mcp": {"tool": "cotutorial_twinerd_status"},
+      "uri": {"uri": "proc://cotutorial/twinerd/status/v1"},
+      "nlIntents": [
+        {"lang": "pl", "phrases": ["sprawdź stan Twinerd VM"]},
+        {"lang": "en", "phrases": ["check Twinerd VM status"]}
+      ],
+      "parameters": []
+    },
+    {
+      "id": "surfaces.discover", "service": "cotutorial", "protocol": "mcp",
+      "title": "Probe available TUI, GUI, and VUI surface backends (read-only)", "readOnly": true,
+      "effects": ["read"],
+      "mcp": {"tool": "cotutorial_surfaces"},
+      "uri": {"uri": "proc://cotutorial/surfaces/discover/v1"},
+      "nlIntents": [
+        {"lang": "pl", "phrases": ["pokaż dostępne powierzchnie cotutorial"]},
+        {"lang": "en", "phrases": ["discover available cotutorial surfaces"]}
+      ],
+      "parameters": [
+        {"name": "env", "type": "string", "location": "query", "required": false, "default": "all", "enum": ["all", "local", "twinerd", "kasm", "willmux", "docker", "ssh"]},
+        {"name": "target", "type": "string", "location": "query", "required": false, "default": "default"}
+      ]
+    }
+  ]
+}

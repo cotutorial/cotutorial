@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import tomllib
+from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 from cotutorial.contracts import API_REGISTRY_SCHEMA, build_api_registry
@@ -13,12 +14,23 @@ from cotutorial.repo_registry import endpoint_schemas
 def build_help() -> dict:
     root = Path(__file__).resolve().parents[2]
     source = "contracts/api-registry.json"
-    if not (root / source).is_file() or not (root / "pyproject.toml").is_file():
-        raise ValueError("catalog help requires the CoTutorial source checkout")
-    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    manifest = json.loads((root / source).read_text(encoding="utf-8"))
-    if project["name"] != "cotutorial" or manifest["schema"] != API_REGISTRY_SCHEMA:
-        raise ValueError("unexpected project or registry schema")
+    if (root / source).is_file() and (root / "pyproject.toml").is_file():
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        manifest = json.loads((root / source).read_text(encoding="utf-8"))
+        if project["name"] != "cotutorial" or manifest["schema"] != API_REGISTRY_SCHEMA:
+            raise ValueError("unexpected project or registry schema")
+        package_version = project["version"]
+    else:
+        packaged = Path(__file__).resolve().parent / "data" / "api-registry.json"
+        if not packaged.is_file():
+            raise ValueError("catalog help requires the CoTutorial source checkout or packaged api-registry.json")
+        manifest = json.loads(packaged.read_text(encoding="utf-8"))
+        if manifest.get("schema") != API_REGISTRY_SCHEMA:
+            raise ValueError("unexpected project or registry schema")
+        try:
+            package_version = importlib_metadata.version("cotutorial")
+        except importlib_metadata.PackageNotFoundError as exc:
+            raise ValueError("catalog help requires the CoTutorial source checkout or installed cotutorial metadata") from exc
     registry = build_api_registry(federated=False)
     operations = registry["operations"]
     by_uri = {op["uri"]: op["id"] for op in operations}
@@ -38,7 +50,7 @@ def build_help() -> dict:
             "outputStatus": "UNKNOWN" if outputs is None else "DECLARED",
         })
     return {
-        "source": source, "schema": manifest["schema"], "packageVersion": project["version"],
+        "source": source, "schema": manifest["schema"], "packageVersion": package_version,
         "manifestVersion": manifest["version"], "contractVersion": registry["version"],
         "pythonOperations": len(operations), "endpoints": rows,
         "example": {"id": "tutorials.ask", "input": {"query": "Opis fikcyjnego dokumentu"}},
