@@ -1,4 +1,4 @@
-# CoTutorial 0.12.0 • katalog kontraktów
+# CoTutorial 0.13.0 • katalog kontraktów
 
 Źródło `contracts/api-registry.json` • `wellmanifest.api-registry/v1` • manifest 1.0.0.
 Kontrakt Python 0.9.0 • 27 operacji. Manifest obejmuje 11 wpisów, w tym 8 ze wspólnym URI.
