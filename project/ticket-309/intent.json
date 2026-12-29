@@ -1,0 +1,77 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-309",
+  "summary": "Add deterministic Markdown renderer and --markdown flag to wellman-gate-probe",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-309/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/wellman_gate_probe.py",
+    "tests/test_wellman_gate_probe.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "9ed33963c5c052d37b5f42d3a867b84aa297dd38",
+    "targetBranch": "main",
+    "outcome": "Add deterministic read-only render_wellman_probe_markdown() for plan and discrimination payloads, wire mutually exclusive --markdown into plan/evaluate subcommands of wellman-gate-probe, and add unit and CLI tests.",
+    "nonGoals": [
+      "Do not grant execution, import, or acceptance authority",
+      "No runtime dependency additions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Render existing cotutorial.tutorial/v1 and cotutorial.wellman-fixture-discrimination/v1 payloads deterministically with cell escaping and secret rejection while keeping production_gate=HOLD.",
+      "components": [
+        {
+          "name": "wellman-gate-probe-markdown",
+          "paths": [
+            "src/cotutorial/wellman_gate_probe.py",
+            "tests/test_wellman_gate_probe.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add render_wellman_probe_markdown() and wellman-gate-probe --markdown flags"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket branch commit or close the pull request before merge."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "ruff check src/cotutorial/wellman_gate_probe.py tests/test_wellman_gate_probe.py",
+          "pytest -q tests/test_wellman_gate_probe.py"
+        ],
+        "evidence": "project/ticket-309/README.md"
+      }
+    ]
+  }
+}

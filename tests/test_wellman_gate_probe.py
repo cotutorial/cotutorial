@@ -529,3 +529,131 @@ def test_cotutorial_main_cli_wellman_gate_probe_plan_and_evaluate(tmp_path, monk
     assert report["execution_authority"] is False
     assert report["acceptance_granted"] is False
     assert report["production_gate"] == "HOLD"
+
+
+def test_render_wellman_probe_markdown_plan_evaluate_escaping_and_guards(tmp_path, monkeypatch):
+    from cotutorial.wellman_gate_probe import (
+        build_isolated_fleet_check_plan,
+        classify_wellman_probe_outcome,
+        evaluate_fixture_discrimination,
+        render_wellman_probe_markdown,
+    )
+
+    _, fixture_root, _ = _setup_fixture_roots(tmp_path, monkeypatch)
+
+    plan = build_isolated_fleet_check_plan(fixture_root)
+    plan["title"] = "Plan|pipe\nline"
+    md_plan_1 = render_wellman_probe_markdown(plan)
+    md_plan_2 = render_wellman_probe_markdown(plan)
+    assert md_plan_1 == md_plan_2
+    assert md_plan_1.endswith("\n") and not md_plan_1.endswith("\n\n")
+    assert "# Wellman Gate Probe Plan: wellman-isolated-fixture-fleet-check" in md_plan_1
+    assert r"Plan\|pipe line" in md_plan_1
+    assert "## Read Steps" in md_plan_1
+    assert "`production_gate`: `HOLD`" in md_plan_1
+
+    compliant = classify_wellman_probe_outcome(
+        returncode=0,
+        payload={"valid": True, "repositories": [{"name": "r", "findings": []}]},
+    )
+    noncompliant = classify_wellman_probe_outcome(
+        returncode=1,
+        payload={
+            "valid": False,
+            "repositories": [
+                {"name": "r", "findings": [{"severity": "ERROR", "code": "STD-ERR-1"}]}
+            ],
+        },
+    )
+    report = evaluate_fixture_discrimination(
+        compliant,
+        noncompliant,
+        wellman_version="0.29.1",
+        cotutorial_revision="9ed33963c5c0",
+    )
+    md_eval = render_wellman_probe_markdown(report)
+    assert md_eval == render_wellman_probe_markdown(report)
+    assert "# Wellman Gate Probe Evaluation" in md_eval
+    assert "`discriminated`: `true`" in md_eval
+    assert "`COMPLIANT`" in md_eval
+    assert "`NONCOMPLIANT`" in md_eval
+    assert "STD-ERR-1" in md_eval
+    assert "`execution_authority`: `false`" in md_eval
+    assert "`acceptance_granted`: `false`" in md_eval
+    assert "`production_gate`: `HOLD`" in md_eval
+
+    with pytest.raises(ValueError, match="invalid_wellman_probe_schema"):
+        render_wellman_probe_markdown({"schema": "unknown/v0"})
+
+    secret_token = "gh" + "p_" + "B" * 24
+    tampered = dict(report)
+    tampered["wellmanVersion"] = secret_token
+    with pytest.raises(ValueError, match="secret_material_forbidden"):
+        render_wellman_probe_markdown(tampered)
+
+
+def test_cli_wellman_gate_probe_markdown_and_flag_conflicts(tmp_path, monkeypatch, capsys):
+    from cotutorial.wellman_gate_probe import main
+
+    _, fixture_root, _ = _setup_fixture_roots(tmp_path, monkeypatch)
+
+    assert main(["plan", "--root", str(fixture_root), "--markdown"]) == 0
+    plan_md = capsys.readouterr().out
+    assert "# Wellman Gate Probe Plan:" in plan_md
+    assert "## Read Steps" in plan_md
+
+    comp_path = tmp_path / "compliant.json"
+    noncomp_path = tmp_path / "noncompliant.json"
+    comp_path.write_text(
+        json.dumps({"valid": True, "repositories": [{"name": "r", "findings": []}]}),
+        encoding="utf-8",
+    )
+    noncomp_path.write_text(
+        json.dumps(
+            {
+                "valid": False,
+                "repositories": [
+                    {"name": "r", "findings": [{"severity": "ERROR", "code": "STD-ERR-1"}]}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert (
+        main(
+            [
+                "evaluate",
+                "--compliant-payload",
+                str(comp_path),
+                "--noncompliant-payload",
+                str(noncomp_path),
+                "--markdown",
+            ]
+        )
+        == 0
+    )
+    eval_md = capsys.readouterr().out
+    assert "# Wellman Gate Probe Evaluation" in eval_md
+    assert "`discriminated`: `true`" in eval_md
+
+    assert (
+        main(
+            [
+                "evaluate",
+                "--compliant-payload",
+                str(comp_path),
+                "--noncompliant-payload",
+                str(comp_path),
+                "--noncompliant-rc",
+                "0",
+                "--markdown",
+            ]
+        )
+        == 1
+    )
+    eval_nd = capsys.readouterr().out
+    assert "`discriminated`: `false`" in eval_nd
+
+    assert main(["plan", "--root", str(fixture_root), "--json", "--markdown"]) == 2
+    assert json.loads(capsys.readouterr().out)["detail"] == "conflicting_output_format_flags"
