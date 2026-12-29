@@ -2150,6 +2150,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 "missingOperationCount": bundle["missingOperationCount"],
                 "unionUriDigest": bundle["unionUriDigest"],
                 "outputSchemaSummary": bundle["outputSchemaSummary"],
+                "nonClosedOperationCount": len(bundle["nonClosedOperations"]),
+                "nonClosedOperations": bundle["nonClosedOperations"],
                 "partitionDigest": bundle["partitionDigest"],
                 "executionAllowed": False,
                 "authority": "advisory_only",

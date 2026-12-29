@@ -1775,6 +1775,7 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
         "bareObject": 0,
         "missing": 0,
     }
+    assert bundle1["partitions"][0]["nonClosedOperations"] == []
     assert bundle1["partitions"][1]["outputSchemaSummary"] == {
         "total": 7,
         "closed": 0,
@@ -1783,15 +1784,41 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
         "bareObject": 1,
         "missing": 1,
     }
+    expected_non_closed = [
+        {"owner": "wellmanifest/svc-b", "id": "wellmanifest/svc-b:proc://wellmanifest-svc-b/bare-obj/v1", "uri": "proc://wellmanifest-svc-b/bare-obj/v1", "classification": "bare_object"},
+        {"owner": "wellmanifest/svc-b", "id": "wellmanifest/svc-b:proc://wellmanifest-svc-b/missing-omitted/v1", "uri": "proc://wellmanifest-svc-b/missing-omitted/v1", "classification": "missing"},
+        {"owner": "wellmanifest/svc-b", "id": "wellmanifest/svc-b:proc://wellmanifest-svc-b/open-array-bare-items/v1", "uri": "proc://wellmanifest-svc-b/open-array-bare-items/v1", "classification": "open_array"},
+        {"owner": "wellmanifest/svc-b", "id": "wellmanifest/svc-b:proc://wellmanifest-svc-b/open-array-no-items/v1", "uri": "proc://wellmanifest-svc-b/open-array-no-items/v1", "classification": "open_array"},
+        {"owner": "wellmanifest/svc-b", "id": "wellmanifest/svc-b:proc://wellmanifest-svc-b/open-array-open-items/v1", "uri": "proc://wellmanifest-svc-b/open-array-open-items/v1", "classification": "open_array"},
+        {"owner": "wellmanifest/svc-b", "id": "wellmanifest/svc-b:proc://wellmanifest-svc-b/open-obj/v1", "uri": "proc://wellmanifest-svc-b/open-obj/v1", "classification": "open_object"},
+        {"owner": "wellmanifest/svc-b", "id": "wellmanifest/svc-b:proc://wellmanifest-svc-b/open-union/v1", "uri": "proc://wellmanifest-svc-b/open-union/v1", "classification": "open_object"},
+    ]
+    assert bundle1["partitions"][1]["nonClosedOperations"] == expected_non_closed
+    assert bundle1["nonClosedOperations"] == expected_non_closed
 
     written = write_partitioned_repo_registries(bundle1, tmp_path / "out" / "index.json")
     index_data = json.loads(Path(written["indexPath"]).read_text(encoding="utf-8"))
     assert index_data["outputSchemaSummary"] == bundle1["outputSchemaSummary"]
+    assert index_data["nonClosedOperations"] == expected_non_closed
     assert index_data["partitions"][0]["outputSchemaSummary"] == bundle1["partitions"][0]["outputSchemaSummary"]
     assert index_data["partitions"][1]["outputSchemaSummary"] == bundle1["partitions"][1]["outputSchemaSummary"]
+    assert index_data["partitions"][1]["nonClosedOperations"] == expected_non_closed
 
     md = render_partitioned_repo_registry_markdown(bundle1)
     assert "- `outputSchemaSummary`: closed=`5` | openObject=`2` | openArray=`3` | bareObject=`1` | missing=`1` | total=`12`" in md
+    assert "## Non-Closed Output Schemas" in md
+    for row in expected_non_closed:
+        assert f"| `{row['owner']}` | `{row['classification']}` | `{row['uri']}` |" in md
+
+    closed_only_bundle = build_partitioned_repo_registries(
+        [root / "wellmanifest/svc-a"],
+        now="2026-12-29T20:00:00Z",
+        include_dockuri_v1=True,
+        max_operations_per_partition=7,
+        domain_name="closed-only",
+    )
+    assert closed_only_bundle["nonClosedOperations"] == []
+    assert "## Non-Closed Output Schemas" not in render_partitioned_repo_registry_markdown(closed_only_bundle)
 
     out_json = tmp_path / "cli" / "idx.json"
     rc_json = main(
@@ -1813,6 +1840,8 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
     assert rc_json == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["outputSchemaSummary"] == bundle1["outputSchemaSummary"]
+    assert payload["nonClosedOperationCount"] == 7
+    assert payload["nonClosedOperations"] == expected_non_closed
     assert payload["executionAllowed"] is False
     assert payload["productionGate"] == "HOLD"
 
@@ -1835,4 +1864,5 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
     assert rc_md == 0
     cli_md = capsys.readouterr().out
     assert "- `outputSchemaSummary`: closed=`5` | openObject=`2` | openArray=`3` | bareObject=`1` | missing=`1` | total=`12`" in cli_md
+    assert "## Non-Closed Output Schemas" in cli_md
 
