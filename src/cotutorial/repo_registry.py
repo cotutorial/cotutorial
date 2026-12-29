@@ -74,6 +74,9 @@ _BUILTINS = (
 
 _SAFETY_FIELDS = frozenset({"effect", "effects", "destructive_hint", "available"})
 _DOCKURI_READ_EFFECTS = frozenset({"pure", "read", "fs:read", "net:read"})
+_DOCKURI_V1_READ_EFFECTS = frozenset({"pure", "read"})
+_DOCKURI_V1_MANIFEST_PATHS = (("operations", "dockuri.json"), ("profiles", "dockuri.json"))
+_DOCKURI_V1_AUTO_MAX_REPOS = 32
 
 
 def default_registry_path() -> Path:
@@ -726,14 +729,82 @@ def _discover_dockuri_operations(path: Path, owner: str) -> list[tuple[dict[str,
     return discovered
 
 
-def _discover_repo_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
+def _discover_dockuri_manifest_v1_operations(path: Path, owner: str) -> list[tuple[dict[str, Any], str]]:
+    """Discover safe read-only operations from ``wellmanifest.dockuri/manifest/v1`` catalogs."""
+    service = _service_name(owner)
     discovered: list[tuple[dict[str, Any], str]] = []
     seen: set[str] = set()
-    for operation, label in (
+    for subdir, filename in _DOCKURI_V1_MANIFEST_PATHS:
+        parent = path / subdir
+        candidate = parent / filename
+        if parent.is_symlink() or candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            if candidate.stat().st_size > MAX_SCAN_BYTES:
+                continue
+            data = json.loads(candidate.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if (
+            not isinstance(data, Mapping)
+            or data.get("schema") != "wellmanifest.dockuri/manifest/v1"
+            or data.get("authority") != "catalog_only_no_execution_grant"
+            or data.get("grants_execution_authority") is not False
+        ):
+            continue
+        operations = data.get("operations")
+        if not isinstance(operations, list):
+            continue
+        for op in operations:
+            if not isinstance(op, Mapping) or op.get("destructive_hint"):
+                continue
+            effects = op.get("effects")
+            if (
+                not isinstance(effects, list)
+                or not effects
+                or any(not isinstance(effect, str) or effect not in _DOCKURI_V1_READ_EFFECTS for effect in effects)
+            ):
+                continue
+            raw_uri = op.get("uri")
+            uri = _normalize_process_uri(raw_uri) if isinstance(raw_uri, str) else ""
+            if not uri.startswith("proc://") or uri in seen:
+                continue
+            try:
+                inputs, outputs = endpoint_schemas(op)
+            except (ValueError, RecursionError):
+                continue
+            op_id_text = str(op.get("id") or "").replace("_", " ").strip()
+            desc_text = str(op.get("desc") or op.get("title") or op.get("name") or "").strip()
+            raw_tags = op.get("tags")
+            tags = [t.strip() for t in raw_tags if isinstance(t, str) and t.strip()][:4] if isinstance(raw_tags, list) else []
+            parts = [part for part in (op_id_text, desc_text) if part]
+            if tags:
+                parts.append(" ".join(tags))
+            label_body = " — ".join(parts) if parts else uri
+            seen.add(uri)
+            operation = _operation(owner, uri, f"{service}:read")
+            if inputs is not None:
+                operation["inputSchema"] = inputs
+            operation["outputSchema"] = outputs if outputs is not None else {}
+            discovered.append((operation, _manifest_label(owner, {"title": label_body}, uri)))
+    return discovered
+
+
+def _discover_repo_operations(
+    path: Path,
+    owner: str,
+    *,
+    include_dockuri_v1: bool = False,
+) -> list[tuple[dict[str, Any], str]]:
+    discovered: list[tuple[dict[str, Any], str]] = []
+    seen: set[str] = set()
+    sources = (
         *_discover_poa_operations(path, owner),
         *_discover_json_operations(path, owner),
         *_discover_dockuri_operations(path, owner),
-    ):
+        *(_discover_dockuri_manifest_v1_operations(path, owner) if include_dockuri_v1 else ()),
+    )
+    for operation, label in sources:
         uri = str(operation.get("uri") or "")
         if uri in seen:
             continue
@@ -747,6 +818,7 @@ def build_repo_registry(
     *,
     now: datetime | str | None = None,
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    include_dockuri_v1: bool | None = None,
 ) -> dict[str, Any]:
     """Scan configured roots and build a local repository/ApiFit registry."""
     if type(ttl_seconds) is not int or not 0 <= ttl_seconds <= 300:
@@ -757,6 +829,14 @@ def build_repo_registry(
     operations: list[dict[str, Any]] = []
     labels: dict[str, str] = {}
     discovered = _discover_repositories(selected_roots)
+    enable_v1 = (
+        include_dockuri_v1
+        if include_dockuri_v1 is not None
+        else (
+            (bool(selected_roots) and all(_is_git_repo(root) for root in selected_roots))
+            or len(discovered) <= _DOCKURI_V1_AUTO_MAX_REPOS
+        )
+    )
     for name, path in discovered:
         apifit = _detect_apifit(path)
         entry = {
@@ -775,7 +855,7 @@ def build_repo_registry(
             None,
         )
         if builtin_owner is not None:
-            rows = _discover_repo_operations(path, builtin_owner)
+            rows = _discover_repo_operations(path, builtin_owner, include_dockuri_v1=enable_v1)
             if not rows:
                 builtin_ops = next(ops for owner, ops in _BUILTINS if owner == builtin_owner)
                 rows = [
@@ -786,7 +866,7 @@ def build_repo_registry(
                     for _operation_id, uri, permission, label in builtin_ops
                 ]
         else:
-            rows = _discover_repo_operations(path, name)
+            rows = _discover_repo_operations(path, name, include_dockuri_v1=enable_v1)
         for operation, label in rows:
             entry["operations"].append(operation["id"])
             operations.append(operation)

@@ -563,6 +563,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_repo_reg.add_argument("--root", action="append", default=None, metavar="DIR", help="Workspace root to scan (repeatable; default ~/github)")
     p_repo_reg.add_argument("--output", default=None, metavar="PATH", help="Registry JSON output path (default XDG cache)")
     p_repo_reg.add_argument("--ttl-seconds", type=int, default=300, help="ApiFit catalog TTL in seconds (0-300)")
+    p_repo_reg.add_argument(
+        "--include-dockuri-v1",
+        action="store_true",
+        default=None,
+        help="Include read-only operations from operations/dockuri.json and profiles/dockuri.json (wellmanifest.dockuri/manifest/v1)",
+    )
     p_repo_reg.add_argument("--json", action="store_true")
 
     p_receipt = sub.add_parser("receipt", help="Inspect a cotutorial.run-receipt/v1 evidence file")
@@ -2045,7 +2051,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
         output = Path(args.output) if args.output else default_registry_path()
         try:
-            registry = build_repo_registry(roots=args.root, ttl_seconds=args.ttl_seconds)
+            include_v1 = True if getattr(args, "include_dockuri_v1", None) else None
+            registry = build_repo_registry(
+                roots=args.root,
+                ttl_seconds=args.ttl_seconds,
+                include_dockuri_v1=include_v1,
+            )
             path = write_repo_registry(registry, output)
         except (OSError, ValueError) as exc:
             if args.json:
