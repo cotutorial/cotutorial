@@ -907,3 +907,111 @@ def test_urg_v1alpha1_evaluations_and_task_audits_projection_and_cli(tmp_path, c
     assert cli_out["waiting_summary"]
     assert cli_out["acceptance_granted"] is False
     assert cli_out["production_gate"] == "HOLD"
+
+
+def test_priority43_and_lane_e_consolidated_readback_three_source_cli(tmp_path, capsys):
+    from cotutorial.bottleneck_report import project_bottleneck_records
+    from cotutorial.cli import main
+
+    priority43 = [
+        {
+            "criterion_id": "cotutorial/docs/ct-01#r6101-reuse:507c08804d001411",
+            "task": "cotutorial/docs/ct-01",
+            "textSHA": "507c08804d001411db2530bbc583515d3f315f3d88c63771124346da76e6d952",
+            "status": "UNKNOWN",
+            "gaps": [
+                "NO_BOUND_EVIDENCE",
+                "NO_INDEPENDENT_VERIFIER",
+                "TEXT_MISSING",
+                "REGISTER_DIFF",
+                "PROPOSAL_DIFF",
+            ],
+        }
+    ]
+    lane_e = {
+        "schema": "atlas.r656-lane-e-consolidated-readback/v1",
+        "consolidated_result": {
+            "schema": "wellmanifest.report/multi-agent-readback/v1",
+            "receipts": [
+                {
+                    "ticketRef": "cotutorial/cotutorial/ticket-293",
+                    "repo": "cotutorial/cotutorial",
+                    "head": "8bba812244dda0aa6b982dc18a2f5fb2735005ee",
+                    "agentRef": "agent:antigravity-readback",
+                    "timestamp": "2026-12-29T13:29:48Z",
+                    "status": "TESTED",
+                    "evidenceRef": "r656-tracks/lane-f.json",
+                    "evidenceSha256": "5d3d915bd6fe040aef831c17ea928a6ad049c5317ae43d3199d1a6b6be5520e4",
+                    "gaps": [],
+                }
+            ],
+        },
+    }
+    urg_audit = {
+        "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+        "as_of": "2026-12-29T13:29:48Z",
+        "evaluations": [
+            {
+                "criterion_id": "wellmanifest/urg/u-1#c1:deadbeef",
+                "task_ref": "wellmanifest/urg/u-1",
+                "version": 1,
+                "status": "UNKNOWN",
+                "gap_codes": ["GAP-CRIT-MISSING-EVIDENCE-REF"],
+            }
+        ],
+    }
+
+    records = project_bottleneck_records(
+        readback_receipts=lane_e,
+        urg_criterion_gaps=priority43,
+        urg_file_audits=urg_audit,
+    )
+    rep = build_bottleneck_report(records, **_base_kwargs(observed_at="2026-12-29T14:00:00Z"))
+    assert rep["metrics"]["unique_items"] == 3
+    assert rep["metrics"]["accepted_count"] == 0
+    by_task = {item["task_id"]: item for item in rep["items"]}
+    assert by_task["ct-01"]["repo"] == "cotutorial/docs"
+    assert by_task["ct-01"]["source_hash"] == priority43[0]["textSHA"]
+    assert {
+        "missing_evidence_ref",
+        "missing_independent_verifier",
+        "missing_text",
+        "contract_conflict",
+    }.issubset(set(by_task["ct-01"]["blockers"]))
+    assert by_task["ticket-293"]["stage"] == "TESTED"
+    assert by_task["ticket-293"]["waiting_owner"] == "UNASSIGNED_INDEPENDENT_VERIFIER"
+    assert by_task["ticket-293"]["waiting_step"] == "independent_acceptance"
+
+    snap = tmp_path / "snap3.json"
+    snap.write_text(json.dumps(_base_kwargs(observed_at="2026-12-29T14:00:00Z")), encoding="utf-8")
+    rb_file = tmp_path / "lane_e.json"
+    rb_file.write_text(json.dumps(lane_e), encoding="utf-8")
+    gap_file = tmp_path / "p43.json"
+    gap_file.write_text(json.dumps(priority43), encoding="utf-8")
+    audit_file = tmp_path / "urg.json"
+    audit_file.write_text(json.dumps(urg_audit), encoding="utf-8")
+
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap),
+                "--readback-receipts",
+                str(rb_file),
+                "--urg-gaps",
+                str(gap_file),
+                "--urg-audits",
+                str(audit_file),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    cli_out = json.loads(capsys.readouterr().out)
+    assert cli_out["metrics"]["total_records"] == 3
+    assert cli_out["metrics"]["accepted_count"] == 0
+    assert cli_out["metrics"]["lead_time_measurement_valid"] is False
+    assert cli_out["metrics"]["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
+    assert cli_out["acceptance_granted"] is False
+    assert cli_out["production_gate"] == "HOLD"

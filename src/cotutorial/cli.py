@@ -2123,6 +2123,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
         def _load_source_rows(paths: list[str], keys: tuple[str, ...]) -> list[dict]:
             rows: list[dict] = []
+
+            def _append_from_dict(container: dict, default_obs: object) -> bool:
+                for key in keys:
+                    candidate = container.get(key)
+                    if isinstance(candidate, list):
+                        for item in candidate:
+                            if not isinstance(item, dict):
+                                continue
+                            if (
+                                isinstance(default_obs, str)
+                                and default_obs.strip()
+                                and not item.get("observed_at")
+                                and not item.get("observedAt")
+                                and not item.get("timestamp")
+                            ):
+                                item = {**item, "observed_at": default_obs}
+                            rows.append(item)
+                        return True
+                return False
+
             for raw_path in paths:
                 payload = _load_json_payload(raw_path, allow_list=True)
                 if isinstance(payload, list):
@@ -2133,21 +2153,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         or payload.get("observed_at")
                         or payload.get("observedAt")
                     )
-                    for key in keys:
-                        candidate = payload.get(key)
-                        if isinstance(candidate, list):
-                            for item in candidate:
-                                if not isinstance(item, dict):
-                                    continue
-                                if (
-                                    isinstance(default_obs, str)
-                                    and default_obs.strip()
-                                    and not item.get("observed_at")
-                                    and not item.get("observedAt")
-                                ):
-                                    item = {**item, "observed_at": default_obs}
-                                rows.append(item)
-                            break
+                    if not _append_from_dict(payload, default_obs):
+                        nested = payload.get("consolidated_result")
+                        if isinstance(nested, dict):
+                            nested_obs = (
+                                default_obs
+                                or nested.get("as_of")
+                                or nested.get("observed_at")
+                                or nested.get("observedAt")
+                            )
+                            _append_from_dict(nested, nested_obs)
             return rows
 
         def _build_from_snapshot(data: dict, extra_sources: dict | None = None) -> dict:
