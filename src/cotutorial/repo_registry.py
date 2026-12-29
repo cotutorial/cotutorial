@@ -75,7 +75,11 @@ _BUILTINS = (
 _SAFETY_FIELDS = frozenset({"effect", "effects", "destructive_hint", "available"})
 _DOCKURI_READ_EFFECTS = frozenset({"pure", "read", "fs:read", "net:read"})
 _DOCKURI_V1_READ_EFFECTS = frozenset({"pure", "read"})
-_DOCKURI_V1_MANIFEST_PATHS = (("operations", "dockuri.json"), ("profiles", "dockuri.json"))
+_DOCKURI_V1_MANIFEST_PATHS = (
+    ("operations", "dockuri.json"),
+    ("profiles", "dockuri.json"),
+    ("standard", "dockuri.json"),
+)
 _DOCKURI_V1_AUTO_MAX_REPOS = 32
 
 

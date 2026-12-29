@@ -769,9 +769,9 @@ def test_dockuri_manifest_v1_discovers_operations_and_profiles_fail_closed(tmp_p
         app="wellmanifest-report",
         operations=[
             {
-                "id": "validate_return_package",
-                "uri": "proc://wellmanifest-report/validate-return-package/v1",
-                "desc": "Validate a return bundle ZIP fail-closed.",
+                "id": "validate_report_return_package",
+                "uri": "proc://wellmanifest-report/validate-report-return-package/v1",
+                "desc": "Validate a Report return bundle ZIP fail-closed.",
                 "effects": ["read"],
                 "tags": ["report", "return-bundle"],
                 "inputSchema": {
@@ -873,11 +873,13 @@ def test_dockuri_manifest_v1_discovers_operations_and_profiles_fail_closed(tmp_p
     ops = registry["apiFitCatalog"]["operations"]
     assert [row["uri"] for row in ops] == [
         "proc://wellmanifest-attest/verify-soak-window/v1",
-        "proc://wellmanifest-report/validate-return-package/v1",
+        "proc://wellmanifest-report/validate-report-return-package/v1",
     ]
     assert all(row["effects"] == ["read"] for row in ops)
     assert registry["apiFitCatalog"]["executionAllowed"] is False
-    report_op = next(row for row in ops if row["uri"] == "proc://wellmanifest-report/validate-return-package/v1")
+    report_op = next(
+        row for row in ops if row["uri"] == "proc://wellmanifest-report/validate-report-return-package/v1"
+    )
     assert report_op["inputSchema"]["required"] == ["zip_path"]
     assert report_op["outputSchema"]["required"] == ["status"]
     assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
@@ -900,9 +902,9 @@ def test_dockuri_manifest_v1_decide_action_uri_plan_and_missing_argument(tmp_pat
         app="wellmanifest-report",
         operations=[
             {
-                "id": "validate_return_package",
-                "uri": "proc://wellmanifest-report/validate-return-package/v1",
-                "desc": "Validate a return bundle ZIP fail-closed.",
+                "id": "validate_report_return_package",
+                "uri": "proc://wellmanifest-report/validate-report-return-package/v1",
+                "desc": "Validate a Report return bundle ZIP fail-closed.",
                 "effects": ["read"],
                 "tags": ["report", "return-bundle"],
                 "inputSchema": {
@@ -933,7 +935,7 @@ def test_dockuri_manifest_v1_decide_action_uri_plan_and_missing_argument(tmp_pat
     op_id = next(
         row["id"]
         for row in registry["apiFitCatalog"]["operations"]
-        if row["uri"] == "proc://wellmanifest-report/validate-return-package/v1"
+        if row["uri"] == "proc://wellmanifest-report/validate-report-return-package/v1"
     )
     monkeypatch.setattr(chooser, "_request", lambda req: _model_reply(req, op_id))
 
@@ -945,7 +947,7 @@ def test_dockuri_manifest_v1_decide_action_uri_plan_and_missing_argument(tmp_pat
     assert planned["decision_source"] == "diagnostic-catalog"
     assert planned["execution_allowed"] is False
     assert planned["state"] == "plan"
-    assert planned["selected_uri"] == "proc://wellmanifest-report/validate-return-package/v1"
+    assert planned["selected_uri"] == "proc://wellmanifest-report/validate-report-return-package/v1"
     assert planned["catalog_preview"]["executed"] is False
     assert planned["catalog_preview"]["executionAllowed"] is False
 
@@ -957,3 +959,165 @@ def test_dockuri_manifest_v1_decide_action_uri_plan_and_missing_argument(tmp_pat
     assert blocked["decision_source"] == "diagnostic-catalog"
     assert blocked["execution_allowed"] is False
     assert blocked["blocked_by_constraint"] == "missing_argument"
+
+
+def test_dockuri_manifest_v1_pinned_report_attestation_and_standard_consumer_parity(tmp_path):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    root = tmp_path / "workspace"
+    for rel, rev in (
+        ("wellmanifest/report", "1" * 40),
+        ("wellmanifest/validation-attestation", "2" * 40),
+        ("wellmanifest/poa", "3" * 40),
+        ("wellmanifest/saas-lifecycle", "4" * 40),
+        ("wellmanifest/legal-lifecycle", "5" * 40),
+        ("wellmanifest/taskand", "6" * 40),
+        ("wellmanifest/symlinked-standard", "7" * 40),
+    ):
+        _repo(root, rel, revision=rev, pyproject=True)
+
+    report_uri = "proc://wellmanifest-report/validate-report-return-package/v1"
+    obsolete_report_uri = "proc://wellmanifest-report/validate-return-package/v1"
+    attestation_uri = "proc://wellmanifest-validation-attestation/validate-return-package/v1"
+
+    _write_dockuri_v1(
+        root / "wellmanifest/report/operations/dockuri.json",
+        app="wellmanifest-report",
+        operations=[
+            {
+                "id": "validate_report_return_package",
+                "uri": report_uri,
+                "desc": "Validate Report return package fail-closed.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+            }
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/validation-attestation/profiles/dockuri.json",
+        app="wellmanifest-validation-attestation",
+        operations=[
+            {
+                "id": "validate_attestation_return_package",
+                "uri": attestation_uri,
+                "desc": "Validate Attestation return package pure.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+            }
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/poa/standard/dockuri.json",
+        app="wellmanifest-poa",
+        operations=[
+            {
+                "id": "run_all",
+                "uri": "proc://wellmanifest-poa/conformance/run-all/v1",
+                "desc": "Run POA conformance checks.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            },
+            {
+                "id": "resolve_urlni_binding",
+                "uri": "proc://wellmanifest-poa/urlni/resolve-binding/v1",
+                "desc": "Resolve explicit URLNI binding.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            },
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/saas-lifecycle/standard/dockuri.json",
+        app="wellmanifest-saas-lifecycle",
+        operations=[
+            {
+                "id": "run_all",
+                "uri": "proc://wellmanifest-saas-lifecycle/conformance/run-all/v1",
+                "desc": "Run SaaS lifecycle conformance checks.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            }
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/legal-lifecycle/standard/dockuri.json",
+        app="wellmanifest-legal-lifecycle",
+        operations=[
+            {
+                "id": "run_all",
+                "uri": "proc://wellmanifest-legal-lifecycle/conformance/run-all/v1",
+                "desc": "Run Legal lifecycle conformance checks.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            }
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/taskand/operations/dockuri.json",
+        app="wellmanifest-taskand",
+        operations=[
+            {
+                "id": "evaluate_delivery",
+                "uri": "proc://wellmanifest-taskand/delivery/evaluate/v1",
+                "desc": "Evaluate delivery observation read-only.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            }
+        ],
+    )
+    sym_dir = root / "wellmanifest/symlinked-standard/standard"
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    (sym_dir / "dockuri.json").symlink_to(root / "wellmanifest/poa/standard/dockuri.json")
+
+    registry = build_repo_registry([root], ttl_seconds=60)
+    catalog = registry["apiFitCatalog"]
+    ops = catalog["operations"]
+    uris = {row["uri"] for row in ops}
+    assert len(ops) == 7
+    assert uris == {
+        report_uri,
+        attestation_uri,
+        "proc://wellmanifest-poa/conformance/run-all/v1",
+        "proc://wellmanifest-poa/urlni/resolve-binding/v1",
+        "proc://wellmanifest-saas-lifecycle/conformance/run-all/v1",
+        "proc://wellmanifest-legal-lifecycle/conformance/run-all/v1",
+        "proc://wellmanifest-taskand/delivery/evaluate/v1",
+    }
+    assert obsolete_report_uri not in uris
+    assert catalog["executionAllowed"] is False
+    assert all(row["effects"] == ["read"] for row in ops)
+    assert apifit_uribus.catalog_snapshot(catalog) == catalog
+
+    by_uri = {row["uri"]: row for row in ops}
+    assert by_uri[report_uri]["owner"] == "wellmanifest/report"
+    assert by_uri[attestation_uri]["owner"] == "wellmanifest/validation-attestation"
+
+    reader = LocalCatalogReader(registry)
+    for valid_uri in (report_uri, attestation_uri):
+        preview = reader(
+            "/v1/poa/preview",
+            {
+                "uri": valid_uri,
+                "operation_id": by_uri[valid_uri]["id"],
+                "catalog_digest": catalog["catalogDigest"],
+            },
+        )
+        assert preview["executed"] is False
+        assert preview["executionAllowed"] is False
+
+    with pytest.raises(HTTPError) as rejected:
+        reader(
+            "/v1/poa/preview",
+            {
+                "uri": obsolete_report_uri,
+                "operation_id": f"wellmanifest/report:{obsolete_report_uri}",
+                "catalog_digest": catalog["catalogDigest"],
+            },
+        )
+    assert rejected.value.code == 409
