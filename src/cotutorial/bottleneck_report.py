@@ -827,6 +827,160 @@ def render_bottleneck_jsonl(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _md_cell(value: Any) -> str:
+    """Render a scalar or short mapping/sequence safely inside a Markdown table cell."""
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, Mapping):
+        text = ", ".join(f"{k}={value[k]}" for k in sorted(value))
+    elif isinstance(value, (list, tuple)):
+        text = ", ".join(_md_cell(item) for item in value)
+    else:
+        text = str(value)
+    text = text.replace("\r", " ").replace("\n", " ").replace("|", r"\|").strip()
+    return text if text else "-"
+
+
+def render_bottleneck_markdown(payload: Mapping[str, Any]) -> str:
+    """Render a bottleneck report or window comparison as deterministic read-only Markdown."""
+    if not isinstance(payload, Mapping):
+        raise ValueError("invalid_report_or_comparison_schema")
+    _scan_for_secrets(payload)
+
+    schema = payload.get("schema")
+    if schema == BOTTLENECK_REPORT_SCHEMA:
+        window = payload.get("window") if isinstance(payload.get("window"), Mapping) else {}
+        metrics = payload.get("metrics") if isinstance(payload.get("metrics"), Mapping) else {}
+        lines = [
+            f"# Bottleneck Report: {_md_cell(payload.get('scope_id'))} ({_md_cell(payload.get('release_id'))})",
+            "",
+            f"- `report_digest`: `{_md_cell(payload.get('report_digest'))}`",
+            f"- `window`: `{_md_cell(window.get('start'))}` .. `{_md_cell(window.get('end'))}` (observed_at `{_md_cell(window.get('observed_at'))}`)",
+            f"- `authority`: `{_md_cell(payload.get('authority'))}` | `execution_allowed`: `{_md_cell(payload.get('execution_allowed'))}` | `auto_import`: `{_md_cell(payload.get('auto_import'))}` | `acceptance_granted`: `{_md_cell(payload.get('acceptance_granted'))}` | `production_gate`: `{_md_cell(payload.get('production_gate'))}`",
+            "",
+            "## Metrics",
+            "",
+            "| Metric | Value |",
+            "|---|---|",
+        ]
+        for key in (
+            "total_records",
+            "unique_items",
+            "accepted_count",
+            "wip_count",
+            "rework_count",
+            "rework_rate",
+            "data_coverage",
+            "lead_time_status",
+            "lead_time_measurement_valid",
+        ):
+            lines.append(f"| `{key}` | {_md_cell(metrics.get(key))} |")
+
+        lines.extend(["", "## Stage Counts", ""])
+        stage_counts = payload.get("stage_counts") if isinstance(payload.get("stage_counts"), Mapping) else {}
+        if stage_counts:
+            lines.extend(["| Stage | Count |", "|---|---:|"])
+            for stage in sorted(stage_counts):
+                lines.append(f"| `{_md_cell(stage)}` | {_md_cell(stage_counts[stage])} |")
+        else:
+            lines.append("_none_")
+
+        lines.extend(["", "## Top Task Backlog", ""])
+        backlog = payload.get("task_backlog_summary")
+        if isinstance(backlog, Sequence) and not isinstance(backlog, (str, bytes)) and backlog:
+            lines.extend(["| Repo | Task | Blocked | Total | Blockers | Stages |", "|---|---|---:|---:|---|---|"])
+            for row in backlog[:10]:
+                if not isinstance(row, Mapping):
+                    continue
+                lines.append(
+                    f"| {_md_cell(row.get('repo'))} | `{_md_cell(row.get('task_id'))}` | "
+                    f"{_md_cell(row.get('blocked_criteria_count'))} | {_md_cell(row.get('total_criteria'))} | "
+                    f"{_md_cell(row.get('blocker_counts'))} | {_md_cell(row.get('stages'))} |"
+                )
+        else:
+            lines.append("_none_")
+
+        lines.extend(["", "## Waiting Summary", ""])
+        waiting = payload.get("waiting_summary")
+        if isinstance(waiting, Sequence) and not isinstance(waiting, (str, bytes)) and waiting:
+            lines.extend(["| Waiting Owner | Waiting Step | Count | Affected Repos |", "|---|---|---:|---|"])
+            for row in waiting:
+                if not isinstance(row, Mapping):
+                    continue
+                lines.append(
+                    f"| {_md_cell(row.get('waiting_owner'))} | {_md_cell(row.get('waiting_step'))} | "
+                    f"{_md_cell(row.get('count'))} | {_md_cell(row.get('affected_repos'))} |"
+                )
+        else:
+            lines.append("_none_")
+
+        lines.extend(["", "## Blocker Summary", ""])
+        blockers = payload.get("blocker_summary")
+        if isinstance(blockers, Sequence) and not isinstance(blockers, (str, bytes)) and blockers:
+            lines.extend(["| Blocker | Count | Affected Repos |", "|---|---:|---|"])
+            for row in blockers:
+                if not isinstance(row, Mapping):
+                    continue
+                lines.append(
+                    f"| `{_md_cell(row.get('blocker'))}` | {_md_cell(row.get('count'))} | "
+                    f"{_md_cell(row.get('affected_repos'))} |"
+                )
+        else:
+            lines.append("_none_")
+
+        lines.extend(["", "## Causal Hypotheses", ""])
+        hypotheses = payload.get("causal_hypotheses")
+        if isinstance(hypotheses, Sequence) and not isinstance(hypotheses, (str, bytes)) and hypotheses:
+            for item in hypotheses:
+                if isinstance(item, Mapping):
+                    lines.append(
+                        f"- {_md_cell(item.get('hypothesis'))} (`confirmed`: `{_md_cell(item.get('confirmed'))}`)"
+                    )
+                else:
+                    lines.append(f"- {_md_cell(item)}")
+        else:
+            lines.append("_none_")
+
+        return "\n".join(lines) + "\n"
+
+    if schema == WINDOW_COMPARISON_SCHEMA:
+        lines = [
+            f"# Bottleneck Window Comparison: {_md_cell(payload.get('scope_id'))} ({_md_cell(payload.get('release_id'))})",
+            "",
+            f"- `comparison_digest`: `{_md_cell(payload.get('comparison_digest'))}`",
+            f"- `status`: `{_md_cell(payload.get('status'))}`",
+            f"- `before_digest`: `{_md_cell(payload.get('before_digest'))}`",
+            f"- `after_digest`: `{_md_cell(payload.get('after_digest'))}`",
+            f"- `lead_time_status`: `{_md_cell(payload.get('lead_time_status'))}` (`lead_time_measurement_valid`: `{_md_cell(payload.get('lead_time_measurement_valid'))}`)",
+            f"- `authority`: `{_md_cell(payload.get('authority'))}` | `execution_allowed`: `{_md_cell(payload.get('execution_allowed'))}` | `auto_import`: `{_md_cell(payload.get('auto_import'))}` | `acceptance_granted`: `{_md_cell(payload.get('acceptance_granted'))}` | `production_gate`: `{_md_cell(payload.get('production_gate'))}`",
+            "",
+            "## Window Deltas",
+            "",
+        ]
+        deltas = payload.get("deltas") if isinstance(payload.get("deltas"), Mapping) else {}
+        if deltas:
+            lines.extend(["| Metric | Delta |", "|---|---:|"])
+            for key in sorted(deltas):
+                lines.append(f"| `{_md_cell(key)}` | {_md_cell(deltas[key])} |")
+        else:
+            lines.append("_none_")
+
+        lines.extend(["", "## Cohort Summary", ""])
+        cohort = payload.get("cohort_summary") if isinstance(payload.get("cohort_summary"), Mapping) else {}
+        if cohort:
+            lines.extend(["| Field | Value |", "|---|---|"])
+            for key in sorted(cohort):
+                lines.append(f"| `{_md_cell(key)}` | {_md_cell(cohort[key])} |")
+        else:
+            lines.append("_none_")
+
+        return "\n".join(lines) + "\n"
+
+    raise ValueError("invalid_report_or_comparison_schema")
+
+
 def _extract_rows_with_default_observed(
     source: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
     keys: tuple[str, ...],

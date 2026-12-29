@@ -579,6 +579,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bn.add_argument("--urg-audits", action="append", default=[], metavar="PATH", help="URG evidence-file audit JSON file (repeatable)")
     p_bn.add_argument("--planfile-tasks", action="append", default=[], metavar="PATH", help="Planfile tasks JSON file (repeatable)")
     p_bn.add_argument("--jsonl", action="store_true", help="Emit deterministic JSONL (single snapshot only)")
+    p_bn.add_argument("--markdown", action="store_true", help="Emit deterministic read-only Markdown")
     p_bn.add_argument("--json", action="store_true", help="Emit JSON output")
 
     from cotutorial.wellman_gate_probe import register_wellman_gate_probe_parser
@@ -2105,6 +2106,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             compare_bottleneck_windows,
             project_bottleneck_records,
             render_bottleneck_jsonl,
+            render_bottleneck_markdown,
         )
 
         def _load_json_payload(raw_path: str, *, allow_list: bool = False) -> dict | list:
@@ -2242,10 +2244,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if has_external_sources
                 else None
             )
+            if sum(bool(flag) for flag in (args.json, args.jsonl, args.markdown)) > 1:
+                raise ValueError("conflicting_output_format_flags")
             before = _build_from_snapshot(_load_json_payload(args.input), extra_sources)
             if args.compare_after:
+                if args.jsonl:
+                    raise ValueError("jsonl_not_supported_with_compare_after")
                 after = _build_from_snapshot(_load_json_payload(args.compare_after))
                 comparison = compare_bottleneck_windows(before, after)
+                if args.markdown:
+                    print(render_bottleneck_markdown(comparison), end="")
+                    return 0
                 if args.json:
                     print(json.dumps(comparison, indent=2, ensure_ascii=False))
                 else:
@@ -2253,6 +2262,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         f"Bottleneck comparison: status={comparison['status']} "
                         f"digest={comparison['comparison_digest']}"
                     )
+                return 0
+            if args.markdown:
+                print(render_bottleneck_markdown(before), end="")
                 return 0
             if args.jsonl:
                 print(render_bottleneck_jsonl(before), end="")

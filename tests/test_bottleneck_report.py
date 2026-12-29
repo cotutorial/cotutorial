@@ -1173,3 +1173,142 @@ def test_project_and_cli_preserve_urg_evidence_bound_and_valid_json_bound(tmp_pa
     assert cli_out["acceptance_granted"] is False
     assert cli_out["production_gate"] == "HOLD"
 
+
+def test_render_bottleneck_markdown_report_determinism_escaping_and_guards():
+    from cotutorial.bottleneck_report import (
+        build_bottleneck_report,
+        render_bottleneck_markdown,
+    )
+
+    kwargs = _base_kwargs(
+        observed_at="2026-12-29T14:26:00Z",
+        records=[
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "task|pipe\nline",
+                "criterion_id": "c-1",
+                "stage": "UNKNOWN",
+                "blockers": ["missing_text"],
+                "waiting_owner": "agent:urg",
+                "waiting_step": "criterion_text",
+                "observed_at": "2026-12-29T14:20:00Z",
+            }
+        ],
+        causal_hypotheses=["Backlog driven by missing text"],
+    )
+    report = build_bottleneck_report(**kwargs)
+    md1 = render_bottleneck_markdown(report)
+    md2 = render_bottleneck_markdown(report)
+    assert md1 == md2
+    assert md1.endswith("\n") and not md1.endswith("\n\n")
+    assert report["report_digest"] in md1
+    assert "`production_gate`: `HOLD`" in md1
+    assert "`execution_allowed`: `false`" in md1
+    assert "`acceptance_granted`: `false`" in md1
+    assert "NO_VALID_LEAD_TIME_MEASUREMENT" in md1
+    assert "## Top Task Backlog" in md1
+    assert "## Waiting Summary" in md1
+    assert "## Blocker Summary" in md1
+    assert "## Causal Hypotheses" in md1
+    assert r"task\|pipe line" in md1
+    assert "Backlog driven by missing text" in md1
+
+    with pytest.raises(ValueError, match="invalid_report_or_comparison_schema"):
+        render_bottleneck_markdown({"schema": "unknown/v0"})
+
+    secret_token = "gh" + "p_" + "A" * 24
+    tampered = dict(report)
+    tampered["scope_id"] = secret_token
+    with pytest.raises(ValueError, match="secret_material_forbidden"):
+        render_bottleneck_markdown(tampered)
+
+
+def test_cli_bottleneck_report_markdown_single_compare_and_flag_conflicts(tmp_path, capsys):
+    from cotutorial.bottleneck_report import (
+        build_bottleneck_report,
+        compare_bottleneck_windows,
+        render_bottleneck_markdown,
+    )
+    from cotutorial.cli import main
+
+    before_kwargs = _base_kwargs(
+        observed_at="2026-12-29T14:26:00Z",
+        records=[
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "ur-01",
+                "criterion_id": "c-1",
+                "stage": "UNKNOWN",
+                "blockers": ["missing_evidence_ref"],
+                "waiting_owner": "agent:urg",
+                "waiting_step": "evidence_binding",
+                "observed_at": "2026-12-29T14:20:00Z",
+            }
+        ],
+    )
+    after_kwargs = _base_kwargs(
+        observed_at="2026-12-29T14:56:00Z",
+        records=[
+            {
+                "repo": "wellmanifest/urg",
+                "task_id": "ur-01",
+                "criterion_id": "c-1",
+                "stage": "EVIDENCE_BOUND",
+                "blockers": [],
+                "observed_at": "2026-12-29T14:50:00Z",
+            }
+        ],
+    )
+    snap_b = tmp_path / "before.json"
+    snap_a = tmp_path / "after.json"
+    snap_b.write_text(json.dumps(before_kwargs), encoding="utf-8")
+    snap_a.write_text(json.dumps(after_kwargs), encoding="utf-8")
+
+    assert main(["bottleneck-report", "--input", str(snap_b), "--markdown"]) == 0
+    out_single = capsys.readouterr().out
+    expected_single = render_bottleneck_markdown(build_bottleneck_report(**before_kwargs))
+    assert out_single == expected_single
+
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap_b),
+                "--compare-after",
+                str(snap_a),
+                "--markdown",
+            ]
+        )
+        == 0
+    )
+    out_cmp = capsys.readouterr().out
+    expected_cmp = render_bottleneck_markdown(
+        compare_bottleneck_windows(
+            build_bottleneck_report(**before_kwargs),
+            build_bottleneck_report(**after_kwargs),
+        )
+    )
+    assert out_cmp == expected_cmp
+    assert "# Bottleneck Window Comparison:" in out_cmp
+    assert "## Window Deltas" in out_cmp
+    assert "## Cohort Summary" in out_cmp
+
+    assert main(["bottleneck-report", "--input", str(snap_b), "--markdown", "--json"]) == 2
+    capsys.readouterr()
+    assert main(["bottleneck-report", "--input", str(snap_b), "--markdown", "--jsonl"]) == 2
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap_b),
+                "--compare-after",
+                str(snap_a),
+                "--jsonl",
+            ]
+        )
+        == 2
+    )
+    capsys.readouterr()
