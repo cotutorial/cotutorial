@@ -585,6 +585,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default="default",
         help="Stable domain label for partitioned registry output",
     )
+    p_repo_reg.add_argument(
+        "--markdown",
+        action="store_true",
+        help="Emit deterministic read-only Markdown summary (requires --partitioned)",
+    )
     p_repo_reg.add_argument("--json", action="store_true")
 
     p_bn = sub.add_parser("bottleneck-report", help="Generate a read-only bottleneck report and optional two-window comparison (Atlas r6.56)")
@@ -2095,13 +2100,22 @@ def _main(argv: Optional[List[str]] = None) -> int:
             build_partitioned_repo_registries,
             build_repo_registry,
             default_registry_path,
+            render_partitioned_repo_registry_markdown,
             write_partitioned_repo_registries,
             write_repo_registry,
         )
 
         output = Path(args.output) if args.output else default_registry_path()
         include_v1 = True if getattr(args, "include_dockuri_v1", None) else None
-        if getattr(args, "partitioned", False):
+        want_md = bool(getattr(args, "markdown", False))
+        want_part = bool(getattr(args, "partitioned", False))
+        if want_md and not want_part:
+            print("--markdown requires --partitioned", file=sys.stderr)
+            return 2
+        if want_md and args.json:
+            print("--json and --markdown are mutually exclusive", file=sys.stderr)
+            return 2
+        if want_part:
             try:
                 bundle = build_partitioned_repo_registries(
                     roots=args.root,
@@ -2117,6 +2131,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 else:
                     print(f"Nie można wygenerować rejestru: {exc}")
                 return 2
+            if want_md:
+                print(render_partitioned_repo_registry_markdown(bundle), end="")
+                return 0
             summary = {
                 "schema": "cotutorial.repo-registry-partition-result/v1",
                 "path": written["indexPath"],

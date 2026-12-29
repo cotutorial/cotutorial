@@ -1,0 +1,78 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-312",
+  "summary": "Add deterministic Markdown renderer and --markdown flag for partitioned repo-registry CLI",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-312/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "46cc99c289284993cfc5ad369c10414274de3fa8",
+    "targetBranch": "main",
+    "outcome": "Add single-pass _md_cell() and render_partitioned_repo_registry_markdown() in src/cotutorial/repo_registry.py and --markdown CLI flag on cotutorial repo-registry --partitioned in src/cotutorial/cli.py, plus 3 regression tests in tests/test_repo_registry.py.",
+    "nonGoals": [
+      "Raising or bypassing MAX_OPERATIONS=64",
+      "Adding runtime dependencies"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Emit deterministic read-only Markdown directly from the partitioned bundle produced by build_partitioned_repo_registries() while enforcing mutual exclusion with --json.",
+      "components": [
+        {
+          "name": "repo-registry-partition-markdown",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "src/cotutorial/cli.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Expose render_partitioned_repo_registry_markdown() and repo-registry --partitioned --markdown."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "project/ticket-312/README.md"
+      }
+    ]
+  }
+}
