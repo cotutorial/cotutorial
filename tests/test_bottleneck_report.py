@@ -1015,3 +1015,75 @@ def test_priority43_and_lane_e_consolidated_readback_three_source_cli(tmp_path, 
     assert cli_out["metrics"]["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
     assert cli_out["acceptance_granted"] is False
     assert cli_out["production_gate"] == "HOLD"
+
+
+def test_task_backlog_summary_ranking_and_determinism():
+    records = [
+        {
+            "repo": "wellmanifest/report",
+            "task_id": "t-small",
+            "criterion_id": "c-1",
+            "version": "1",
+            "stage": "UNKNOWN",
+            "producer_actor": "agent:doc",
+            "blockers": ["missing_text"],
+            "observed_at": "2026-12-29T10:00:00Z",
+        },
+        {
+            "repo": "wellmanifest/urg",
+            "task_id": "t-big",
+            "criterion_id": "c-1",
+            "version": "1",
+            "stage": "UNKNOWN",
+            "producer_actor": "agent:urg",
+            "blockers": ["missing_evidence_ref"],
+            "observed_at": "2026-12-29T10:00:00Z",
+        },
+        {
+            "repo": "wellmanifest/urg",
+            "task_id": "t-big",
+            "criterion_id": "c-2",
+            "version": "1",
+            "stage": "TESTED",
+            "producer_actor": "agent:urg",
+            "observed_at": "2026-12-29T10:15:00Z",
+        },
+        {
+            "repo": "wellmanifest/urg",
+            "task_id": "t-big",
+            "criterion_id": "c-3",
+            "version": "1",
+            "stage": "ACCEPTED",
+            "producer_actor": "agent:urg",
+            "independent_verifier": "app/validator",
+            "evidence_ref": "receipt:urg:16",
+            "source_hash": "sha256:" + "1" * 64,
+        },
+        {
+            "repo": "wellmanifest/poa",
+            "task_id": "t-done",
+            "criterion_id": "c-1",
+            "version": "1",
+            "stage": "ACCEPTED",
+            "producer_actor": "agent:poa",
+            "independent_verifier": "app/validator",
+            "evidence_ref": "receipt:poa:27",
+            "source_hash": "sha256:" + "2" * 64,
+        },
+    ]
+    r1 = build_bottleneck_report(records, **_base_kwargs())
+    r2 = build_bottleneck_report(list(reversed(records)), **_base_kwargs())
+    assert r1["report_digest"] == r2["report_digest"]
+    backlog = r1["task_backlog_summary"]
+    assert [(row["repo"], row["task_id"], row["blocked_criteria_count"]) for row in backlog] == [
+        ("wellmanifest/urg", "t-big", 2),
+        ("wellmanifest/report", "t-small", 1),
+    ]
+    big = backlog[0]
+    assert big["total_criteria"] == 3
+    assert big["accepted_criteria_count"] == 1
+    assert big["has_missing_evidence_ref"] is True
+    assert big["has_missing_text"] is False
+    assert big["waiting_owners"] == ["UNASSIGNED_INDEPENDENT_VERIFIER", "agent:urg"]
+    assert big["waiting_steps"] == ["evidence_binding", "independent_acceptance"]
+    assert backlog[1]["has_missing_text"] is True

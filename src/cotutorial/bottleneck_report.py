@@ -466,6 +466,7 @@ def build_bottleneck_report(
     blocker_counts: dict[str, int] = defaultdict(int)
     blocker_repos: dict[str, set[str]] = defaultdict(set)
     waiting_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    task_buckets: dict[tuple[str, str], dict[str, Any]] = {}
     repo_agg: dict[str, dict[str, Any]] = {}
     assigned_to_merged: list[float] = []
     merged_to_accepted: list[float] = []
@@ -516,6 +517,33 @@ def build_bottleneck_report(
             blocker_counts[blk] += 1
             blocker_repos[blk].add(repo)
             bucket["blocker_counts"][blk] = bucket["blocker_counts"].get(blk, 0) + 1
+        t_bucket = task_buckets.setdefault(
+            (repo, item["task_id"]),
+            {
+                "total_criteria": 0,
+                "blocked_criteria_count": 0,
+                "accepted_criteria_count": 0,
+                "stages": {},
+                "blocker_counts": {},
+                "waiting_owners": set(),
+                "waiting_steps": set(),
+                "ages": [],
+            },
+        )
+        t_bucket["total_criteria"] += 1
+        t_bucket["stages"][st] = t_bucket["stages"].get(st, 0) + 1
+        if st == "ACCEPTED":
+            t_bucket["accepted_criteria_count"] += 1
+        else:
+            t_bucket["blocked_criteria_count"] += 1
+            if item["waiting_owner"]:
+                t_bucket["waiting_owners"].add(item["waiting_owner"])
+            if item["waiting_step"]:
+                t_bucket["waiting_steps"].add(item["waiting_step"])
+            if item["blocked_age_seconds"] is not None:
+                t_bucket["ages"].append(item["blocked_age_seconds"])
+        for blk in item["blockers"]:
+            t_bucket["blocker_counts"][blk] = t_bucket["blocker_counts"].get(blk, 0) + 1
         if item["assigned_to_merged_seconds"] is not None:
             assigned_to_merged.append(item["assigned_to_merged_seconds"])
         if item["merged_to_accepted_seconds"] is not None:
@@ -567,6 +595,27 @@ def build_bottleneck_report(
             waiting_buckets.items(),
             key=lambda pair: (-pair[1]["count"], pair[0][0], pair[0][1]),
         )
+    ]
+    task_backlog_summary = [
+        {
+            "repo": repo,
+            "task_id": task_id,
+            "total_criteria": data["total_criteria"],
+            "blocked_criteria_count": data["blocked_criteria_count"],
+            "accepted_criteria_count": data["accepted_criteria_count"],
+            "stages": dict(sorted(data["stages"].items())),
+            "blocker_counts": dict(sorted(data["blocker_counts"].items())),
+            "waiting_owners": sorted(data["waiting_owners"]),
+            "waiting_steps": sorted(data["waiting_steps"]),
+            "has_missing_text": "missing_text" in data["blocker_counts"],
+            "has_missing_evidence_ref": "missing_evidence_ref" in data["blocker_counts"],
+            "oldest_blocked_age_seconds": max(data["ages"]) if data["ages"] else None,
+        }
+        for (repo, task_id), data in sorted(
+            task_buckets.items(),
+            key=lambda pair: (-pair[1]["blocked_criteria_count"], pair[0][0], pair[0][1]),
+        )
+        if data["blocked_criteria_count"] > 0
     ]
     lead_time_sample_count = (
         len(assigned_to_merged)
@@ -624,6 +673,7 @@ def build_bottleneck_report(
         "per_repo": per_repo,
         "blocker_summary": blocker_summary,
         "waiting_summary": waiting_summary,
+        "task_backlog_summary": task_backlog_summary,
         "causal_hypotheses": hypotheses,
         "catalog_scopes": scopes_payload,
         "items": items,
