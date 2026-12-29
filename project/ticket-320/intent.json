@@ -17,7 +17,8 @@
     "docs/HELP.md",
     "docs/OPERATIONS.md",
     "pyproject.toml",
-    "uriprocess.json"
+    "uriprocess.json",
+    "docs/HELP.json"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -34,10 +35,10 @@
       "Publishing, tagging or installing the release.",
       "Changing behavior or dependencies."
     ],
-    "complexity": "S",
+    "complexity": "M",
     "estimatedMinutes": 15,
     "budgets": {
-      "maxImplementationFiles": 5,
+      "maxImplementationFiles": 6,
       "maxAffectedComponents": 1,
       "maxPublicInterfaceChanges": 0,
       "maxRuntimeDependencies": 0
@@ -53,7 +54,8 @@
             "pyproject.toml",
             "dockuri.json",
             "uriprocess.json",
-            "docs/HELP.md"
+            "docs/HELP.md",
+            "docs/HELP.json"
           ]
         }
       ],
