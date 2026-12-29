@@ -14,9 +14,12 @@ from cotutorial.ask import plan
 from cotutorial.diagnostic_catalog import narrow_choices
 from cotutorial.repo_registry import (
     CATALOG_SCHEMA,
+    MAX_OPERATIONS,
+    PARTITION_SCHEMA,
     SCHEMA,
     LocalCatalogReader,
     build_diagnostic_catalog,
+    build_partitioned_repo_registries,
     build_repo_registry,
     load_repo_registry,
     refresh_repo_registry,
@@ -1121,3 +1124,133 @@ def test_dockuri_manifest_v1_pinned_report_attestation_and_standard_consumer_par
             },
         )
     assert rejected.value.code == 409
+
+
+def test_partitioned_repo_registries_splits_over_cap_with_complete_uri_union(tmp_path):
+    root = tmp_path / "workspace"
+    for r_idx in range(4):
+        rel = f"wellmanifest/pkg-{r_idx}"
+        _repo(root, rel, revision=str(r_idx + 1) * 40, pyproject=True)
+        ops = [
+            {
+                "id": f"pkg_{r_idx}_op_{o_idx:02d}",
+                "uri": f"proc://wellmanifest-pkg-{r_idx}/op-{o_idx:02d}/v1",
+                "desc": f"Synthetic read-only op {o_idx}.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            }
+            for o_idx in range(20)
+        ]
+        _write_dockuri_v1(
+            root / rel / "operations" / "dockuri.json",
+            app=f"wellmanifest-pkg-{r_idx}",
+            operations=ops,
+        )
+
+    fixed_now = "2026-12-29T16:50:00Z"
+    with pytest.raises(ValueError, match="too many operations for ApiFit catalog"):
+        build_repo_registry([root], now=fixed_now, ttl_seconds=60, include_dockuri_v1=True)
+
+    p1 = build_partitioned_repo_registries(
+        [root],
+        now=fixed_now,
+        ttl_seconds=60,
+        include_dockuri_v1=True,
+        max_operations_per_partition=MAX_OPERATIONS,
+        domain_name="lifecycle-policy",
+    )
+    p2 = build_partitioned_repo_registries(
+        [root],
+        now=fixed_now,
+        ttl_seconds=60,
+        include_dockuri_v1=True,
+        max_operations_per_partition=MAX_OPERATIONS,
+        domain_name="lifecycle-policy",
+    )
+
+    assert p1["schema"] == PARTITION_SCHEMA
+    assert p1["domain"] == "lifecycle-policy"
+    assert p1["maxOperationsCap"] == 64
+    assert p1["maxOperationsPerPartition"] == 64
+    assert p1["partitionCount"] == 2
+    assert [part["operationCount"] for part in p1["partitions"]] == [60, 20]
+    assert p1["totalRepositories"] == 4
+    assert p1["totalOperations"] == 80
+    assert p1["completeUnionVerified"] is True
+    assert p1["duplicateUriCount"] == 0
+    assert p1["missingOperationCount"] == 0
+    assert p1["unionUriDigest"] == p2["unionUriDigest"]
+    assert p1["partitionDigest"] == p2["partitionDigest"]
+    assert p1["executionAllowed"] is False
+    assert p1["authority"] == "advisory_only"
+    assert p1["autoImport"] is False
+    assert p1["acceptanceGranted"] is False
+    assert p1["productionGate"] == "HOLD"
+
+    for part in p1["partitions"]:
+        assert part["operationCount"] <= MAX_OPERATIONS
+        reader = LocalCatalogReader(part["registry"])
+        op = part["registry"]["apiFitCatalog"]["operations"][0]
+        preview = reader(
+            "/v1/poa/preview",
+            {
+                "uri": op["uri"],
+                "operation_id": op["id"],
+                "catalog_digest": part["catalogDigest"],
+            },
+        )
+        assert preview["executed"] is False
+        assert preview["executionAllowed"] is False
+
+
+def test_partitioned_repo_registries_forbids_cap_bypass(tmp_path):
+    root = tmp_path / "empty"
+    root.mkdir()
+    for bad_cap in (MAX_OPERATIONS + 1, 0, -1, True):
+        with pytest.raises(ValueError, match="max_operations_per_partition"):
+            build_partitioned_repo_registries([root], max_operations_per_partition=bad_cap)
+
+
+def test_partitioned_repo_registries_rejects_oversized_single_repo(tmp_path):
+    root = tmp_path / "workspace"
+    rel = "wellmanifest/big"
+    _repo(root, rel, revision="a" * 40, pyproject=True)
+    ops = [
+        {
+            "id": f"big_op_{idx}",
+            "uri": f"proc://wellmanifest-big/op-{idx}/v1",
+            "desc": "Synthetic read-only op.",
+            "effects": ["read"],
+            "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+            "outputSchema": {"type": "object"},
+        }
+        for idx in range(5)
+    ]
+    _write_dockuri_v1(root / rel / "operations" / "dockuri.json", app="wellmanifest-big", operations=ops)
+    with pytest.raises(ValueError, match="repository exceeds max_operations_per_partition"):
+        build_partitioned_repo_registries([root], include_dockuri_v1=True, max_operations_per_partition=4)
+
+
+def test_partitioned_repo_registries_rejects_duplicate_uri_across_repos(tmp_path):
+    root = tmp_path / "workspace"
+    shared_uri = "proc://wellmanifest-shared/dup/v1"
+    for name in ("alpha", "beta"):
+        rel = f"wellmanifest/{name}"
+        _repo(root, rel, revision="b" * 40, pyproject=True)
+        _write_dockuri_v1(
+            root / rel / "operations" / "dockuri.json",
+            app=f"wellmanifest-{name}",
+            operations=[
+                {
+                    "id": f"{name}_dup",
+                    "uri": shared_uri,
+                    "desc": "Colliding URI.",
+                    "effects": ["read"],
+                    "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                    "outputSchema": {"type": "object"},
+                }
+            ],
+        )
+    with pytest.raises(ValueError, match="duplicate operation uri"):
+        build_partitioned_repo_registries([root], include_dockuri_v1=True, max_operations_per_partition=64)
