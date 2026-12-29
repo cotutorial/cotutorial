@@ -569,6 +569,22 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Include read-only operations from operations/, profiles/, and standard/dockuri.json (wellmanifest.dockuri/manifest/v1)",
     )
+    p_repo_reg.add_argument(
+        "--partitioned",
+        action="store_true",
+        help="Partition workspace into bounded ApiFit catalogs (<= 64 ops each) without bypassing MAX_OPERATIONS",
+    )
+    p_repo_reg.add_argument(
+        "--max-operations-per-partition",
+        type=int,
+        default=64,
+        help="Maximum operations per partition (1-64; cannot exceed ApiFit MAX_OPERATIONS)",
+    )
+    p_repo_reg.add_argument(
+        "--domain-name",
+        default="default",
+        help="Stable domain label for partitioned registry output",
+    )
     p_repo_reg.add_argument("--json", action="store_true")
 
     p_bn = sub.add_parser("bottleneck-report", help="Generate a read-only bottleneck report and optional two-window comparison (Atlas r6.56)")
@@ -2075,11 +2091,64 @@ def _main(argv: Optional[List[str]] = None) -> int:
         ) else 2
 
     if args.command == "repo-registry":
-        from cotutorial.repo_registry import build_repo_registry, default_registry_path, write_repo_registry
+        from cotutorial.repo_registry import (
+            build_partitioned_repo_registries,
+            build_repo_registry,
+            default_registry_path,
+            write_partitioned_repo_registries,
+            write_repo_registry,
+        )
 
         output = Path(args.output) if args.output else default_registry_path()
+        include_v1 = True if getattr(args, "include_dockuri_v1", None) else None
+        if getattr(args, "partitioned", False):
+            try:
+                bundle = build_partitioned_repo_registries(
+                    roots=args.root,
+                    ttl_seconds=args.ttl_seconds,
+                    include_dockuri_v1=include_v1,
+                    max_operations_per_partition=args.max_operations_per_partition,
+                    domain_name=args.domain_name,
+                )
+                written = write_partitioned_repo_registries(bundle, output)
+            except (OSError, ValueError) as exc:
+                if args.json:
+                    print(json.dumps({"error": "registry_failed", "detail": str(exc)}, ensure_ascii=False))
+                else:
+                    print(f"Nie można wygenerować rejestru: {exc}")
+                return 2
+            summary = {
+                "schema": "cotutorial.repo-registry-partition-result/v1",
+                "path": written["indexPath"],
+                "partitionPaths": written["partitionPaths"],
+                "domain": bundle["domain"],
+                "generatedAt": bundle["generatedAt"],
+                "partitionCount": bundle["partitionCount"],
+                "repositories": bundle["totalRepositories"],
+                "operations": bundle["totalOperations"],
+                "maxOperationsCap": bundle["maxOperationsCap"],
+                "maxOperationsPerPartition": bundle["maxOperationsPerPartition"],
+                "completeUnionVerified": bundle["completeUnionVerified"],
+                "duplicateUriCount": bundle["duplicateUriCount"],
+                "missingOperationCount": bundle["missingOperationCount"],
+                "unionUriDigest": bundle["unionUriDigest"],
+                "partitionDigest": bundle["partitionDigest"],
+                "executionAllowed": False,
+                "authority": "advisory_only",
+                "autoImport": False,
+                "acceptanceGranted": False,
+                "productionGate": "HOLD",
+            }
+            if args.json:
+                print(json.dumps(summary, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"Partitioned repo registry: {summary['partitionCount']} partitions, "
+                    f"{summary['repositories']} repositories, {summary['operations']} ApiFit operations "
+                    f"-> {written['indexPath']}"
+                )
+            return 0
         try:
-            include_v1 = True if getattr(args, "include_dockuri_v1", None) else None
             registry = build_repo_registry(
                 roots=args.root,
                 ttl_seconds=args.ttl_seconds,

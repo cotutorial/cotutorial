@@ -1172,6 +1172,48 @@ def write_repo_registry(registry: Mapping[str, Any], output: str | Path) -> Path
     return path
 
 
+def write_partitioned_repo_registries(
+    bundle: Mapping[str, Any], output: str | Path
+) -> dict[str, Any]:
+    """Write each bounded partition registry plus a lightweight index manifest."""
+    if (
+        not isinstance(bundle, Mapping)
+        or bundle.get("schema") != PARTITION_SCHEMA
+        or not isinstance(bundle.get("partitions"), list)
+    ):
+        raise ValueError("invalid partitioned repo registry schema")
+    index_path = Path(output).expanduser()
+    suffix = index_path.suffix or ".json"
+    part_paths: list[Path] = []
+    partition_refs: list[dict[str, Any]] = []
+    for part in bundle["partitions"]:
+        if not isinstance(part, Mapping) or not isinstance(part.get("registry"), Mapping):
+            raise ValueError("invalid partitioned repo registry entry")
+        idx = int(part["partitionIndex"])
+        part_path = index_path.with_name(f"{index_path.stem}.part-{idx:02d}{suffix}")
+        written_part = write_repo_registry(part["registry"], part_path)
+        part_paths.append(written_part)
+        partition_refs.append(
+            {
+                "partitionId": part["partitionId"],
+                "partitionIndex": idx,
+                "repositoryCount": part["repositoryCount"],
+                "operationCount": part["operationCount"],
+                "repositories": list(part["repositories"]),
+                "catalogDigest": part["catalogDigest"],
+                "revision": part["revision"],
+                "path": str(written_part),
+            }
+        )
+    index_payload = {k: v for k, v in bundle.items() if k != "partitions"}
+    index_payload["partitions"] = partition_refs
+    written_index = write_repo_registry(index_payload, index_path)
+    return {
+        "indexPath": str(written_index),
+        "partitionPaths": [str(p) for p in part_paths],
+    }
+
+
 def load_repo_registry(path: str | Path, *, refresh: bool = True) -> dict[str, Any]:
     raw = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:

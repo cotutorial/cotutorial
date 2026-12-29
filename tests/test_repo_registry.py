@@ -1254,3 +1254,113 @@ def test_partitioned_repo_registries_rejects_duplicate_uri_across_repos(tmp_path
         )
     with pytest.raises(ValueError, match="duplicate operation uri"):
         build_partitioned_repo_registries([root], include_dockuri_v1=True, max_operations_per_partition=64)
+
+
+def test_cli_repo_registry_partitioned_writes_bounded_parts_and_index(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    root = tmp_path / "workspace"
+    for idx in range(10):
+        rel = f"wellmanifest/svc-{idx:02d}"
+        _repo(root, rel, revision=f"{idx:040x}", pyproject=True)
+        ops = [
+            {
+                "id": f"svc_{idx:02d}_op_{op_idx}",
+                "uri": f"proc://wellmanifest-svc-{idx:02d}/op-{op_idx}/v1",
+                "desc": "Synthetic read-only op.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            }
+            for op_idx in range(2)
+        ]
+        _write_dockuri_v1(
+            root / rel / "operations" / "dockuri.json",
+            app=f"wellmanifest-svc-{idx:02d}",
+            operations=ops,
+        )
+
+    output = tmp_path / "out" / "wellmanifest.json"
+    rc = main(
+        [
+            "repo-registry",
+            "--root",
+            str(root),
+            "--output",
+            str(output),
+            "--include-dockuri-v1",
+            "--partitioned",
+            "--max-operations-per-partition",
+            "6",
+            "--domain-name",
+            "synthetic-domain",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["schema"] == "cotutorial.repo-registry-partition-result/v1"
+    assert summary["domain"] == "synthetic-domain"
+    assert summary["partitionCount"] == 4
+    assert summary["repositories"] == 10
+    assert summary["operations"] == 20
+    assert summary["maxOperationsCap"] == MAX_OPERATIONS
+    assert summary["maxOperationsPerPartition"] == 6
+    assert summary["completeUnionVerified"] is True
+    assert summary["duplicateUriCount"] == 0
+    assert summary["missingOperationCount"] == 0
+    assert summary["executionAllowed"] is False
+    assert summary["authority"] == "advisory_only"
+    assert summary["autoImport"] is False
+    assert summary["acceptanceGranted"] is False
+    assert summary["productionGate"] == "HOLD"
+    assert Path(summary["path"]).is_file()
+    assert len(summary["partitionPaths"]) == 4
+
+    for part_path in summary["partitionPaths"]:
+        part_registry = load_repo_registry(part_path, refresh=False)
+        ops = part_registry["apiFitCatalog"]["operations"]
+        assert 1 <= len(ops) <= 6
+        reader = LocalCatalogReader(part_registry)
+        op = ops[0]
+        preview = reader(
+            "/v1/poa/preview",
+            {
+                "uri": op["uri"],
+                "operation_id": op["id"],
+                "catalog_digest": part_registry["apiFitCatalog"]["catalogDigest"],
+            },
+        )
+        assert preview["executed"] is False
+        assert preview["executionAllowed"] is False
+
+
+def test_cli_repo_registry_partitioned_rejects_cap_bypass(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    root = tmp_path / "empty"
+    root.mkdir()
+    output = tmp_path / "out.json"
+    rc = main(
+        [
+            "repo-registry",
+            "--root",
+            str(root),
+            "--output",
+            str(output),
+            "--partitioned",
+            "--max-operations-per-partition",
+            "65",
+            "--json",
+        ]
+    )
+    assert rc == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"] == "registry_failed"
+
+
+def test_write_partitioned_repo_registries_rejects_invalid_schema(tmp_path):
+    from cotutorial.repo_registry import write_partitioned_repo_registries
+
+    with pytest.raises(ValueError, match="invalid partitioned repo registry schema"):
+        write_partitioned_repo_registries({"schema": "wrong"}, tmp_path / "idx.json")

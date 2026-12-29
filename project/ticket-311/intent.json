@@ -1,0 +1,79 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-311",
+  "summary": "Add CLI --partitioned support and partition writer for bounded ApiFit repo registries",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-311/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "0357adb927d4165589b5ac0aa0c126d8e44436aa",
+    "targetBranch": "main",
+    "outcome": "Add write_partitioned_repo_registries() in src/cotutorial/repo_registry.py and --partitioned / --max-operations-per-partition / --domain-name flags on the repo-registry CLI command in src/cotutorial/cli.py without bypassing MAX_OPERATIONS=64, plus 3 regression tests in tests/test_repo_registry.py.",
+    "nonGoals": [
+      "Do not raise or bypass MAX_OPERATIONS=64",
+      "Do not change non-partitioned repo-registry output format",
+      "No runtime dependency additions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Reuse build_partitioned_repo_registries() and write_repo_registry() so every written partition file is a standalone sealed cotutorial.repo-registry/v1 snapshot within MAX_OPERATIONS=64 accompanied by a lightweight index JSON.",
+      "components": [
+        {
+          "name": "repo-registry-partition-cli",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "src/cotutorial/cli.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Expose write_partitioned_repo_registries() and repo-registry --partitioned CLI flags."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket branch commit or close the pull request before merge."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest -q tests/test_repo_registry.py"
+        ],
+        "evidence": "project/ticket-311/README.md"
+      }
+    ]
+  }
+}
