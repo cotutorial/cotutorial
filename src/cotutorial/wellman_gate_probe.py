@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import sys
 from collections.abc import Mapping, Sequence
@@ -15,6 +16,108 @@ TUTORIAL_SCHEMA = "cotutorial.tutorial/v1"
 MAX_PROBE_JSON_BYTES = 2_097_152
 _PRECONDITION_PREFIX = "GOV-WORKTREE-ADMISSION-"
 _TMP_ROOT = Path("/tmp").resolve()
+_SECRET_VALUE_RE = re.compile(
+    r"(?:"
+    + "gh"
+    + r"p_|"
+    + "github_"
+    + r"pat_|"
+    + "sk"
+    + r"-[A-Za-z0-9_-]{12,}|"
+    + "AK"
+    + r"IA[0-9A-Z]{16}|"
+    + "PRIV"
+    + r"ATE KEY|"
+    + r"bearer\s+[A-Za-z0-9._-]{16,})",
+    re.IGNORECASE,
+)
+
+
+def _scan_for_secrets(value: Any) -> None:
+    if isinstance(value, str):
+        if _SECRET_VALUE_RE.search(value):
+            raise ValueError("secret_material_forbidden")
+    elif isinstance(value, Mapping):
+        for key, child in value.items():
+            if isinstance(key, str):
+                _scan_for_secrets(key)
+            _scan_for_secrets(child)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _scan_for_secrets(item)
+
+
+def _md_cell(value: Any) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        text = ", ".join(_md_cell(item) for item in value)
+    else:
+        text = str(value)
+    text = text.replace("\r", " ").replace("\n", " ").replace("|", r"\|").strip()
+    return text if text else "-"
+
+
+def render_wellman_probe_markdown(payload: Mapping[str, Any]) -> str:
+    """Render a Wellman probe plan or discrimination evaluation as deterministic Markdown."""
+    if not isinstance(payload, Mapping):
+        raise ValueError("invalid_wellman_probe_schema")
+    _scan_for_secrets(payload)
+
+    schema = payload.get("schema")
+    if schema == DISCRIMINATION_SCHEMA:
+        lines = [
+            "# Wellman Gate Probe Evaluation",
+            "",
+            f"- `wellmanVersion`: `{_md_cell(payload.get('wellmanVersion'))}`",
+            f"- `cotutorialRevision`: `{_md_cell(payload.get('cotutorialRevision'))}`",
+            f"- `discriminated`: `{_md_cell(payload.get('discriminated'))}`",
+            f"- `preconditionFailures`: {_md_cell(payload.get('preconditionFailures') or [])}",
+            f"- `execution_authority`: `{_md_cell(payload.get('execution_authority'))}` | `executionAllowed`: `{_md_cell(payload.get('executionAllowed'))}` | `acceptance_granted`: `{_md_cell(payload.get('acceptance_granted'))}` | `auto_import`: `{_md_cell(payload.get('auto_import'))}` | `production_gate`: `{_md_cell(payload.get('production_gate'))}`",
+            "",
+            "## Fixture Outcomes",
+            "",
+            "| Side | Classification | RC | Error Codes | Precondition Codes | Receipt Status |",
+            "|---|---|---:|---|---|---|",
+        ]
+        for side in ("compliant", "noncompliant"):
+            row = payload.get(side) if isinstance(payload.get(side), Mapping) else {}
+            lines.append(
+                f"| `{side}` | `{_md_cell(row.get('classification'))}` | "
+                f"{_md_cell(row.get('returncode'))} | "
+                f"{_md_cell(row.get('errorCodes') or [])} | "
+                f"{_md_cell(row.get('preconditionCodes') or [])} | "
+                f"{_md_cell(row.get('receiptStatus'))} |"
+            )
+        return "\n".join(lines) + "\n"
+
+    if schema == TUTORIAL_SCHEMA:
+        lines = [
+            f"# Wellman Gate Probe Plan: {_md_cell(payload.get('id'))}",
+            "",
+            f"- `title`: {_md_cell(payload.get('title'))}",
+            "- `executionAllowed`: `false` | `production_gate`: `HOLD`",
+            "",
+            "## Read Steps",
+            "",
+        ]
+        steps = payload.get("steps")
+        if isinstance(steps, Sequence) and not isinstance(steps, (str, bytes)) and steps:
+            lines.extend(["| Step ID | Kind | Title |", "|---|---|---|"])
+            for step in steps:
+                if not isinstance(step, Mapping):
+                    continue
+                lines.append(
+                    f"| `{_md_cell(step.get('id'))}` | `{_md_cell(step.get('kind'))}` | "
+                    f"{_md_cell(step.get('title'))} |"
+                )
+        else:
+            lines.append("_none_")
+        return "\n".join(lines) + "\n"
+
+    raise ValueError("invalid_wellman_probe_schema")
 
 
 def load_strict_probe_json(path: Path) -> dict[str, Any]:
@@ -256,6 +359,7 @@ def register_wellman_gate_probe_parser(parser: argparse.ArgumentParser) -> None:
         default="wellman",
         help="Wellman executable name or path",
     )
+    p_plan.add_argument("--markdown", action="store_true", help="Emit deterministic read-only Markdown")
     p_plan.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_eval = sub.add_parser(
@@ -300,6 +404,7 @@ def register_wellman_gate_probe_parser(parser: argparse.ArgumentParser) -> None:
         default="unknown",
         help="Pinned CoTutorial revision SHA",
     )
+    p_eval.add_argument("--markdown", action="store_true", help="Emit deterministic read-only Markdown")
     p_eval.add_argument("--json", action="store_true", help="Emit JSON output")
 
 
@@ -329,11 +434,15 @@ def _load_side(
 def handle_wellman_gate_probe(args: argparse.Namespace) -> int:
     """Execute a parsed `wellman-gate-probe` CLI invocation without mutating state."""
     try:
+        if getattr(args, "json", False) and getattr(args, "markdown", False):
+            raise ValueError("conflicting_output_format_flags")
         if args.wellman_gate_probe_command == "plan":
             plan = build_isolated_fleet_check_plan(
                 Path(args.root), wellman_bin=args.wellman_bin
             )
-            if args.json:
+            if getattr(args, "markdown", False):
+                print(render_wellman_probe_markdown(plan), end="")
+            elif args.json:
                 print(json.dumps(plan, indent=2, ensure_ascii=False))
             else:
                 print(f"plan: {plan['id']} ({len(plan['steps'])} read steps)")
@@ -360,7 +469,9 @@ def handle_wellman_gate_probe(args: argparse.Namespace) -> int:
                 wellman_version=args.wellman_version,
                 cotutorial_revision=args.cotutorial_revision,
             )
-            if args.json:
+            if getattr(args, "markdown", False):
+                print(render_wellman_probe_markdown(report), end="")
+            elif args.json:
                 print(json.dumps(report, indent=2, ensure_ascii=False))
             else:
                 print(
