@@ -1,0 +1,91 @@
+{
+  "schema": "cotutorial.atlas-r644-p01-qualification/v1",
+  "release": "r6.44",
+  "review_label": "P01",
+  "ticket": "ticket-280",
+  "repository": "cotutorial/cotutorial",
+  "source_revision": "4eb6fdb6bf364b70eedf5cc3fe669abf1cd1b06c",
+  "captured_at": "2026-12-29T08:40:29Z",
+  "status": "QUALIFIED_OFFLINE_WITH_CONTRACT_GAP",
+  "new_canonical_ids_created": 0,
+  "execution_authority": false,
+  "acceptance_granted": false,
+  "auto_import": false,
+  "production_gate": "HOLD",
+  "live_models_b5": "NOT_RUN",
+  "rust_kernel": {
+    "crate": "cotutorial-kernel",
+    "cargo_test": "9 passed; 0 failed; 0 ignored",
+    "release_build_time_s": 5.65,
+    "libcotutorial_kernel_sha256": "49240031db71cb1a23ad2e839abbe1128bd83c483ac5f551a87359d06e2be37d"
+  },
+  "full_governed_pytest": {
+    "command": "wellman run --allow-primary-venv -- pytest -q",
+    "governance_gate": "GOV-PASS: passed (0 errors, 0 warnings)",
+    "passed": 1273,
+    "failed": 0,
+    "skipped": 0,
+    "errors": 0,
+    "subtests_passed": 102,
+    "duration_s": 230.32
+  },
+  "compose_b3_lab_post_pr356": {
+    "schema": "cotutorial.b3.compose-lab-report/v1",
+    "docker_compose_version": "2.36.0",
+    "verdict": "MATCH",
+    "parity_checks_passed": 13,
+    "parity_checks_total": 13,
+    "network_isolated_both_arms": true,
+    "python_runtime": "3.12.16",
+    "node_runtime": "v20.20.2",
+    "primary_total_grosze": "10000",
+    "unsafe_bigint_total_grosze": "9007199254740993",
+    "unsafe_input_bigint_total_grosze": "22527005336107228493",
+    "unsafe_input_bigint_digest": "sha256:f3561a304aaf78bf0723519aefb08db2ce04c0eb0fb2cd96fe86885cf38717ce",
+    "unsafe_input_bigint_match": true,
+    "execution_authority": false,
+    "acceptance_granted": false,
+    "production_gate": "HOLD"
+  },
+  "closure_cli_run_b5_deterministic": {
+    "schema": "cotutorial.b5.suite-result/v1",
+    "scenario_count": 12,
+    "matched_count": 12,
+    "valid_count": 8,
+    "negative_count": 4,
+    "deterministic_match_rate": 1.0,
+    "suite_digest": "sha256:b8f237997288a88ad9e5959029f34bb9b65395aef730aadefa0c8f1ea7f9fc86",
+    "live_models_note": "Deterministic offline fixtures only; live multi-LLM B5 remains NOT_RUN."
+  },
+  "three_urn_and_runtime_ref_audit": {
+    "contract_gap_detected": true,
+    "top_level_step_fields_dropped_by_tutorial_from_dict": [
+      "process_uri",
+      "input_urn",
+      "logic_urn",
+      "output_urn",
+      "runtimeRef"
+    ],
+    "nested_human_input_preserves_all_5": true,
+    "nested_actions_preserved": true,
+    "plan_hash_deterministic": true,
+    "plan_hash_sensitive_to_logic_urn": true,
+    "cycle_rejected": true,
+    "cycle_error": "ValueError: Invalid or cyclic tutorial step DAG",
+    "uriprocess_json": {
+      "schema": "uriprocess.rust-package/v1",
+      "name": "cotutorial",
+      "version": "0.12.0",
+      "crate": "cotutorial-kernel",
+      "public_uris_count": 16
+    }
+  },
+  "cross_repo_context_untouched": {
+    "uritime_uribus_p01": "fd789c1 (uribus 0.3.0, 214 passed, 0 skipped, 39 subtests; qualified in urireactor#57)",
+    "uritime_urireactor_p03": "3b1a8ba (#57, 85/85 clean slots, 21.00h, 164/164 reactions done, 564 UNKNOWN)",
+    "tellmesh_uri2flow": "cb246f2 (concurrent PR #2/#3 active; untouched)",
+    "semcod_apifit": "37b1423 (#43, concurrent PR #44 active; untouched)",
+    "dockuri_willapx_p02": "active parallel ticket-230/ticket-231; untouched",
+    "prototypowanie_fabless_p04": "7120ad4 (#40, concurrent ticket-044 active; ticket-016 HOLD; untouched)"
+  }
+}
