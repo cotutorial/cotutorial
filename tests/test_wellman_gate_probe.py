@@ -16,6 +16,8 @@ from cotutorial.wellman_gate_probe import (
     build_isolated_fleet_check_plan,
     classify_wellman_probe_outcome,
     evaluate_fixture_discrimination,
+    load_strict_probe_json,
+    main,
     validate_git_fixture_root,
 )
 
@@ -283,3 +285,181 @@ def test_runner_receipt_roundtrip_discriminates_compliant_and_noncompliant(tmp_p
     assert report["discriminated"] is True
     assert report["compliant"]["receiptVerified"] is True
     assert report["noncompliant"]["receiptVerified"] is True
+
+
+def test_load_strict_probe_json_rejects_symlink_duplicates_nan_and_non_object(tmp_path):
+    valid = tmp_path / "valid.json"
+    valid.write_text(json.dumps({"ok": True}), encoding="utf-8")
+    assert load_strict_probe_json(valid) == {"ok": True}
+
+    link = tmp_path / "link.json"
+    link.symlink_to(valid)
+    with pytest.raises(ValueError, match="probe_json_must_be_regular_file"):
+        load_strict_probe_json(link)
+
+    dup = tmp_path / "dup.json"
+    dup.write_text('{"a": 1, "a": 2}', encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate_json_key:a"):
+        load_strict_probe_json(dup)
+
+    nonfinite = tmp_path / "nan.json"
+    nonfinite.write_text('{"x": NaN}', encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid_json_constant:NaN"):
+        load_strict_probe_json(nonfinite)
+
+    arr = tmp_path / "arr.json"
+    arr.write_text("[1, 2, 3]", encoding="utf-8")
+    with pytest.raises(TypeError, match="probe_json_must_be_object"):
+        load_strict_probe_json(arr)
+
+
+def test_module_cli_plan_valid_and_admission_refusals(tmp_path, monkeypatch, capsys):
+    simulated_tmp, valid_repo, non_git = _setup_fixture_roots(tmp_path, monkeypatch)
+
+    rc = main(["plan", "--root", str(valid_repo), "--json"])
+    assert rc == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["schema"] == TUTORIAL_SCHEMA
+    assert len(plan["steps"]) == 2
+    assert all(step["kind"] == "read" for step in plan["steps"])
+
+    rc_non_git = main(["plan", "--root", str(non_git), "--json"])
+    assert rc_non_git == 2
+    err_non_git = json.loads(capsys.readouterr().out)
+    assert err_non_git["error"] == "wellman_gate_probe_failed"
+    assert "GOV-WORKTREE-ADMISSION-005" in err_non_git["detail"]
+
+    inside_tmp = simulated_tmp / "inside-tmp"
+    (inside_tmp / ".git").mkdir(parents=True)
+    rc_tmp = main(["plan", "--root", str(inside_tmp), "--json"])
+    assert rc_tmp == 2
+    err_tmp = json.loads(capsys.readouterr().out)
+    assert err_tmp["error"] == "wellman_gate_probe_failed"
+    assert "GOV-WORKTREE-ADMISSION-001" in err_tmp["detail"]
+
+
+def test_module_cli_evaluate_pass_precondition_timeout_and_strict_json_errors(tmp_path, capsys):
+    ok_payload = tmp_path / "ok.json"
+    ok_payload.write_text(
+        json.dumps({"valid": True, "repositories": [{"repository": "example/ok", "findings": []}]}),
+        encoding="utf-8",
+    )
+    bad_payload = tmp_path / "bad.json"
+    bad_payload.write_text(
+        json.dumps(
+            {
+                "valid": False,
+                "repositories": [
+                    {
+                        "repository": "example/bad",
+                        "findings": [{"code": "GOV-MANIFEST-MISSING", "severity": "ERROR"}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ok_receipt = tmp_path / "ok-receipt.json"
+    ok_receipt.write_text(
+        json.dumps(
+            {
+                "schema": "cotutorial.run-receipt/v1",
+                "runId": "run_ok_301",
+                "planSha256": "a" * 64,
+                "overallStatus": "completed",
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_receipt = tmp_path / "bad-receipt.json"
+    bad_receipt.write_text(
+        json.dumps(
+            {
+                "schema": "cotutorial.run-receipt/v1",
+                "runId": "run_bad_301",
+                "planSha256": "b" * 64,
+                "overallStatus": "blocked",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc = main(
+        [
+            "evaluate",
+            "--compliant-payload",
+            str(ok_payload),
+            "--noncompliant-payload",
+            str(bad_payload),
+            "--compliant-rc",
+            "0",
+            "--noncompliant-rc",
+            "1",
+            "--compliant-receipt",
+            str(ok_receipt),
+            "--noncompliant-receipt",
+            str(bad_receipt),
+            "--wellman-version",
+            "0.29.1",
+            "--cotutorial-revision",
+            "810ead6",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["discriminated"] is True
+    assert report["execution_authority"] is False
+    assert report["acceptance_granted"] is False
+    assert report["production_gate"] == "HOLD"
+    assert report["compliant"]["receiptVerified"] is True
+    assert report["noncompliant"]["receiptVerified"] is True
+
+    precond_payload = tmp_path / "precond.json"
+    precond_payload.write_text(
+        json.dumps({"findings": [{"code": "GOV-WORKTREE-ADMISSION-005", "severity": "ERROR"}]}),
+        encoding="utf-8",
+    )
+    rc_precond = main(
+        [
+            "evaluate",
+            "--compliant-payload",
+            str(precond_payload),
+            "--noncompliant-payload",
+            str(precond_payload),
+            "--json",
+        ]
+    )
+    assert rc_precond == 1
+    precond_report = json.loads(capsys.readouterr().out)
+    assert precond_report["discriminated"] is False
+    assert precond_report["preconditionFailures"] == ["GOV-WORKTREE-ADMISSION-005"]
+
+    rc_timeout = main(
+        [
+            "evaluate",
+            "--compliant-timed-out",
+            "--noncompliant-payload",
+            str(bad_payload),
+            "--json",
+        ]
+    )
+    assert rc_timeout == 1
+    timeout_report = json.loads(capsys.readouterr().out)
+    assert timeout_report["discriminated"] is False
+    assert timeout_report["compliant"]["classification"] == "INCONCLUSIVE"
+
+    link = tmp_path / "ok-link.json"
+    link.symlink_to(ok_payload)
+    rc_link = main(
+        [
+            "evaluate",
+            "--compliant-payload",
+            str(link),
+            "--noncompliant-payload",
+            str(bad_payload),
+            "--json",
+        ]
+    )
+    assert rc_link == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "wellman_gate_probe_failed"

@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-301",
+  "summary": "Add strict JSON loader and module CLI for wellman_gate_probe",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-301/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/wellman_gate_probe.py",
+    "tests/test_wellman_gate_probe.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
