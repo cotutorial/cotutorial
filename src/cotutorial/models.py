@@ -4,12 +4,141 @@ from __future__ import annotations
 
 import importlib.metadata
 import json
+import re
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from cotutorial import NativeArtifactError, abi_version, sha256_canonical, validate_dag, verify_native_artifacts
+
+_URI_RE = re.compile(r"^[a-z][a-z0-9+.-]*://\S+$")
+_URN_RE = re.compile(r"^urn:[a-z0-9][a-z0-9-]{0,31}:\S+$")
+_SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_FORBIDDEN_RUNTIME_REF_SECRET_KEYS = frozenset({
+    "password",
+    "passwd",
+    "secret",
+    "client_secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "private_key",
+    "api_key",
+    "credentials",
+    "authorization",
+    "cookie",
+})
+
+
+def _check_no_secrets_in_runtime_ref(node: Any, step_id: str) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str) and key.lower() in _FORBIDDEN_RUNTIME_REF_SECRET_KEYS:
+                raise ValueError(f"Step {step_id}: forbidden secret field in runtimeRef: {key}")
+            _check_no_secrets_in_runtime_ref(value, step_id)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            _check_no_secrets_in_runtime_ref(item, step_id)
+
+
+def _resolve_step_alias(item: Dict[str, Any], canonical: str, alias: str, step_id: str) -> Any:
+    has_canon = canonical in item and item[canonical] is not None
+    has_alias = alias in item and item[alias] is not None
+    if has_canon and has_alias:
+        c_val = item[canonical]
+        a_val = item[alias]
+        c_norm = c_val.strip() if isinstance(c_val, str) else c_val
+        a_norm = a_val.strip() if isinstance(a_val, str) else a_val
+        if c_norm != a_norm:
+            raise ValueError(f"Step {step_id}: conflicting values for '{canonical}' and alias '{alias}'")
+        return c_val
+    return item[canonical] if has_canon else (item[alias] if has_alias else None)
+
+
+def _validate_step_uri(value: Any, step_id: str) -> str:
+    if not isinstance(value, str) or not _URI_RE.fullmatch(value.strip()):
+        raise ValueError(f"Step {step_id}: uri must be a valid URI with scheme")
+    return value.strip()
+
+
+def _validate_step_urn(value: Any, field_name: str, step_id: str) -> str:
+    if not isinstance(value, str) or not _URN_RE.fullmatch(value.strip()):
+        raise ValueError(f"Step {step_id}: {field_name} must be a valid URN")
+    return value.strip()
+
+
+def _validate_runtime_ref(value: Any, step_id: str) -> Any:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not (_URN_RE.fullmatch(stripped) or _SHA256_RE.fullmatch(stripped)):
+            raise ValueError(f"Step {step_id}: runtimeRef must be a valid URN or sha256 digest")
+        return stripped
+    if isinstance(value, dict):
+        _check_no_secrets_in_runtime_ref(value, step_id)
+        if value.get("execution_allowed") is True:
+            raise ValueError(f"Step {step_id}: runtimeRef must not grant execution_allowed=true")
+        if value.get("mode") == "exec":
+            raise ValueError(f"Step {step_id}: runtimeRef mode 'exec' is forbidden (metadata-only)")
+        ref_val = value.get("ref") if "ref" in value else value.get("id")
+        ver_val = value.get("version")
+        if not isinstance(ref_val, str) or not ref_val.strip():
+            raise ValueError(f"Step {step_id}: runtimeRef requires non-empty 'ref' or 'id'")
+        if not isinstance(ver_val, str) or not ver_val.strip():
+            raise ValueError(f"Step {step_id}: runtimeRef requires non-empty 'version'")
+        copied = dict(value)
+        json.dumps(copied, allow_nan=False)
+        return copied
+    raise ValueError(f"Step {step_id}: runtimeRef must be a URN/sha256 string or mapping")
+
+
+def _extract_step_contract_metadata(
+    item: Dict[str, Any],
+    step_id: str,
+    *,
+    required: bool = False,
+) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[Any]]:
+    raw_uri = _resolve_step_alias(item, "uri", "process_uri", step_id)
+    if raw_uri is not None:
+        uri: Optional[str] = _validate_step_uri(raw_uri, step_id)
+    elif required:
+        raise ValueError(f"Step {step_id}: uri is required when require_urn_metadata=True")
+    else:
+        uri = None
+
+    raw_in = _resolve_step_alias(item, "inputs_urn", "input_urn", step_id)
+    if raw_in is not None:
+        inputs_urn: Optional[str] = _validate_step_urn(raw_in, "inputs_urn", step_id)
+    elif required:
+        raise ValueError(f"Step {step_id}: inputs_urn is required when require_urn_metadata=True")
+    else:
+        inputs_urn = None
+
+    raw_logic = item.get("logic_urn")
+    if raw_logic is not None:
+        logic_urn: Optional[str] = _validate_step_urn(raw_logic, "logic_urn", step_id)
+    elif required:
+        raise ValueError(f"Step {step_id}: logic_urn is required when require_urn_metadata=True")
+    else:
+        logic_urn = None
+
+    raw_out = _resolve_step_alias(item, "outputs_urn", "output_urn", step_id)
+    if raw_out is not None:
+        outputs_urn: Optional[str] = _validate_step_urn(raw_out, "outputs_urn", step_id)
+    elif required:
+        raise ValueError(f"Step {step_id}: outputs_urn is required when require_urn_metadata=True")
+    else:
+        outputs_urn = None
+
+    raw_rt = _resolve_step_alias(item, "runtimeRef", "runtime_ref", step_id)
+    if raw_rt is not None:
+        runtime_ref: Optional[Any] = _validate_runtime_ref(raw_rt, step_id)
+    elif required:
+        raise ValueError(f"Step {step_id}: runtimeRef is required when require_urn_metadata=True")
+    else:
+        runtime_ref = None
+
+    return uri, inputs_urn, logic_urn, outputs_urn, runtime_ref
 
 
 @dataclass
@@ -30,9 +159,21 @@ class TutorialStep:
     actions: List[Dict[str, Any]] = field(default_factory=list)
     triggers: List[Dict[str, Any]] = field(default_factory=list)
     sensors: List[Dict[str, Any]] = field(default_factory=list)
+    uri: Optional[str] = None
+    inputs_urn: Optional[str] = None
+    logic_urn: Optional[str] = None
+    outputs_urn: Optional[str] = None
+    runtime_ref: Optional[Any] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        for field_name in ("uri", "inputs_urn", "logic_urn", "outputs_urn"):
+            if payload.get(field_name) is None:
+                payload.pop(field_name, None)
+        rt = payload.pop("runtime_ref", None)
+        if rt is not None:
+            payload["runtimeRef"] = rt
+        return payload
 
 
 def _registry_command_actions(item: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -98,6 +239,11 @@ class Tutorial:
                     "requires_grant": s.requires_grant,
                     **({"human_input": s.human_input} if s.human_input else {}),
                     **({"actions": s.actions} if s.actions else {}),
+                    **({"uri": s.uri} if s.uri is not None else {}),
+                    **({"inputs_urn": s.inputs_urn} if s.inputs_urn is not None else {}),
+                    **({"logic_urn": s.logic_urn} if s.logic_urn is not None else {}),
+                    **({"outputs_urn": s.outputs_urn} if s.outputs_urn is not None else {}),
+                    **({"runtimeRef": s.runtime_ref} if s.runtime_ref is not None else {}),
                 }
                 for s in self.steps
             ],
@@ -127,30 +273,42 @@ class Tutorial:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Tutorial":
+    def from_dict(cls, data: Dict[str, Any], *, require_urn_metadata: bool = False) -> "Tutorial":
         raw_steps = data.get("steps") or []
-        steps = [
-            TutorialStep(
-                id=str(item["id"]),
-                title=str(item.get("title") or item["id"]),
-                actor=str(item.get("actor") or "machine"),
-                kind=str(item.get("kind") or _registry_kind(item)),
-                description=str(item.get("description") or ""),
-                depends_on=[str(d) for d in (item.get("depends_on") or [])],
-                probe=item.get("probe"),
-                bang_links=[str(x) for x in (item.get("bang_links") or [])],
-                bang_commands=[str(x) for x in (item.get("bang_commands") or [])],
-                boundary_code=item.get("boundary_code"),
-                requires_grant=bool(item.get("requires_grant", False)),
-                status=str(item.get("status") or "pending"),
-                human_input=dict(item.get("human_input") or {}) if isinstance(item.get("human_input"), dict) else {},
-                actions=[dict(a) for a in (item.get("actions") or []) if isinstance(a, dict)]
-                + _registry_command_actions(item),
-                triggers=[dict(t) for t in (item.get("triggers") or []) if isinstance(t, dict)],
-                sensors=[dict(sr) for sr in (item.get("sensors") or []) if isinstance(sr, dict)],
+        steps: List[TutorialStep] = []
+        for item in raw_steps:
+            step_id = str(item["id"])
+            uri, inputs_urn, logic_urn, outputs_urn, runtime_ref = _extract_step_contract_metadata(
+                item,
+                step_id,
+                required=require_urn_metadata,
             )
-            for item in raw_steps
-        ]
+            steps.append(
+                TutorialStep(
+                    id=step_id,
+                    title=str(item.get("title") or step_id),
+                    actor=str(item.get("actor") or "machine"),
+                    kind=str(item.get("kind") or _registry_kind(item)),
+                    description=str(item.get("description") or ""),
+                    depends_on=[str(d) for d in (item.get("depends_on") or [])],
+                    probe=item.get("probe"),
+                    bang_links=[str(x) for x in (item.get("bang_links") or [])],
+                    bang_commands=[str(x) for x in (item.get("bang_commands") or [])],
+                    boundary_code=item.get("boundary_code"),
+                    requires_grant=bool(item.get("requires_grant", False)),
+                    status=str(item.get("status") or "pending"),
+                    human_input=dict(item.get("human_input") or {}) if isinstance(item.get("human_input"), dict) else {},
+                    actions=[dict(a) for a in (item.get("actions") or []) if isinstance(a, dict)]
+                    + _registry_command_actions(item),
+                    triggers=[dict(t) for t in (item.get("triggers") or []) if isinstance(t, dict)],
+                    sensors=[dict(sr) for sr in (item.get("sensors") or []) if isinstance(sr, dict)],
+                    uri=uri,
+                    inputs_urn=inputs_urn,
+                    logic_urn=logic_urn,
+                    outputs_urn=outputs_urn,
+                    runtime_ref=runtime_ref,
+                )
+            )
         tut = cls(
             id=str(data.get("id") or "custom-tutorial"),
             title=str(data.get("title") or "Custom Operational Tutorial"),
