@@ -567,7 +567,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--include-dockuri-v1",
         action="store_true",
         default=None,
-        help="Include read-only operations from operations/, profiles/, and standard/dockuri.json (wellmanifest.dockuri/manifest/v1)",
+        help="Include read-only operations from operations/, profiles/, standard/, and src/dockuri.json (wellmanifest.dockuri/manifest/v1)",
     )
     p_repo_reg.add_argument(
         "--partitioned",
@@ -2149,6 +2149,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 "duplicateUriCount": bundle["duplicateUriCount"],
                 "missingOperationCount": bundle["missingOperationCount"],
                 "unionUriDigest": bundle["unionUriDigest"],
+                "outputSchemaSummary": bundle["outputSchemaSummary"],
                 "partitionDigest": bundle["partitionDigest"],
                 "executionAllowed": False,
                 "authority": "advisory_only",

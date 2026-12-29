@@ -83,6 +83,62 @@ _DOCKURI_V1_MANIFEST_PATHS = (
     ("src", "dockuri.json"),
 )
 _DOCKURI_V1_AUTO_MAX_REPOS = 32
+_OBJECT_SHAPE_KEYS = frozenset(
+    {
+        "properties",
+        "required",
+        "additionalProperties",
+        "patternProperties",
+        "anyOf",
+        "oneOf",
+        "allOf",
+        "const",
+        "enum",
+    }
+)
+
+
+def _classify_output_schema(schema: Any, *, _depth: int = 0) -> str:
+    """Classify an operation outputSchema into closed, open_object, bare_object, or missing."""
+    if _depth > 8:
+        return "open_object"
+    if not isinstance(schema, Mapping) or not schema:
+        return "missing"
+    for kw in ("anyOf", "oneOf"):
+        branches = schema.get(kw)
+        if isinstance(branches, list) and branches:
+            sub = [_classify_output_schema(branch, _depth=_depth + 1) for branch in branches]
+            return "closed" if all(item == "closed" for item in sub) else "open_object"
+    schema_type = schema.get("type")
+    if schema_type == "object" or (isinstance(schema_type, list) and "object" in schema_type):
+        if not any(key in schema for key in _OBJECT_SHAPE_KEYS):
+            return "bare_object"
+        additional = schema.get("additionalProperties")
+        if additional is False or (isinstance(additional, Mapping) and bool(additional)):
+            return "closed"
+        return "open_object"
+    if schema_type is not None or "const" in schema or "enum" in schema:
+        return "closed"
+    return "open_object"
+
+
+def _summarize_output_schemas(operations: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Count closed, openObject, bareObject, and missing outputSchema entries."""
+    counts = {
+        "closed": 0,
+        "open_object": 0,
+        "bare_object": 0,
+        "missing": 0,
+    }
+    for operation in operations:
+        counts[_classify_output_schema(operation.get("outputSchema"))] += 1
+    return {
+        "total": len(operations),
+        "closed": counts["closed"],
+        "openObject": counts["open_object"],
+        "bareObject": counts["bare_object"],
+        "missing": counts["missing"],
+    }
 
 
 def default_registry_path() -> Path:
@@ -997,6 +1053,7 @@ def build_partitioned_repo_registries(
 
     partitions: list[dict[str, Any]] = []
     union_uris: list[str] = []
+    total_schema_counts = {"total": 0, "closed": 0, "openObject": 0, "bareObject": 0, "missing": 0}
     for idx, (part_repos, part_ops, part_labels) in enumerate(buckets, start=1):
         if len(part_ops) > max_operations_per_partition:
             raise ValueError("partition exceeds max_operations_per_partition")
@@ -1004,6 +1061,9 @@ def build_partitioned_repo_registries(
             selected_roots, moment, ttl_seconds, part_repos, part_ops, part_labels
         )
         catalog = part_registry["apiFitCatalog"]
+        part_schema_summary = _summarize_output_schemas(catalog["operations"])
+        for key in total_schema_counts:
+            total_schema_counts[key] += part_schema_summary[key]
         union_uris.extend(str(op.get("uri") or "") for op in catalog["operations"])
         partitions.append(
             {
@@ -1014,9 +1074,19 @@ def build_partitioned_repo_registries(
                 "repositories": [repo["name"] for repo in part_repos],
                 "catalogDigest": catalog["catalogDigest"],
                 "revision": catalog["revision"],
+                "outputSchemaSummary": part_schema_summary,
                 "registry": part_registry,
             }
         )
+
+    schema_sum = (
+        total_schema_counts["closed"]
+        + total_schema_counts["openObject"]
+        + total_schema_counts["bareObject"]
+        + total_schema_counts["missing"]
+    )
+    if schema_sum != total_schema_counts["total"] or total_schema_counts["total"] != len(all_uris):
+        raise ValueError("partitioned registry outputSchemaSummary mismatch")
 
     union_set = set(union_uris)
     expected_set = set(all_uris)
@@ -1049,6 +1119,7 @@ def build_partitioned_repo_registries(
         "duplicateUriCount": duplicate_uri_count,
         "missingOperationCount": missing_operation_count,
         "unionUriDigest": union_uri_digest,
+        "outputSchemaSummary": dict(total_schema_counts),
         "partitionDigests": [p["catalogDigest"] for p in partitions],
     }
     partition_digest = (
@@ -1070,6 +1141,7 @@ def build_partitioned_repo_registries(
         "duplicateUriCount": duplicate_uri_count,
         "missingOperationCount": missing_operation_count,
         "unionUriDigest": union_uri_digest,
+        "outputSchemaSummary": dict(total_schema_counts),
         "partitionDigest": partition_digest,
         "executionAllowed": False,
         "authority": "advisory_only",
@@ -1194,18 +1266,19 @@ def write_partitioned_repo_registries(
         part_path = index_path.with_name(f"{index_path.stem}.part-{idx:02d}{suffix}")
         written_part = write_repo_registry(part["registry"], part_path)
         part_paths.append(written_part)
-        partition_refs.append(
-            {
-                "partitionId": part["partitionId"],
-                "partitionIndex": idx,
-                "repositoryCount": part["repositoryCount"],
-                "operationCount": part["operationCount"],
-                "repositories": list(part["repositories"]),
-                "catalogDigest": part["catalogDigest"],
-                "revision": part["revision"],
-                "path": str(written_part),
-            }
-        )
+        part_ref: dict[str, Any] = {
+            "partitionId": part["partitionId"],
+            "partitionIndex": idx,
+            "repositoryCount": part["repositoryCount"],
+            "operationCount": part["operationCount"],
+            "repositories": list(part["repositories"]),
+            "catalogDigest": part["catalogDigest"],
+            "revision": part["revision"],
+            "path": str(written_part),
+        }
+        if isinstance(part.get("outputSchemaSummary"), Mapping):
+            part_ref["outputSchemaSummary"] = dict(part["outputSchemaSummary"])
+        partition_refs.append(part_ref)
     index_payload = {k: v for k, v in bundle.items() if k != "partitions"}
     index_payload["partitions"] = partition_refs
     written_index = write_repo_registry(index_payload, index_path)
@@ -1251,6 +1324,19 @@ def render_partitioned_repo_registry_markdown(bundle: Mapping[str, Any]) -> str:
             f"- `union`: completeUnionVerified=`{_md_cell(bundle.get('completeUnionVerified'))}`"
             f" | duplicateUriCount=`{_md_cell(bundle.get('duplicateUriCount'))}`"
             f" | missingOperationCount=`{_md_cell(bundle.get('missingOperationCount'))}`"
+        ),
+        *(
+            [
+                (
+                    f"- `outputSchemaSummary`: closed=`{_md_cell(oss.get('closed'))}`"
+                    f" | openObject=`{_md_cell(oss.get('openObject'))}`"
+                    f" | bareObject=`{_md_cell(oss.get('bareObject'))}`"
+                    f" | missing=`{_md_cell(oss.get('missing'))}`"
+                    f" | total=`{_md_cell(oss.get('total'))}`"
+                )
+            ]
+            if isinstance((oss := bundle.get("outputSchemaSummary")), Mapping)
+            else []
         ),
         f"- `unionUriDigest`: `{_md_cell(bundle.get('unionUriDigest'))}`",
         f"- `partitionDigest`: `{_md_cell(bundle.get('partitionDigest'))}`",

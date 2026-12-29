@@ -1607,3 +1607,182 @@ def test_dockuri_description_preserved_in_operation_labels(tmp_path):
     assert "Fallback description." not in by_uri["proc://semcod-desc-pkg/both/v1"]
     assert "Root dockuri query description." in by_uri["proc://semcod-desc-pkg/root-query/v1"]
 
+
+def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, capsys):
+    from cotutorial.cli import main
+    from cotutorial.repo_registry import (
+        render_partitioned_repo_registry_markdown,
+        write_partitioned_repo_registries,
+    )
+
+    root = tmp_path / "workspace"
+    _repo(root, "wellmanifest/svc-a", revision="a" * 40, pyproject=True)
+    _write_dockuri_v1(
+        root / "wellmanifest/svc-a/operations/dockuri.json",
+        app="svc-a",
+        operations=[
+            {
+                "id": "closed_obj",
+                "uri": "proc://wellmanifest-svc-a/closed-obj/v1",
+                "desc": "Closed object schema.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"ok": {"type": "boolean"}},
+                },
+            },
+            {
+                "id": "closed_prim",
+                "uri": "proc://wellmanifest-svc-a/closed-prim/v1",
+                "desc": "Closed primitive schema.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "string"},
+            },
+            {
+                "id": "closed_union",
+                "uri": "proc://wellmanifest-svc-a/closed-union/v1",
+                "desc": "Closed anyOf union schema.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {
+                    "anyOf": [
+                        {"type": "object", "additionalProperties": False, "properties": {"a": {"type": "integer"}}},
+                        {"type": "string"},
+                    ]
+                },
+            },
+        ],
+    )
+
+    _repo(root, "wellmanifest/svc-b", revision="b" * 40, pyproject=True)
+    _write_dockuri_v1(
+        root / "wellmanifest/svc-b/operations/dockuri.json",
+        app="svc-b",
+        operations=[
+            {
+                "id": "open_obj",
+                "uri": "proc://wellmanifest-svc-b/open-obj/v1",
+                "desc": "Open object without additionalProperties.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object", "properties": {"k": {"type": "string"}}},
+            },
+            {
+                "id": "open_union",
+                "uri": "proc://wellmanifest-svc-b/open-union/v1",
+                "desc": "Open anyOf union with one bare branch.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"anyOf": [{"type": "string"}, {"type": "object"}]},
+            },
+            {
+                "id": "bare_obj",
+                "uri": "proc://wellmanifest-svc-b/bare-obj/v1",
+                "desc": "Bare object schema.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            },
+            {
+                "id": "missing_omitted",
+                "uri": "proc://wellmanifest-svc-b/missing-omitted/v1",
+                "desc": "Missing outputSchema.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+            },
+        ],
+    )
+
+    bundle1 = build_partitioned_repo_registries(
+        [root],
+        now="2026-12-29T20:00:00Z",
+        include_dockuri_v1=True,
+        max_operations_per_partition=4,
+        domain_name="schema-audit",
+    )
+    bundle2 = build_partitioned_repo_registries(
+        [root],
+        now="2026-12-29T20:00:00Z",
+        include_dockuri_v1=True,
+        max_operations_per_partition=4,
+        domain_name="schema-audit",
+    )
+    assert bundle1["partitionDigest"] == bundle2["partitionDigest"]
+    assert bundle1["partitionCount"] == 2
+    assert bundle1["outputSchemaSummary"] == {
+        "total": 7,
+        "closed": 3,
+        "openObject": 2,
+        "bareObject": 1,
+        "missing": 1,
+    }
+    assert bundle1["partitions"][0]["outputSchemaSummary"] == {
+        "total": 3,
+        "closed": 3,
+        "openObject": 0,
+        "bareObject": 0,
+        "missing": 0,
+    }
+    assert bundle1["partitions"][1]["outputSchemaSummary"] == {
+        "total": 4,
+        "closed": 0,
+        "openObject": 2,
+        "bareObject": 1,
+        "missing": 1,
+    }
+
+    written = write_partitioned_repo_registries(bundle1, tmp_path / "out" / "index.json")
+    index_data = json.loads(Path(written["indexPath"]).read_text(encoding="utf-8"))
+    assert index_data["outputSchemaSummary"] == bundle1["outputSchemaSummary"]
+    assert index_data["partitions"][0]["outputSchemaSummary"] == bundle1["partitions"][0]["outputSchemaSummary"]
+    assert index_data["partitions"][1]["outputSchemaSummary"] == bundle1["partitions"][1]["outputSchemaSummary"]
+
+    md = render_partitioned_repo_registry_markdown(bundle1)
+    assert "- `outputSchemaSummary`: closed=`3` | openObject=`2` | bareObject=`1` | missing=`1` | total=`7`" in md
+
+    out_json = tmp_path / "cli" / "idx.json"
+    rc_json = main(
+        [
+            "repo-registry",
+            "--root",
+            str(root),
+            "--output",
+            str(out_json),
+            "--include-dockuri-v1",
+            "--partitioned",
+            "--max-operations-per-partition",
+            "4",
+            "--domain-name",
+            "schema-audit",
+            "--json",
+        ]
+    )
+    assert rc_json == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["outputSchemaSummary"] == bundle1["outputSchemaSummary"]
+    assert payload["executionAllowed"] is False
+    assert payload["productionGate"] == "HOLD"
+
+    rc_md = main(
+        [
+            "repo-registry",
+            "--root",
+            str(root),
+            "--output",
+            str(tmp_path / "cli" / "idx-md.json"),
+            "--include-dockuri-v1",
+            "--partitioned",
+            "--max-operations-per-partition",
+            "4",
+            "--domain-name",
+            "schema-audit",
+            "--markdown",
+        ]
+    )
+    assert rc_md == 0
+    cli_md = capsys.readouterr().out
+    assert "- `outputSchemaSummary`: closed=`3` | openObject=`2` | bareObject=`1` | missing=`1` | total=`7`" in cli_md
+
