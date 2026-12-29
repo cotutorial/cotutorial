@@ -80,6 +80,7 @@ _DOCKURI_V1_MANIFEST_PATHS = (
     ("operations", "dockuri.json"),
     ("profiles", "dockuri.json"),
     ("standard", "dockuri.json"),
+    ("src", "dockuri.json"),
 )
 _DOCKURI_V1_AUTO_MAX_REPOS = 32
 
