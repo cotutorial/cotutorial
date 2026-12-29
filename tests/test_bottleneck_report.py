@@ -1312,3 +1312,141 @@ def test_cli_bottleneck_report_markdown_single_compare_and_flag_conflicts(tmp_pa
         == 2
     )
     capsys.readouterr()
+
+
+def test_cli_bottleneck_report_compare_after_with_after_source_flags_json_and_markdown(
+    tmp_path, capsys
+):
+    from cotutorial.cli import main
+
+    snap_before = tmp_path / "snap_before.json"
+    snap_after = tmp_path / "snap_after.json"
+    snap_before.write_text(
+        json.dumps(_base_kwargs(observed_at="2026-12-29T14:26:00Z")),
+        encoding="utf-8",
+    )
+    snap_after.write_text(
+        json.dumps(_base_kwargs(observed_at="2026-12-29T14:56:00Z")),
+        encoding="utf-8",
+    )
+    audits_before = tmp_path / "audits_before.json"
+    audits_after = tmp_path / "audits_after.json"
+    audits_before.write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+                "as_of": "2026-12-29T14:26:00Z",
+                "evaluations": [
+                    {
+                        "criterion_id": "wellmanifest/uriprocess/ur-01#c1:deadbeef",
+                        "task_ref": "wellmanifest/uriprocess/ur-01",
+                        "version": 1,
+                        "status": "UNKNOWN",
+                        "gap_codes": ["GAP-CRIT-MISSING-EVIDENCE-REF"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    audits_after.write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+                "as_of": "2026-12-29T14:56:00Z",
+                "evaluations": [
+                    {
+                        "criterion_id": "wellmanifest/uriprocess/ur-01#c1:deadbeef",
+                        "task_ref": "wellmanifest/uriprocess/ur-01",
+                        "version": 1,
+                        "status": "EVIDENCE_BOUND",
+                        "gap_codes": [],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap_before),
+                "--urg-audits",
+                str(audits_before),
+                "--compare-after",
+                str(snap_after),
+                "--after-urg-audits",
+                str(audits_after),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    cmp_json = json.loads(capsys.readouterr().out)
+    assert cmp_json["status"] == "COMPARABLE"
+    assert cmp_json["cohort_summary"]["same_cohort"] is True
+    assert cmp_json["cohort_summary"]["before_count"] == 1
+    assert cmp_json["cohort_summary"]["after_count"] == 1
+    assert cmp_json["cohort_summary"]["matched_cohort_deltas"]["stage_advancements"] == 1
+    assert cmp_json["production_gate"] == "HOLD"
+
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap_before),
+                "--urg-audits",
+                str(audits_before),
+                "--compare-after",
+                str(snap_after),
+                "--after-urg-audits",
+                str(audits_after),
+                "--markdown",
+            ]
+        )
+        == 0
+    )
+    cmp_md = capsys.readouterr().out
+    assert "# Bottleneck Window Comparison:" in cmp_md
+    assert "## Cohort Summary" in cmp_md
+    assert "`production_gate`: `HOLD`" in cmp_md
+
+
+def test_cli_bottleneck_report_after_source_flags_require_compare_after(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    snap = tmp_path / "snap.json"
+    snap.write_text(json.dumps(_base_kwargs(observed_at="2026-12-29T14:26:00Z")), encoding="utf-8")
+    audits = tmp_path / "audits.json"
+    audits.write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+                "as_of": "2026-12-29T14:26:00Z",
+                "evaluations": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap),
+                "--after-urg-audits",
+                str(audits),
+                "--json",
+            ]
+        )
+        == 2
+    )
+    assert (
+        json.loads(capsys.readouterr().out)["detail"]
+        == "after_source_flags_require_compare_after"
+    )
