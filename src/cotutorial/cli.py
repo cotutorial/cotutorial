@@ -2128,10 +2128,25 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 if isinstance(payload, list):
                     rows.extend(item for item in payload if isinstance(item, dict))
                 else:
+                    default_obs = (
+                        payload.get("as_of")
+                        or payload.get("observed_at")
+                        or payload.get("observedAt")
+                    )
                     for key in keys:
                         candidate = payload.get(key)
                         if isinstance(candidate, list):
-                            rows.extend(item for item in candidate if isinstance(item, dict))
+                            for item in candidate:
+                                if not isinstance(item, dict):
+                                    continue
+                                if (
+                                    isinstance(default_obs, str)
+                                    and default_obs.strip()
+                                    and not item.get("observed_at")
+                                    and not item.get("observedAt")
+                                ):
+                                    item = {**item, "observed_at": default_obs}
+                                rows.append(item)
                             break
             return rows
 
@@ -2191,8 +2206,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
             extra_sources = (
                 {
                     "readback_receipts": _load_source_rows(args.readback_receipts, ("receipts",)),
-                    "urg_criterion_gaps": _load_source_rows(args.urg_gaps, ("rows", "gaps")),
-                    "urg_file_audits": _load_source_rows(args.urg_audits, ("rows", "files", "audits")),
+                    "urg_criterion_gaps": _load_source_rows(
+                        args.urg_gaps,
+                        ("rows", "gaps", "evaluations"),
+                    ),
+                    "urg_file_audits": _load_source_rows(
+                        args.urg_audits,
+                        ("rows", "files", "audits", "evaluations", "task_audits"),
+                    ),
                     "planfile_tasks": _load_source_rows(args.planfile_tasks, ("tasks", "rows")),
                 }
                 if has_external_sources

@@ -806,3 +806,104 @@ def test_cli_bottleneck_report_source_flags_and_snapshot_sources(tmp_path, capsy
         json.loads(capsys.readouterr().out)["detail"]
         == "source_flags_not_supported_with_compare_after"
     )
+
+
+def test_urg_v1alpha1_evaluations_and_task_audits_projection_and_cli(tmp_path, capsys):
+    from cotutorial.bottleneck_report import project_bottleneck_records
+    from cotutorial.cli import main
+
+    urg_eval_payload = {
+        "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+        "as_of": "2026-12-29T13:29:48Z",
+        "status": "UNKNOWN",
+        "evaluations": [
+            {
+                "criterion_id": "cotutorial/docs/ct-01#primary:fb6d132c844b7cd6",
+                "task_ref": "cotutorial/docs/ct-01",
+                "review_label": "P01",
+                "version": 1,
+                "status": "UNKNOWN",
+                "gap_codes": ["GAP-CRIT-MISSING-EVIDENCE-REF"],
+            },
+            {
+                "criterion_id": "wellmanifest/report/r-1#c2:abcd",
+                "task_ref": "wellmanifest/report/r-1",
+                "version": 2,
+                "status": "UNKNOWN",
+                "gap_codes": ["GAP-CRIT-MISSING-TEXT"],
+            },
+        ],
+    }
+    records_eval = project_bottleneck_records(urg_file_audits=urg_eval_payload)
+    rep_eval = build_bottleneck_report(records_eval, **_base_kwargs(observed_at="2026-12-29T14:00:00Z"))
+    assert rep_eval["metrics"]["unique_items"] == 2
+    assert rep_eval["metrics"]["accepted_count"] == 0
+    assert rep_eval["metrics"]["lead_time_measurement_valid"] is False
+    assert rep_eval["metrics"]["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
+    by_crit = {item["criterion_id"]: item for item in rep_eval["items"]}
+    ct = by_crit["cotutorial/docs/ct-01#primary:fb6d132c844b7cd6"]
+    assert ct["repo"] == "cotutorial/docs"
+    assert ct["task_id"] == "ct-01"
+    assert ct["version"] == "1"
+    assert "missing_evidence_ref" in ct["blockers"]
+    assert ct["waiting_step"] == "evidence_binding"
+    wm = by_crit["wellmanifest/report/r-1#c2:abcd"]
+    assert wm["repo"] == "wellmanifest/report"
+    assert wm["task_id"] == "r-1"
+    assert "missing_text" in wm["blockers"]
+    assert wm["waiting_step"] == "criterion_text_resolution"
+
+    urg_task_payload = {
+        "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+        "as_of": "2026-12-29T13:29:48Z",
+        "task_audits": [
+            {
+                "task_ref": "anonflow-com/anonflow-handoff/tc-12",
+                "evidence_ref": None,
+                "file_status": "MISSING_REF",
+                "file_sha256": None,
+                "gap_codes": ["GAP-CRIT-MISSING-EVIDENCE-REF"],
+            },
+            {
+                "task_ref": "wellmanifest/poa/p-27",
+                "evidence_ref": "file:poa.json",
+                "file_status": "VERIFIED",
+                "file_sha256": "a" * 64,
+                "gap_codes": [],
+            },
+        ],
+    }
+    records_task = project_bottleneck_records(urg_file_audits=urg_task_payload)
+    rep_task = build_bottleneck_report(records_task, **_base_kwargs(observed_at="2026-12-29T14:00:00Z"))
+    by_task = {item["task_id"]: item for item in rep_task["items"]}
+    assert by_task["tc-12"]["repo"] == "anonflow-com/anonflow-handoff"
+    assert "missing_evidence_ref" in by_task["tc-12"]["blockers"]
+    assert by_task["p-27"]["stage"] == "EVIDENCE_BOUND"
+    assert by_task["p-27"]["source_hash"] == "a" * 64
+
+    snap = tmp_path / "r657_snap.json"
+    snap.write_text(json.dumps(_base_kwargs(observed_at="2026-12-29T14:00:00Z")), encoding="utf-8")
+    audit_file = tmp_path / "urg_v1alpha1.json"
+    audit_file.write_text(json.dumps(urg_eval_payload), encoding="utf-8")
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap),
+                "--urg-audits",
+                str(audit_file),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    cli_out = json.loads(capsys.readouterr().out)
+    assert cli_out["metrics"]["unique_items"] == 2
+    assert cli_out["metrics"]["accepted_count"] == 0
+    assert cli_out["metrics"]["lead_time_measurement_valid"] is False
+    assert cli_out["metrics"]["lead_time_status"] == "NO_VALID_LEAD_TIME_MEASUREMENT"
+    assert cli_out["metrics"]["unknown_timestamp_count"] == 0
+    assert cli_out["waiting_summary"]
+    assert cli_out["acceptance_granted"] is False
+    assert cli_out["production_gate"] == "HOLD"
