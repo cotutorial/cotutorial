@@ -581,6 +581,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bn.add_argument("--jsonl", action="store_true", help="Emit deterministic JSONL (single snapshot only)")
     p_bn.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    from cotutorial.wellman_gate_probe import register_wellman_gate_probe_parser
+
+    p_wgp = sub.add_parser(
+        "wellman-gate-probe",
+        help="Plan or evaluate read-only Wellman isolated Git-fixture discrimination (Atlas r6.56/r6.57)",
+    )
+    register_wellman_gate_probe_parser(p_wgp)
+
     p_receipt = sub.add_parser("receipt", help="Inspect a cotutorial.run-receipt/v1 evidence file")
     receipt_sub = p_receipt.add_subparsers(dest="receipt_command", required=True)
     p_receipt_verify = receipt_sub.add_parser(
@@ -2265,6 +2273,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
             else:
                 print(f"bottleneck-report failed: {exc}", file=sys.stderr)
             return 2
+
+    if args.command == "wellman-gate-probe":
+        from cotutorial.wellman_gate_probe import handle_wellman_gate_probe
+
+        return handle_wellman_gate_probe(args)
 
     if args.command == "from-oql":
         src_path = Path(args.oql_file)
