@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-294",
+  "summary": "Fix diagnostic catalog ranking and fail-closed explicit URI matching",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-294/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/diagnostic_catalog.py",
+    "tests/test_diagnostic_catalog.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
