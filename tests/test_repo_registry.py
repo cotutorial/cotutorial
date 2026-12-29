@@ -1364,3 +1364,100 @@ def test_write_partitioned_repo_registries_rejects_invalid_schema(tmp_path):
 
     with pytest.raises(ValueError, match="invalid partitioned repo registry schema"):
         write_partitioned_repo_registries({"schema": "wrong"}, tmp_path / "idx.json")
+
+
+def test_cli_repo_registry_partitioned_markdown_deterministic(tmp_path, capsys):
+    from cotutorial.cli import main
+    from cotutorial.repo_registry import render_partitioned_repo_registry_markdown
+
+    root = tmp_path / "workspace"
+    for idx in range(4):
+        rel = f"wellmanifest/md-{idx:02d}"
+        _repo(root, rel, revision=f"{idx + 10:040x}", pyproject=True)
+        ops = [
+            {
+                "id": f"md_{idx:02d}_op_{op_idx}",
+                "uri": f"proc://wellmanifest-md-{idx:02d}/op-{op_idx}/v1",
+                "desc": "Synthetic read-only op.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            }
+            for op_idx in range(2)
+        ]
+        _write_dockuri_v1(
+            root / rel / "operations" / "dockuri.json",
+            app=f"wellmanifest-md-{idx:02d}",
+            operations=ops,
+        )
+
+    output = tmp_path / "out" / "md.json"
+    rc = main(
+        [
+            "repo-registry",
+            "--root",
+            str(root),
+            "--output",
+            str(output),
+            "--include-dockuri-v1",
+            "--partitioned",
+            "--max-operations-per-partition",
+            "6",
+            "--domain-name",
+            "md-domain",
+            "--markdown",
+        ]
+    )
+    assert rc == 0
+    md = capsys.readouterr().out
+    assert "# Partitioned ApiFit Repo Registry" in md
+    assert "## Partitions" in md
+    assert "`domain`: `md-domain`" in md
+    assert "`executionAllowed`: `false`" in md
+    assert "`productionGate`: `HOLD`" in md
+    assert output.is_file()
+
+    # Single-pass escaping check (no double-escaped pipes).
+    bundle = build_partitioned_repo_registries(
+        [root],
+        include_dockuri_v1=True,
+        max_operations_per_partition=6,
+        domain_name="md|domain\n1",
+    )
+    escaped = render_partitioned_repo_registry_markdown(bundle)
+    assert r"`domain`: `md\|domain 1`" in escaped
+    assert r"\\|" not in escaped
+    assert escaped == render_partitioned_repo_registry_markdown(bundle)
+
+
+def test_cli_repo_registry_markdown_requires_partitioned_and_excludes_json(tmp_path, capsys):
+    from cotutorial.cli import main
+
+    root = tmp_path / "empty"
+    root.mkdir()
+    output = tmp_path / "out.json"
+    rc_no_part = main(["repo-registry", "--root", str(root), "--output", str(output), "--markdown"])
+    assert rc_no_part == 2
+    assert "--markdown requires --partitioned" in capsys.readouterr().err
+
+    rc_both = main(
+        [
+            "repo-registry",
+            "--root",
+            str(root),
+            "--output",
+            str(output),
+            "--partitioned",
+            "--json",
+            "--markdown",
+        ]
+    )
+    assert rc_both == 2
+    assert "--json and --markdown are mutually exclusive" in capsys.readouterr().err
+
+
+def test_render_partitioned_repo_registry_markdown_rejects_invalid_schema():
+    from cotutorial.repo_registry import render_partitioned_repo_registry_markdown
+
+    with pytest.raises(ValueError, match="invalid partitioned repo registry schema"):
+        render_partitioned_repo_registry_markdown({"schema": "wrong"})

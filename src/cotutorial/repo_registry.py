@@ -1214,6 +1214,79 @@ def write_partitioned_repo_registries(
     }
 
 
+def _md_cell(value: Any) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        text = ", ".join(_md_cell(item) for item in value)
+        return text if text else "-"
+    text = str(value).replace("\r", " ").replace("\n", " ").replace("|", r"\|").strip()
+    return text if text else "-"
+
+
+def render_partitioned_repo_registry_markdown(bundle: Mapping[str, Any]) -> str:
+    """Render a partitioned repo-registry bundle as deterministic read-only Markdown."""
+    if (
+        not isinstance(bundle, Mapping)
+        or bundle.get("schema") != PARTITION_SCHEMA
+        or not isinstance(bundle.get("partitions"), list)
+    ):
+        raise ValueError("invalid partitioned repo registry schema")
+
+    lines = [
+        "# Partitioned ApiFit Repo Registry",
+        "",
+        f"- `domain`: `{_md_cell(bundle.get('domain'))}` | `generatedAt`: `{_md_cell(bundle.get('generatedAt'))}`",
+        (
+            f"- `counts`: partitionCount=`{_md_cell(bundle.get('partitionCount'))}`"
+            f" | totalRepositories=`{_md_cell(bundle.get('totalRepositories'))}`"
+            f" | totalOperations=`{_md_cell(bundle.get('totalOperations'))}`"
+            f" | maxOperationsCap=`{_md_cell(bundle.get('maxOperationsCap'))}`"
+            f" | maxOperationsPerPartition=`{_md_cell(bundle.get('maxOperationsPerPartition'))}`"
+        ),
+        (
+            f"- `union`: completeUnionVerified=`{_md_cell(bundle.get('completeUnionVerified'))}`"
+            f" | duplicateUriCount=`{_md_cell(bundle.get('duplicateUriCount'))}`"
+            f" | missingOperationCount=`{_md_cell(bundle.get('missingOperationCount'))}`"
+        ),
+        f"- `unionUriDigest`: `{_md_cell(bundle.get('unionUriDigest'))}`",
+        f"- `partitionDigest`: `{_md_cell(bundle.get('partitionDigest'))}`",
+        (
+            f"- `authority`: `{_md_cell(bundle.get('authority'))}`"
+            f" | `executionAllowed`: `{_md_cell(bundle.get('executionAllowed'))}`"
+            f" | `autoImport`: `{_md_cell(bundle.get('autoImport'))}`"
+            f" | `acceptanceGranted`: `{_md_cell(bundle.get('acceptanceGranted'))}`"
+            f" | `productionGate`: `{_md_cell(bundle.get('productionGate'))}`"
+        ),
+        "",
+        "## Partitions",
+        "",
+    ]
+    partitions = bundle["partitions"]
+    if partitions:
+        lines.extend(
+            [
+                "| Partition ID | Index | Repos | Ops | Catalog Digest | Revision | Repositories |",
+                "|---|---|---|---|---|---|---|",
+            ]
+        )
+        for part in partitions:
+            if not isinstance(part, Mapping):
+                continue
+            lines.append(
+                f"| `{_md_cell(part.get('partitionId'))}` | `{_md_cell(part.get('partitionIndex'))}`"
+                f" | `{_md_cell(part.get('repositoryCount'))}` | `{_md_cell(part.get('operationCount'))}`"
+                f" | `{_md_cell(part.get('catalogDigest'))}` | `{_md_cell(part.get('revision'))}`"
+                f" | {_md_cell(part.get('repositories') or [])} |"
+            )
+    else:
+        lines.append("_none_")
+
+    return "\n".join(lines) + "\n"
+
+
 def load_repo_registry(path: str | Path, *, refresh: bool = True) -> dict[str, Any]:
     raw = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:
