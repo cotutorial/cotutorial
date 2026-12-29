@@ -1306,11 +1306,14 @@ def run_tutorial(
                 "status": "unverified",
                 "message": f"{len(checks)} browser check(s) did not run. Authorize the scoped browser with --yes.",
             }
-        result = execute_read_probe(
-            probe,
-            allow_shell=allow_shell_probes,
-            command_timeout=command_timeout,
-        )
+        if command_timeout != DEFAULT_SHELL_COMMAND_TIMEOUT:
+            result = execute_read_probe(
+                probe,
+                allow_shell=allow_shell_probes,
+                command_timeout=command_timeout,
+            )
+        else:
+            result = execute_read_probe(probe, allow_shell=allow_shell_probes)
         if override is not None:
             result = dict(result, probe_source="override")
         if browser_result is not None:
