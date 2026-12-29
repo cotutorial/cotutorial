@@ -1654,6 +1654,29 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
                     ]
                 },
             },
+            {
+                "id": "closed_array_prim",
+                "uri": "proc://wellmanifest-svc-a/closed-array-prim/v1",
+                "desc": "Closed array of strings.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "array", "items": {"type": "string"}},
+            },
+            {
+                "id": "closed_array_obj",
+                "uri": "proc://wellmanifest-svc-a/closed-array-obj/v1",
+                "desc": "Closed array of closed objects.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"id": {"type": "string"}},
+                    },
+                },
+            },
         ],
     )
 
@@ -1679,6 +1702,30 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
                 "outputSchema": {"anyOf": [{"type": "string"}, {"type": "object"}]},
             },
             {
+                "id": "open_array_no_items",
+                "uri": "proc://wellmanifest-svc-b/open-array-no-items/v1",
+                "desc": "Array without items schema.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "array"},
+            },
+            {
+                "id": "open_array_bare_items",
+                "uri": "proc://wellmanifest-svc-b/open-array-bare-items/v1",
+                "desc": "Array with bare object items (docs regression).",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "array", "items": {"type": "object"}},
+            },
+            {
+                "id": "open_array_open_items",
+                "uri": "proc://wellmanifest-svc-b/open-array-open-items/v1",
+                "desc": "Array with open object items.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "array", "items": {"type": "object", "properties": {"k": {"type": "string"}}}},
+            },
+            {
                 "id": "bare_obj",
                 "uri": "proc://wellmanifest-svc-b/bare-obj/v1",
                 "desc": "Bare object schema.",
@@ -1700,36 +1747,39 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
         [root],
         now="2026-12-29T20:00:00Z",
         include_dockuri_v1=True,
-        max_operations_per_partition=4,
+        max_operations_per_partition=7,
         domain_name="schema-audit",
     )
     bundle2 = build_partitioned_repo_registries(
         [root],
         now="2026-12-29T20:00:00Z",
         include_dockuri_v1=True,
-        max_operations_per_partition=4,
+        max_operations_per_partition=7,
         domain_name="schema-audit",
     )
     assert bundle1["partitionDigest"] == bundle2["partitionDigest"]
     assert bundle1["partitionCount"] == 2
     assert bundle1["outputSchemaSummary"] == {
-        "total": 7,
-        "closed": 3,
+        "total": 12,
+        "closed": 5,
         "openObject": 2,
+        "openArray": 3,
         "bareObject": 1,
         "missing": 1,
     }
     assert bundle1["partitions"][0]["outputSchemaSummary"] == {
-        "total": 3,
-        "closed": 3,
+        "total": 5,
+        "closed": 5,
         "openObject": 0,
+        "openArray": 0,
         "bareObject": 0,
         "missing": 0,
     }
     assert bundle1["partitions"][1]["outputSchemaSummary"] == {
-        "total": 4,
+        "total": 7,
         "closed": 0,
         "openObject": 2,
+        "openArray": 3,
         "bareObject": 1,
         "missing": 1,
     }
@@ -1741,7 +1791,7 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
     assert index_data["partitions"][1]["outputSchemaSummary"] == bundle1["partitions"][1]["outputSchemaSummary"]
 
     md = render_partitioned_repo_registry_markdown(bundle1)
-    assert "- `outputSchemaSummary`: closed=`3` | openObject=`2` | bareObject=`1` | missing=`1` | total=`7`" in md
+    assert "- `outputSchemaSummary`: closed=`5` | openObject=`2` | openArray=`3` | bareObject=`1` | missing=`1` | total=`12`" in md
 
     out_json = tmp_path / "cli" / "idx.json"
     rc_json = main(
@@ -1754,7 +1804,7 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
             "--include-dockuri-v1",
             "--partitioned",
             "--max-operations-per-partition",
-            "4",
+            "7",
             "--domain-name",
             "schema-audit",
             "--json",
@@ -1776,7 +1826,7 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
             "--include-dockuri-v1",
             "--partitioned",
             "--max-operations-per-partition",
-            "4",
+            "7",
             "--domain-name",
             "schema-audit",
             "--markdown",
@@ -1784,5 +1834,5 @@ def test_partitioned_repo_registry_output_schema_summary_all_classes(tmp_path, c
     )
     assert rc_md == 0
     cli_md = capsys.readouterr().out
-    assert "- `outputSchemaSummary`: closed=`3` | openObject=`2` | bareObject=`1` | missing=`1` | total=`7`" in cli_md
+    assert "- `outputSchemaSummary`: closed=`5` | openObject=`2` | openArray=`3` | bareObject=`1` | missing=`1` | total=`12`" in cli_md
 

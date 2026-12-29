@@ -99,7 +99,7 @@ _OBJECT_SHAPE_KEYS = frozenset(
 
 
 def _classify_output_schema(schema: Any, *, _depth: int = 0) -> str:
-    """Classify an operation outputSchema into closed, open_object, bare_object, or missing."""
+    """Classify an operation outputSchema into closed, open_object, open_array, bare_object, or missing."""
     if _depth > 8:
         return "open_object"
     if not isinstance(schema, Mapping) or not schema:
@@ -108,25 +108,39 @@ def _classify_output_schema(schema: Any, *, _depth: int = 0) -> str:
         branches = schema.get(kw)
         if isinstance(branches, list) and branches:
             sub = [_classify_output_schema(branch, _depth=_depth + 1) for branch in branches]
-            return "closed" if all(item == "closed" for item in sub) else "open_object"
+            if all(item == "closed" for item in sub):
+                return "closed"
+            if all(item in ("closed", "open_array") for item in sub):
+                return "open_array"
+            return "open_object"
     schema_type = schema.get("type")
-    if schema_type == "object" or (isinstance(schema_type, list) and "object" in schema_type):
+    if isinstance(schema_type, list):
+        type_list = schema_type
+    elif schema_type is not None:
+        type_list = [schema_type]
+    else:
+        type_list = []
+    if "object" in type_list:
         if not any(key in schema for key in _OBJECT_SHAPE_KEYS):
             return "bare_object"
         additional = schema.get("additionalProperties")
-        if additional is False or (isinstance(additional, Mapping) and bool(additional)):
-            return "closed"
-        return "open_object"
-    if schema_type is not None or "const" in schema or "enum" in schema:
+        if not (additional is False or (isinstance(additional, Mapping) and bool(additional))):
+            return "open_object"
+    if "array" in type_list:
+        items = schema.get("items")
+        if not isinstance(items, Mapping) or _classify_output_schema(items, _depth=_depth + 1) != "closed":
+            return "open_array"
+    if type_list or "const" in schema or "enum" in schema:
         return "closed"
     return "open_object"
 
 
 def _summarize_output_schemas(operations: Sequence[Mapping[str, Any]]) -> dict[str, int]:
-    """Count closed, openObject, bareObject, and missing outputSchema entries."""
+    """Count closed, openObject, openArray, bareObject, and missing outputSchema entries."""
     counts = {
         "closed": 0,
         "open_object": 0,
+        "open_array": 0,
         "bare_object": 0,
         "missing": 0,
     }
@@ -136,6 +150,7 @@ def _summarize_output_schemas(operations: Sequence[Mapping[str, Any]]) -> dict[s
         "total": len(operations),
         "closed": counts["closed"],
         "openObject": counts["open_object"],
+        "openArray": counts["open_array"],
         "bareObject": counts["bare_object"],
         "missing": counts["missing"],
     }
@@ -1053,7 +1068,14 @@ def build_partitioned_repo_registries(
 
     partitions: list[dict[str, Any]] = []
     union_uris: list[str] = []
-    total_schema_counts = {"total": 0, "closed": 0, "openObject": 0, "bareObject": 0, "missing": 0}
+    total_schema_counts = {
+        "total": 0,
+        "closed": 0,
+        "openObject": 0,
+        "openArray": 0,
+        "bareObject": 0,
+        "missing": 0,
+    }
     for idx, (part_repos, part_ops, part_labels) in enumerate(buckets, start=1):
         if len(part_ops) > max_operations_per_partition:
             raise ValueError("partition exceeds max_operations_per_partition")
@@ -1082,6 +1104,7 @@ def build_partitioned_repo_registries(
     schema_sum = (
         total_schema_counts["closed"]
         + total_schema_counts["openObject"]
+        + total_schema_counts["openArray"]
         + total_schema_counts["bareObject"]
         + total_schema_counts["missing"]
     )
@@ -1330,6 +1353,7 @@ def render_partitioned_repo_registry_markdown(bundle: Mapping[str, Any]) -> str:
                 (
                     f"- `outputSchemaSummary`: closed=`{_md_cell(oss.get('closed'))}`"
                     f" | openObject=`{_md_cell(oss.get('openObject'))}`"
+                    f" | openArray=`{_md_cell(oss.get('openArray'))}`"
                     f" | bareObject=`{_md_cell(oss.get('bareObject'))}`"
                     f" | missing=`{_md_cell(oss.get('missing'))}`"
                     f" | total=`{_md_cell(oss.get('total'))}`"
