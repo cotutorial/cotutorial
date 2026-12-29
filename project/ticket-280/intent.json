@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-280",
+  "summary": "Atlas r6.44 P01 full governed pytest, post-PR356 Compose B3 BigInt parity, and 3-URN contract audit on 4eb6fdb",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-280/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/ATLAS_R644_P01_COTUTORIAL_FULL_GOVERNED_QUALIFICATION.md",
+    "docs/ANALYSIS/atlas-r644-p01-cotutorial-full-governed-qualification.report.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
