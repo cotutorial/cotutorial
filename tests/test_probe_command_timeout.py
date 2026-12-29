@@ -110,3 +110,47 @@ def test_run_tutorial_forwards_command_timeout_to_read_probe(monkeypatch) -> Non
     )
     assert run.overall_status == "completed"
     assert seen == [120]
+
+
+def test_run_tutorial_default_timeout_keeps_narrow_probe_signature(monkeypatch) -> None:
+    calls: list[bool] = []
+
+    def _narrow_observe(probe, *, allow_shell):
+        calls.append(allow_shell)
+        return {"status": "passed", "probe": probe["type"], "message": "ok"}
+
+    tut = Tutorial(
+        id="probe-timeout-narrow",
+        title="Narrow probe signature",
+        summary="Default command_timeout omits extra kwarg for backward compatibility.",
+        steps=[
+            TutorialStep(
+                id="read-step",
+                title="Read probe step",
+                kind="read",
+                actor="machine",
+                description="Verify default call omits command_timeout kwarg.",
+                probe={"type": "shell", "command": "echo ok"},
+            )
+        ],
+    )
+    monkeypatch.setattr(tut, "validate", lambda: [{"id": "read-step", "wave": 1}])
+    monkeypatch.setattr(tut, "compute_plan_hash", lambda: "0" * 64)
+    monkeypatch.setattr(
+        "cotutorial.runner.reduce_run_state",
+        lambda _tut_dict, results: {
+            "overall_status": "completed",
+            "failed_steps": [],
+            "step_results": results,
+        },
+    )
+    monkeypatch.setattr("cotutorial.runner._resolve_tutorial", lambda *a, **k: tut)
+    monkeypatch.setattr("cotutorial.runner.save_run", lambda *a, **k: None)
+    monkeypatch.setattr("cotutorial.runner.execute_read_probe", _narrow_observe)
+    _tut, run = run_tutorial(
+        "probe-timeout-narrow",
+        allow_shell_probes=True,
+        use_llm=False,
+    )
+    assert run.overall_status == "completed"
+    assert calls == [True]
