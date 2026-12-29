@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-286",
+  "summary": "Support wheel-packaged catalog help and add Atlas r6.48 read-only draft scenarios",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P0",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-286/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/catalog_help.py",
+    "src/cotutorial/data/api-registry.json",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "tests/test_r648_draft_scenarios.py",
+    "tests/test_registry_metadata.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

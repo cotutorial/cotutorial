@@ -2026,6 +2026,246 @@
           "description": "Review decisions.jsonl, manifest.json, unresolved GAP and UNKNOWN items, and audience visibility before approving any external transfer. This step grants no auto-import, no ticket mutation, and no execution authority."
         }
       ]
+    },
+    {
+      "id": "conversation-readback",
+      "title": "Conversation Readback — read-only URTLog and Conversation Atlas projection",
+      "summary": "Read-only advisory projection (execution_authority=false, auto_import=false, production_gate=HOLD) matching urn:atlas:process:conversation-readback:v1. Reuses the live CoTutorial Registry (proc://cotutorial/catalog/federated) and reports all 6 unregistered logical bindings as explicit GAP entries without inventing native URIs or exporting private transcripts.",
+      "tags": [
+        "conversation",
+        "protocol",
+        "atlas",
+        "readback",
+        "urtlog",
+        "read-only"
+      ],
+      "steps": [
+        {
+          "id": "step-1-scope",
+          "title": "Confirm authorized audience, source scope, and export permissions",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Verify authorized_audience, source_scope, pinned_revision, and explicit_export_permissions before reading any journal; fail closed with onUnknown: HOLD.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: scope_authorization has no native registered proc:// URI yet; operator must confirm authorized_audience, source_scope, pinned_revision, and explicit_export_permissions (onUnknown: HOLD)"
+          },
+          "actions": [
+            {
+              "uri": "proc://cotutorial/catalog/federated"
+            }
+          ]
+        },
+        {
+          "id": "step-2-read-events",
+          "title": "Read bounded authorized journal events with incremental cursor",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-scope"
+          ],
+          "description": "Read bounded event references, revision, and digest from an authorized_journal_ref using previous_cursor and previous_sha without scanning unrelated transcripts.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: read_events has no native registered proc:// URI yet; supply authorized_journal_ref with incremental cursor and SHA"
+          }
+        },
+        {
+          "id": "step-3-validate-protocol",
+          "title": "Validate Conversation Protocol provenance, sequence, and consent",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-read-events"
+          ],
+          "description": "Verify authenticated_actor_provenance, event schema, unique id, unique contiguous seq, revision, role, and consent; treat missing or conflicting records as onUnknown: HOLD.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: validate_protocol has no native registered proc:// URI yet; verify authenticated_actor_provenance, unique id/seq, revision, role, and consent (onUnknown: HOLD)"
+          }
+        },
+        {
+          "id": "step-4-join-tickets",
+          "title": "Join validated events to native ticket identities and evidence",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-validate-protocol"
+          ],
+          "description": "Link events to native_ticket_identity and qualified_evidence_ref while preserving unchanged local adaptations, returning task_status, criterion_evidence, and gaps.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: join_tickets has no native registered proc:// URI yet; bind native_ticket_identity, qualified evidence refs, and unchanged local adaptations"
+          }
+        },
+        {
+          "id": "step-5-project-atlas",
+          "title": "Project Conversation Atlas view read-only",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-join-tickets"
+          ],
+          "description": "Project topics, decisions, results, unknowns, gaps, and next_actions from validated events without mutating tickets or granting execution authority.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: project_atlas has no native registered proc:// URI yet; project topics, decisions, results, unknowns, gaps, and next_actions read-only"
+          }
+        },
+        {
+          "id": "step-6-export-report",
+          "title": "Prepare redacted report manifest with separate digests",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-5-project-atlas"
+          ],
+          "description": "Check audience, privacy_redaction, source_digest, exported_digest, and no_execution_authority before emitting summary, manifest, changed_metadata, evidence_refs, gaps, and resume_checkpoint.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: export_report has no native registered proc:// URI yet; enforce audience check, privacy redaction, separate source/exported digests, and no execution authority"
+          }
+        },
+        {
+          "id": "step-7-human-reviews-projection",
+          "title": "Owner reviews redacted projection, gaps, and export boundary",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "boundary_code": "conversation_readback_export_review",
+          "depends_on": [
+            "step-6-export-report"
+          ],
+          "description": "Review the redacted Conversation Atlas summary, unresolved gaps, and explicit export decision before approving any external transfer. This step never grants execution or import authority."
+        }
+      ]
+    },
+    {
+      "id": "fabless-insurance-checkout-draft",
+      "title": "Fabless Insurance Checkout (DRAFT) — synthetic optional partner protection flow",
+      "summary": "Synthetic-only DRAFT contract scenario (execution_authority=false, auto_import=false, production_gate=HOLD) for optional partner insurance alongside a Fabless service order. Partner binding is forbidden in DRAFT; declining optional protection never blocks the main service order (onDeclined: continue_uninsured_order).",
+      "tags": [
+        "fabless",
+        "insurance",
+        "draft",
+        "p04",
+        "read-only",
+        "synthetic"
+      ],
+      "steps": [
+        {
+          "id": "step-1-eligibility",
+          "title": "Check partner distributor eligibility and scope",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Verify authorized_distributor, partner_agreement, product_market, and service_scope metadata without binding any policy; fail closed with onUnknown: HOLD.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: eligibility has no native registered proc:// URI yet; verify authorized_distributor, partner_agreement, product_market, and service_scope (onUnknown: HOLD)"
+          },
+          "actions": [
+            {
+              "uri": "proc://cotutorial/catalog/federated"
+            }
+          ]
+        },
+        {
+          "id": "step-2-quote",
+          "title": "Read synthetic partner quote metadata",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-eligibility"
+          ],
+          "description": "Capture synthetic partner_quote_id, premium, valid_until, coverage, limits, exclusions, and document_refs from approved partner metadata.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: quote has no native registered proc:// URI yet; supply synthetic partner quote metadata, premium, validity, limits, exclusions, and document refs"
+          }
+        },
+        {
+          "id": "step-3-compare",
+          "title": "Compare eligible options against customer demands and needs",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-quote"
+          ],
+          "description": "Compare customer demands and needs, equivalent scope, and conflicts of interest to emit eligible_options and explanations.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: compare has no native registered proc:// URI yet; evaluate customer demands and needs, equivalent scope, and conflict-of-interest checks"
+          }
+        },
+        {
+          "id": "step-4-disclose",
+          "title": "Verify partner pre-contractual disclosures and documents",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-compare"
+          ],
+          "description": "Confirm insurer_identity, distributor_identity, partner documents (IPID if applicable, OWU), approved_premium, transparent remuneration, and explicit optional cover.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: disclose has no native registered proc:// URI yet; confirm insurer/distributor identity, partner IPID/OWU documents, approved premium, and explicit optional cover"
+          }
+        },
+        {
+          "id": "step-5-customer-decision",
+          "title": "Customer explicitly accepts, declines, or lets optional quote expire",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "boundary_code": "fabless_insurance_customer_choice",
+          "depends_on": [
+            "step-4-disclose"
+          ],
+          "description": "Explicit customer choice with outcomes: [declined, accepted, expired] and onDeclined: continue_uninsured_order. Declining optional protection never blocks the main service order; no binding occurs in DRAFT."
+        },
+        {
+          "id": "step-6-partner-handoff",
+          "title": "Document partner handoff boundary (disabled in DRAFT)",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-5-customer-decision"
+          ],
+          "description": "Record that the licensed partner controls binding and issuance; no live binding or payment handoff is performed in DRAFT.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: partner_handoff has no native registered proc:// URI yet; partner controls binding and issuance and binding is disabled in DRAFT"
+          }
+        },
+        {
+          "id": "step-7-readback",
+          "title": "Verify partner policy readback metadata",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-6-partner-handoff"
+          ],
+          "description": "Validate partner_policy_reference, coverage_start, policy_status, policy_document_ref, and receipt_ref read-only.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: readback has no native registered proc:// URI yet; verify partner policy ref, coverage start, and receipt ref read-only"
+          }
+        },
+        {
+          "id": "step-8-aftercare",
+          "title": "Record claim, cancellation, and renewal routes",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-7-readback"
+          ],
+          "description": "Expose claim_route, cancellation_route, and renewal_terms; the insurer decides claims and the platform never promises unconditional refund.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: aftercare has no native registered proc:// URI yet; record claim/cancellation/renewal routes where the insurer decides claims without unconditional refund promises"
+          }
+        }
+      ]
     }
   ]
 }
