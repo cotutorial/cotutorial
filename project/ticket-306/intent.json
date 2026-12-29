@@ -1,0 +1,78 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-306",
+  "summary": "Support after-window external source flags in bottleneck-report compare-after",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-306/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "tests/test_bottleneck_report.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "2e36787b1e8d11de2ebcffbaa2364fd38b935d7a",
+    "targetBranch": "main",
+    "outcome": "Add repeatable --after-readback-receipts, --after-urg-gaps, --after-urg-audits, and --after-planfile-tasks CLI flags to bottleneck-report --compare-after with fail-closed validation and tests.",
+    "nonGoals": [
+      "Do not grant execution, import, or acceptance authority",
+      "No runtime dependency additions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Reuse the existing external source loader for both before and after windows while preserving source_flags_not_supported_with_compare_after when --after-* is omitted and failing closed when --after-* is used without --compare-after.",
+      "components": [
+        {
+          "name": "bottleneck-report-after-sources",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "tests/test_bottleneck_report.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add --after-readback-receipts, --after-urg-gaps, --after-urg-audits, and --after-planfile-tasks CLI flags to bottleneck-report"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket branch commit or close the pull request before merge."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "ruff check tests/test_bottleneck_report.py",
+          "ruff check --ignore E402 src/cotutorial/cli.py",
+          "pytest -q tests/test_bottleneck_report.py"
+        ],
+        "evidence": "project/ticket-306/README.md"
+      }
+    ]
+  }
+}

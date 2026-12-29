@@ -578,6 +578,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bn.add_argument("--urg-gaps", action="append", default=[], metavar="PATH", help="URG criterion-gap audit JSON file (repeatable)")
     p_bn.add_argument("--urg-audits", action="append", default=[], metavar="PATH", help="URG evidence-file audit JSON file (repeatable)")
     p_bn.add_argument("--planfile-tasks", action="append", default=[], metavar="PATH", help="Planfile tasks JSON file (repeatable)")
+    p_bn.add_argument("--after-readback-receipts", action="append", default=[], metavar="PATH", help="After-window report readback receipts JSON file (repeatable; requires --compare-after)")
+    p_bn.add_argument("--after-urg-gaps", action="append", default=[], metavar="PATH", help="After-window URG criterion-gap audit JSON file (repeatable; requires --compare-after)")
+    p_bn.add_argument("--after-urg-audits", action="append", default=[], metavar="PATH", help="After-window URG evidence-file audit JSON file (repeatable; requires --compare-after)")
+    p_bn.add_argument("--after-planfile-tasks", action="append", default=[], metavar="PATH", help="After-window Planfile tasks JSON file (repeatable; requires --compare-after)")
     p_bn.add_argument("--jsonl", action="store_true", help="Emit deterministic JSONL (single snapshot only)")
     p_bn.add_argument("--markdown", action="store_true", help="Emit deterministic read-only Markdown")
     p_bn.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -2226,22 +2230,56 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     args.planfile_tasks,
                 )
             )
-            if has_external_sources and args.compare_after:
+            has_after_sources = any(
+                (
+                    args.after_readback_receipts,
+                    args.after_urg_gaps,
+                    args.after_urg_audits,
+                    args.after_planfile_tasks,
+                )
+            )
+            if has_after_sources and not args.compare_after:
+                raise ValueError("after_source_flags_require_compare_after")
+            if has_external_sources and args.compare_after and not has_after_sources:
                 raise ValueError("source_flags_not_supported_with_compare_after")
-            extra_sources = (
-                {
-                    "readback_receipts": _load_source_rows(args.readback_receipts, ("receipts",)),
+
+            def _collect_external_sources(
+                receipts: list[str],
+                gaps: list[str],
+                audits: list[str],
+                tasks: list[str],
+            ) -> dict[str, list]:
+                return {
+                    "readback_receipts": _load_source_rows(receipts, ("receipts",)),
                     "urg_criterion_gaps": _load_source_rows(
-                        args.urg_gaps,
+                        gaps,
                         ("rows", "gaps", "evaluations"),
                     ),
                     "urg_file_audits": _load_source_rows(
-                        args.urg_audits,
+                        audits,
                         ("rows", "files", "audits", "evaluations", "task_audits"),
                     ),
-                    "planfile_tasks": _load_source_rows(args.planfile_tasks, ("tasks", "rows")),
+                    "planfile_tasks": _load_source_rows(tasks, ("tasks", "rows")),
                 }
+
+            extra_sources = (
+                _collect_external_sources(
+                    args.readback_receipts,
+                    args.urg_gaps,
+                    args.urg_audits,
+                    args.planfile_tasks,
+                )
                 if has_external_sources
+                else None
+            )
+            after_extra_sources = (
+                _collect_external_sources(
+                    args.after_readback_receipts,
+                    args.after_urg_gaps,
+                    args.after_urg_audits,
+                    args.after_planfile_tasks,
+                )
+                if has_after_sources
                 else None
             )
             if sum(bool(flag) for flag in (args.json, args.jsonl, args.markdown)) > 1:
@@ -2250,7 +2288,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if args.compare_after:
                 if args.jsonl:
                     raise ValueError("jsonl_not_supported_with_compare_after")
-                after = _build_from_snapshot(_load_json_payload(args.compare_after))
+                after = _build_from_snapshot(_load_json_payload(args.compare_after), after_extra_sources)
                 comparison = compare_bottleneck_windows(before, after)
                 if args.markdown:
                     print(render_bottleneck_markdown(comparison), end="")
