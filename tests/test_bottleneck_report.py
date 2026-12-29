@@ -412,3 +412,105 @@ def test_cli_bottleneck_report_rejects_symlink_missing_and_secret(tmp_path, caps
     )
     assert main(["bottleneck-report", "--input", str(secret_snap), "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["detail"] == "secret_material_forbidden"
+
+
+def test_project_bottleneck_records_from_report_urg_and_planfile():
+    from cotutorial.bottleneck_report import project_bottleneck_records
+
+    records = project_bottleneck_records(
+        readback_receipts=[
+            {
+                "repository": "wellmanifest/report",
+                "taskId": "r-22",
+                "criterionId": "AC-1",
+                "version": "1.0.0",
+                "status": "ACCEPTED",
+                "actor": "agent:builder",
+                "verifier": "app/ifuri-validator-agent",
+                "evidenceRef": "receipt:report:22",
+                "evidenceSha256": "sha256:" + "1" * 64,
+                "claimedAt": "2026-12-29T10:00:00Z",
+                "mergedAt": "2026-12-29T10:20:00Z",
+                "acceptedAt": "2026-12-29T10:40:00Z",
+            }
+        ],
+        urg_criterion_gaps={
+            "gap_count": 0,
+            "rows": [
+                {
+                    "repository": "wellmanifest/urg",
+                    "taskId": "u-10",
+                    "criterionId": "AC-2",
+                    "version": "1.0.0",
+                    "gap_code": "GAP-CRIT-MISSING-EVIDENCE-REF",
+                    "actor": "agent:a",
+                    "observedAt": "2026-12-29T10:30:00Z",
+                }
+            ],
+        },
+        urg_file_audits=[
+            {
+                "repository": "wellmanifest/poa",
+                "taskId": "p-1",
+                "criterionId": "AC-1",
+                "version": "1.0.0",
+                "status": "VERIFIED",
+                "actor": "agent:a",
+                "evidenceRef": "file:poa.json",
+                "sha256": "sha256:" + "2" * 64,
+                "observedAt": "2026-12-29T10:30:00Z",
+            },
+            {
+                "repository": "wellmanifest/poa",
+                "taskId": "p-2",
+                "criterionId": "AC-2",
+                "version": "1.0.0",
+                "status": "HASH_MISMATCH",
+                "actor": "agent:a",
+                "observedAt": "2026-12-29T10:30:00Z",
+            },
+            {
+                "repository": "wellmanifest/poa",
+                "taskId": "p-3",
+                "criterionId": "AC-3",
+                "version": "1.0.0",
+                "status": "ABSENT",
+                "actor": "agent:a",
+                "observedAt": "2026-12-29T10:30:00Z",
+            },
+        ],
+        planfile_tasks=[
+            {
+                "repository": "semcod/planfile",
+                "id": "pf-1",
+                "criterionId": "AC-1",
+                "version": "1.0.0",
+                "status": "DONE",
+                "actor": "agent:a",
+                "mergedAt": "2026-12-29T10:15:00Z",
+            }
+        ],
+    )
+    report = build_bottleneck_report(records, **_base_kwargs())
+    assert report["stage_counts"]["ACCEPTED"] == 1
+    assert report["stage_counts"]["EVIDENCE_BOUND"] == 1
+    assert report["stage_counts"]["UNKNOWN"] == 4
+    assert report["acceptance_granted"] is False
+    assert report["production_gate"] == "HOLD"
+
+    by_task = {item["task_id"]: item for item in report["items"]}
+    assert "missing_evidence_ref" in by_task["u-10"]["blockers"]
+    assert by_task["p-1"]["stage"] == "EVIDENCE_BOUND"
+    assert "hash_mismatch" in by_task["p-2"]["blockers"]
+    assert "missing_evidence_ref" in by_task["p-3"]["blockers"]
+    assert by_task["pf-1"]["stage"] == "UNKNOWN"
+    assert "missing_timestamp" in by_task["pf-1"]["blockers"]
+
+
+def test_project_bottleneck_records_rejects_secrets():
+    from cotutorial.bottleneck_report import project_bottleneck_records
+
+    with pytest.raises(ValueError, match="secret_material_forbidden"):
+        project_bottleneck_records(
+            urg_criterion_gaps=[{"taskId": "gh" + "p_" + "B" * 24, "gap_code": "GAP-CRIT-MISSING-EVIDENCE-REF"}]
+        )
