@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-298",
+  "summary": "Add lead-time validity, waiting owner attribution, cohort comparison, and CLI source flags to bottleneck-report (Atlas r6.57)",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-298/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/bottleneck_report.py",
+    "src/cotutorial/cli.py",
+    "tests/test_bottleneck_report.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

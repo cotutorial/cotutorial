@@ -164,6 +164,72 @@ def _dist_summary(values: Sequence[float]) -> dict[str, Any]:
     }
 
 
+def _resolve_waiting_attribution(
+    stage: str,
+    blockers: set[str] | frozenset[str],
+    producer_actor: str,
+    verifier: str,
+    explicit_owner: str = "",
+    explicit_step: str = "",
+) -> tuple[str | None, str | None]:
+    if stage == "ACCEPTED":
+        return None, None
+    if explicit_step:
+        step = explicit_step
+    elif "missing_evidence_ref" in blockers:
+        step = "evidence_binding"
+    elif "missing_text" in blockers:
+        step = "criterion_text_resolution"
+    elif blockers & {"hash_mismatch", "version_mismatch", "contract_conflict"}:
+        step = "integrity_conflict_resolution"
+    elif (
+        "self_verified_disallowed" in blockers
+        or "missing_independent_verifier" in blockers
+        or stage in {"MERGED", "TESTED", "EVIDENCE_BOUND"}
+    ):
+        step = "independent_acceptance"
+    elif stage in {"CREATED", "CLAIMED"}:
+        step = "merge_or_delivery"
+    else:
+        step = "blocker_resolution"
+
+    if explicit_owner:
+        owner = explicit_owner
+    elif step == "independent_acceptance":
+        owner = verifier if (verifier and verifier != producer_actor) else "UNASSIGNED_INDEPENDENT_VERIFIER"
+    else:
+        owner = producer_actor or "UNKNOWN_OWNER"
+    return owner, step
+
+
+def _item_has_lead_time(item: Mapping[str, Any]) -> bool:
+    return any(
+        item.get(field) is not None
+        for field in (
+            "assigned_to_merged_seconds",
+            "merged_to_accepted_seconds",
+            "active_seconds",
+            "wait_seconds",
+        )
+    )
+
+
+def _report_lead_time_valid(metrics: Mapping[str, Any]) -> bool:
+    explicit = metrics.get("lead_time_measurement_valid")
+    if isinstance(explicit, bool):
+        return explicit
+    for field in (
+        "elapsed_assigned_to_merged",
+        "elapsed_merged_to_accepted",
+        "active_seconds",
+        "wait_seconds",
+    ):
+        dist = metrics.get(field)
+        if isinstance(dist, Mapping) and int(dist.get("n") or 0) > 0:
+            return True
+    return False
+
+
 def _evaluate_record(
     raw: Mapping[str, Any],
     observed_dt: datetime,
@@ -266,6 +332,14 @@ def _evaluate_record(
         bool(repo != "UNKNOWN" and task_id != "UNKNOWN" and producer_actor)
         and "missing_timestamp" not in blockers
     )
+    waiting_owner, waiting_step = _resolve_waiting_attribution(
+        stage,
+        blockers,
+        producer_actor,
+        verifier,
+        _clean_str(raw.get("waiting_owner")),
+        _clean_str(raw.get("waiting_step")),
+    )
 
     key = (task_id, criterion_id, version, repo)
     item = {
@@ -280,6 +354,8 @@ def _evaluate_record(
         "independent_verifier": verifier or None,
         "evidence_ref": evidence_ref or None,
         "blockers": sorted(blockers),
+        "waiting_owner": waiting_owner,
+        "waiting_step": waiting_step,
         "assigned_to_merged_seconds": assigned_to_merged_s,
         "merged_to_accepted_seconds": merged_to_accepted_s,
         "active_seconds": active_s,
@@ -307,15 +383,25 @@ def _merge_item(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str,
             stage = "ACCEPTED"
     def pick(field: str) -> Any:
         return incoming[field] if incoming[field] is not None else existing[field]
+    merged_producer = incoming["producer_actor"] or existing["producer_actor"]
+    merged_verifier = incoming["independent_verifier"] or existing["independent_verifier"]
+    waiting_owner, waiting_step = _resolve_waiting_attribution(
+        stage,
+        merged_blockers,
+        merged_producer or "",
+        merged_verifier or "",
+    )
     return {
         **existing,
         "uri": incoming["uri"] or existing["uri"],
         "source_hash": incoming["source_hash"] or existing["source_hash"],
         "stage": stage,
-        "producer_actor": incoming["producer_actor"] or existing["producer_actor"],
-        "independent_verifier": incoming["independent_verifier"] or existing["independent_verifier"],
+        "producer_actor": merged_producer,
+        "independent_verifier": merged_verifier,
         "evidence_ref": incoming["evidence_ref"] or existing["evidence_ref"],
         "blockers": sorted(merged_blockers),
+        "waiting_owner": waiting_owner,
+        "waiting_step": waiting_step,
         "assigned_to_merged_seconds": pick("assigned_to_merged_seconds"),
         "merged_to_accepted_seconds": pick("merged_to_accepted_seconds"),
         "active_seconds": pick("active_seconds"),
@@ -379,6 +465,7 @@ def build_bottleneck_report(
     stage_counts = {stage: 0 for stage in STAGES}
     blocker_counts: dict[str, int] = defaultdict(int)
     blocker_repos: dict[str, set[str]] = defaultdict(set)
+    waiting_buckets: dict[tuple[str, str], dict[str, Any]] = {}
     repo_agg: dict[str, dict[str, Any]] = {}
     assigned_to_merged: list[float] = []
     merged_to_accepted: list[float] = []
@@ -408,6 +495,19 @@ def build_bottleneck_report(
             bucket["wip_count"] += 1
         if st == "ACCEPTED":
             bucket["accepted_count"] += 1
+        else:
+            w_key = (
+                item["waiting_owner"] or "UNKNOWN_OWNER",
+                item["waiting_step"] or "blocker_resolution",
+            )
+            w_bucket = waiting_buckets.setdefault(
+                w_key,
+                {"count": 0, "affected_repos": set(), "ages": []},
+            )
+            w_bucket["count"] += 1
+            w_bucket["affected_repos"].add(repo)
+            if item["blocked_age_seconds"] is not None:
+                w_bucket["ages"].append(item["blocked_age_seconds"])
         if item["attempt_count"] > 1:
             bucket["rework_count"] += item["attempt_count"] - 1
         if item["uri"]:
@@ -455,6 +555,27 @@ def build_bottleneck_report(
         }
         for blk, cnt in sorted(blocker_counts.items(), key=lambda pair: (-pair[1], pair[0]))
     ]
+    waiting_summary = [
+        {
+            "waiting_owner": owner,
+            "waiting_step": step,
+            "count": data["count"],
+            "affected_repos": sorted(data["affected_repos"]),
+            "oldest_blocked_age_seconds": max(data["ages"]) if data["ages"] else None,
+        }
+        for (owner, step), data in sorted(
+            waiting_buckets.items(),
+            key=lambda pair: (-pair[1]["count"], pair[0][0], pair[0][1]),
+        )
+    ]
+    lead_time_sample_count = (
+        len(assigned_to_merged)
+        + len(merged_to_accepted)
+        + len(active_durations)
+        + len(wait_durations)
+    )
+    lead_time_valid = lead_time_sample_count > 0
+    lead_time_status = "MEASURED" if lead_time_valid else "NO_VALID_LEAD_TIME_MEASUREMENT"
     hypotheses = [
         {"hypothesis": text.strip(), "confirmed": False}
         for text in (causal_hypotheses or ())
@@ -497,9 +618,12 @@ def build_bottleneck_report(
             "elapsed_merged_to_accepted": _dist_summary(merged_to_accepted),
             "active_seconds": _dist_summary(active_durations),
             "wait_seconds": _dist_summary(wait_durations),
+            "lead_time_measurement_valid": lead_time_valid,
+            "lead_time_status": lead_time_status,
         },
         "per_repo": per_repo,
         "blocker_summary": blocker_summary,
+        "waiting_summary": waiting_summary,
         "causal_hypotheses": hypotheses,
         "catalog_scopes": scopes_payload,
         "items": items,
@@ -532,6 +656,9 @@ def compare_bottleneck_windows(
             "before_digest": before_report.get("report_digest"),
             "after_digest": after_report.get("report_digest"),
             "deltas": None,
+            "cohort_summary": None,
+            "lead_time_measurement_valid": False,
+            "lead_time_status": "NO_VALID_LEAD_TIME_MEASUREMENT",
             **_non_authority_footer(),
         }
         payload["comparison_digest"] = _sha256_digest(payload)
@@ -542,6 +669,65 @@ def compare_bottleneck_windows(
     b_age = b_m.get("oldest_blocked_age_seconds")
     a_age = a_m.get("oldest_blocked_age_seconds")
     age_delta = round(a_age - b_age, 4) if (b_age is not None and a_age is not None) else None
+    b_lt_valid = _report_lead_time_valid(b_m)
+    a_lt_valid = _report_lead_time_valid(a_m)
+    lt_valid = b_lt_valid and a_lt_valid
+    lt_status = "MEASURED" if lt_valid else "NO_VALID_LEAD_TIME_MEASUREMENT"
+
+    def _cohort_map(report: Mapping[str, Any]) -> dict[tuple[str, str, str, str], Mapping[str, Any]]:
+        mapped: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
+        for item in report.get("items", ()):
+            if isinstance(item, Mapping):
+                key = (
+                    _clean_str(item.get("task_id")),
+                    _clean_str(item.get("criterion_id")),
+                    _clean_str(item.get("version")),
+                    _clean_str(item.get("repo")),
+                )
+                mapped[key] = item
+        return mapped
+
+    before_by_key = _cohort_map(before_report)
+    after_by_key = _cohort_map(after_report)
+    before_keys = set(before_by_key)
+    after_keys = set(after_by_key)
+    matched_keys = sorted(before_keys & after_keys)
+    added_count = len(after_keys - before_keys)
+    removed_count = len(before_keys - after_keys)
+    same_cohort = bool(before_keys) and (before_keys == after_keys)
+
+    matched_b_acc = 0
+    matched_a_acc = 0
+    matched_b_wip = 0
+    matched_a_wip = 0
+    stage_advancements = 0
+    stage_regressions = 0
+    before_lt_count = 0
+    after_lt_count = 0
+    for key in matched_keys:
+        b_item = before_by_key[key]
+        a_item = after_by_key[key]
+        b_stage = _clean_str(b_item.get("stage")).upper()
+        a_stage = _clean_str(a_item.get("stage")).upper()
+        if b_stage == "ACCEPTED":
+            matched_b_acc += 1
+        if a_stage == "ACCEPTED":
+            matched_a_acc += 1
+        if b_stage in _WIP_STAGES:
+            matched_b_wip += 1
+        if a_stage in _WIP_STAGES:
+            matched_a_wip += 1
+        b_rank = _STAGE_RANK.get(b_stage, 0)
+        a_rank = _STAGE_RANK.get(a_stage, 0)
+        if a_rank > b_rank:
+            stage_advancements += 1
+        elif a_rank < b_rank:
+            stage_regressions += 1
+        if _item_has_lead_time(b_item):
+            before_lt_count += 1
+        if _item_has_lead_time(a_item):
+            after_lt_count += 1
+
     payload = {
         "schema": WINDOW_COMPARISON_SCHEMA,
         "status": "COMPARABLE",
@@ -549,6 +735,24 @@ def compare_bottleneck_windows(
         "release_id": before_report["release_id"],
         "before_digest": before_report.get("report_digest"),
         "after_digest": after_report.get("report_digest"),
+        "lead_time_measurement_valid": lt_valid,
+        "lead_time_status": lt_status,
+        "cohort_summary": {
+            "before_count": len(before_keys),
+            "after_count": len(after_keys),
+            "matched_count": len(matched_keys),
+            "added_count": added_count,
+            "removed_count": removed_count,
+            "same_cohort": same_cohort,
+            "matched_cohort_deltas": {
+                "accepted_delta": matched_a_acc - matched_b_acc,
+                "wip_delta": matched_a_wip - matched_b_wip,
+                "stage_advancements": stage_advancements,
+                "stage_regressions": stage_regressions,
+            },
+            "before_lead_time_valid_count": before_lt_count,
+            "after_lead_time_valid_count": after_lt_count,
+        },
         "deltas": {
             "accepted_delta": a_m["accepted_count"] - b_m["accepted_count"],
             "accepted_per_hour_delta": round(a_m["accepted_per_hour"] - b_m["accepted_per_hour"], 4),

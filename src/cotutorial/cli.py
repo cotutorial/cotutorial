@@ -574,6 +574,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bn = sub.add_parser("bottleneck-report", help="Generate a read-only bottleneck report and optional two-window comparison (Atlas r6.56)")
     p_bn.add_argument("--input", required=True, metavar="PATH", help="JSON snapshot containing scope/window metadata and observed records")
     p_bn.add_argument("--compare-after", default=None, metavar="PATH", help="Second JSON snapshot to compare against --input over the same scope/release")
+    p_bn.add_argument("--readback-receipts", action="append", default=[], metavar="PATH", help="Report readback receipts JSON file (repeatable)")
+    p_bn.add_argument("--urg-gaps", action="append", default=[], metavar="PATH", help="URG criterion-gap audit JSON file (repeatable)")
+    p_bn.add_argument("--urg-audits", action="append", default=[], metavar="PATH", help="URG evidence-file audit JSON file (repeatable)")
+    p_bn.add_argument("--planfile-tasks", action="append", default=[], metavar="PATH", help="Planfile tasks JSON file (repeatable)")
     p_bn.add_argument("--jsonl", action="store_true", help="Emit deterministic JSONL (single snapshot only)")
     p_bn.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -2091,10 +2095,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         from cotutorial.bottleneck_report import (
             build_bottleneck_report,
             compare_bottleneck_windows,
+            project_bottleneck_records,
             render_bottleneck_jsonl,
         )
 
-        def _load_snapshot(raw_path: str) -> dict:
+        def _load_json_payload(raw_path: str, *, allow_list: bool = False) -> dict | list:
             snap_path = Path(raw_path)
             if snap_path.is_symlink() or not snap_path.is_file():
                 raise ValueError("snapshot_must_be_regular_file")
@@ -2110,13 +2115,56 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 return out
 
             data = json.loads(snap_path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+            if allow_list and isinstance(data, list):
+                return data
             if not isinstance(data, dict):
                 raise ValueError("snapshot_must_be_object")
             return data
 
-        def _build_from_snapshot(data: dict) -> dict:
+        def _load_source_rows(paths: list[str], keys: tuple[str, ...]) -> list[dict]:
+            rows: list[dict] = []
+            for raw_path in paths:
+                payload = _load_json_payload(raw_path, allow_list=True)
+                if isinstance(payload, list):
+                    rows.extend(item for item in payload if isinstance(item, dict))
+                else:
+                    for key in keys:
+                        candidate = payload.get(key)
+                        if isinstance(candidate, list):
+                            rows.extend(item for item in candidate if isinstance(item, dict))
+                            break
+            return rows
+
+        def _build_from_snapshot(data: dict, extra_sources: dict | None = None) -> dict:
+            has_records = "records" in data and data["records"] is not None
+            raw_sources = data.get("sources")
+            if raw_sources is not None and not isinstance(raw_sources, dict):
+                raise ValueError("snapshot_sources_must_be_object")
+            has_cli_sources = bool(extra_sources) and any(extra_sources.values())
+            if not has_records and raw_sources is None and not has_cli_sources:
+                raise ValueError("records_or_sources_required")
+
+            combined: list = list(data["records"]) if has_records else []
+            if raw_sources is not None:
+                combined.extend(
+                    project_bottleneck_records(
+                        readback_receipts=raw_sources.get("readback_receipts") or (),
+                        urg_criterion_gaps=raw_sources.get("urg_criterion_gaps") or (),
+                        urg_file_audits=raw_sources.get("urg_file_audits") or (),
+                        planfile_tasks=raw_sources.get("planfile_tasks") or (),
+                    )
+                )
+            if has_cli_sources and extra_sources is not None:
+                combined.extend(
+                    project_bottleneck_records(
+                        readback_receipts=extra_sources.get("readback_receipts") or (),
+                        urg_criterion_gaps=extra_sources.get("urg_criterion_gaps") or (),
+                        urg_file_audits=extra_sources.get("urg_file_audits") or (),
+                        planfile_tasks=extra_sources.get("planfile_tasks") or (),
+                    )
+                )
             return build_bottleneck_report(
-                data["records"],
+                combined,
                 scope_id=data["scope_id"],
                 release_id=data["release_id"],
                 delta_sha256=data["delta_sha256"],
@@ -2130,9 +2178,29 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             if args.jsonl and args.compare_after:
                 raise ValueError("jsonl_not_supported_with_compare_after")
-            before = _build_from_snapshot(_load_snapshot(args.input))
+            has_external_sources = any(
+                (
+                    args.readback_receipts,
+                    args.urg_gaps,
+                    args.urg_audits,
+                    args.planfile_tasks,
+                )
+            )
+            if has_external_sources and args.compare_after:
+                raise ValueError("source_flags_not_supported_with_compare_after")
+            extra_sources = (
+                {
+                    "readback_receipts": _load_source_rows(args.readback_receipts, ("receipts",)),
+                    "urg_criterion_gaps": _load_source_rows(args.urg_gaps, ("rows", "gaps")),
+                    "urg_file_audits": _load_source_rows(args.urg_audits, ("rows", "files", "audits")),
+                    "planfile_tasks": _load_source_rows(args.planfile_tasks, ("tasks", "rows")),
+                }
+                if has_external_sources
+                else None
+            )
+            before = _build_from_snapshot(_load_json_payload(args.input), extra_sources)
             if args.compare_after:
-                after = _build_from_snapshot(_load_snapshot(args.compare_after))
+                after = _build_from_snapshot(_load_json_payload(args.compare_after))
                 comparison = compare_bottleneck_windows(before, after)
                 if args.json:
                     print(json.dumps(comparison, indent=2, ensure_ascii=False))
