@@ -463,3 +463,69 @@ def test_module_cli_evaluate_pass_precondition_timeout_and_strict_json_errors(tm
     )
     assert rc_link == 2
     assert json.loads(capsys.readouterr().out)["error"] == "wellman_gate_probe_failed"
+
+
+def test_cotutorial_main_cli_wellman_gate_probe_plan_and_evaluate(tmp_path, monkeypatch, capsys):
+    from cotutorial.cli import main as cli_main
+
+    _, valid_repo, non_git = _setup_fixture_roots(tmp_path, monkeypatch)
+
+    assert cli_main(["wellman-gate-probe", "plan", "--root", str(valid_repo), "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["schema"] == TUTORIAL_SCHEMA
+    assert len(plan["steps"]) == 2
+    assert all(step["kind"] == "read" for step in plan["steps"])
+
+    assert cli_main(["wellman-gate-probe", "plan", "--root", str(non_git), "--json"]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["error"] == "wellman_gate_probe_failed"
+    assert "GOV-WORKTREE-ADMISSION-005" in err["detail"]
+
+    ok_payload = tmp_path / "cli-ok.json"
+    ok_payload.write_text(
+        json.dumps({"valid": True, "repositories": [{"repository": "example/ok", "findings": []}]}),
+        encoding="utf-8",
+    )
+    bad_payload = tmp_path / "cli-bad.json"
+    bad_payload.write_text(
+        json.dumps(
+            {
+                "valid": False,
+                "repositories": [
+                    {
+                        "repository": "example/bad",
+                        "findings": [{"code": "GOV-MANIFEST-MISSING", "severity": "ERROR"}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert (
+        cli_main(
+            [
+                "wellman-gate-probe",
+                "evaluate",
+                "--compliant-payload",
+                str(ok_payload),
+                "--noncompliant-payload",
+                str(bad_payload),
+                "--compliant-rc",
+                "0",
+                "--noncompliant-rc",
+                "1",
+                "--wellman-version",
+                "0.29.1",
+                "--cotutorial-revision",
+                "bf17b70",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["discriminated"] is True
+    assert report["execution_authority"] is False
+    assert report["acceptance_granted"] is False
+    assert report["production_gate"] == "HOLD"
