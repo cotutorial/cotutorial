@@ -1,0 +1,89 @@
+{
+  "schema": "cotutorial.atlas-r648-qualification/v1",
+  "release": "r6.48",
+  "ticket": "ticket-287",
+  "repository": "cotutorial/cotutorial",
+  "source_revision": "09eccbc029273e0f6c6deccfb08094d5320c999f",
+  "captured_at": "2026-12-29T10:28:30Z",
+  "status": "QUALIFIED_READ_ONLY_WITH_REGISTRY_GAPS",
+  "new_canonical_ids_created": 0,
+  "execution_authority": false,
+  "acceptance_granted": false,
+  "auto_import": false,
+  "production_gate": "HOLD",
+  "native_store_readback": "NOT_RUN",
+  "host_wheel_rebuild": "NOT_RUN",
+  "docs_index_update_deferred": {
+    "path": "docs/README.md",
+    "reason": "GOV-WORK-START-001 overlap with stale unmerged local branch refs/heads/ticket/224-subactor-chat-evidence"
+  },
+  "docs_location_note": {
+    "path": "docs/ANALYSIS/ATLAS_R648_CONVERSATION_FABLESS_WHEEL_QUALIFICATION.md",
+    "reason": "Matches existing repo convention ATLAS_R638-R647; wellmanifest/docs check.py prefers lowercase docs/analysis/."
+  },
+  "ticket_286_evidence": {
+    "pr": 363,
+    "head_sha": "dba8e3ea9f904a48db084968bd88976041b5b75b",
+    "merge_sha": "09eccbc029273e0f6c6deccfb08094d5320c999f",
+    "approval_id": 6543429152,
+    "approval_actor": "ifuri-validator-agent[bot]",
+    "review_node_id": "PRR_kwDOWLt1ns8AAAABhgTOIA",
+    "pytest_passed": 70,
+    "pytest_subtests_passed": 44,
+    "pytest_failed": 0,
+    "pytest_skipped": 0,
+    "pytest_duration_s": 2.76,
+    "governance_gate": "GOV-PASS: passed (0 errors, 0 warnings)",
+    "onedev_local_verify": "SUCCESS"
+  },
+  "sorust_resources": [
+    "data/builtin-templates.json",
+    "data/uribus-scenarios.json",
+    "data/api-registry.json"
+  ],
+  "scenarios": {
+    "uribus_scenarios_count": 22,
+    "conversation_readback": {
+      "steps": 7,
+      "registered_uris": ["proc://cotutorial/catalog/federated"],
+      "gap_bindings": [
+        "scope_authorization",
+        "read_events",
+        "validate_protocol",
+        "join_tickets",
+        "project_atlas",
+        "export_report"
+      ],
+      "human_boundary": "conversation_readback_export_review"
+    },
+    "fabless_insurance_checkout_draft": {
+      "steps": 8,
+      "registered_uris": ["proc://cotutorial/catalog/federated"],
+      "gap_bindings": [
+        "eligibility",
+        "quote",
+        "compare",
+        "disclose",
+        "partner_handoff",
+        "readback",
+        "aftercare"
+      ],
+      "human_boundary": "fabless_insurance_customer_choice",
+      "on_declined": "continue_uninsured_order"
+    }
+  },
+  "cross_repo_readback": {
+    "cotutorial/cotutorial": "09eccbc029273e0f6c6deccfb08094d5320c999f",
+    "semcod/planfile": "340df9306ea2ee35e819dfaad7b2b8c2db7caad2",
+    "uritime/urireactor": "3e1612d41464b1f1152d1ef6f07b7a88479bb7ce",
+    "tellmesh/uri2flow": "aeb1b177d226b26ab9d64c11125220a9ee7af353",
+    "prototypowanie/fabless": "44f371c74164bf02c1224053d939e3a2c9e9950d",
+    "wellmanifest/conversation-protocol": "8fe1d324293d371021ab53d22dae67ada2bbead8",
+    "wellmanifest/conversation-atlas": "8b081e2ff61ed6fb95753055d2630bf9d164393f",
+    "wellmanifest/scope": "93a382320b3bfeacc8b6b8761e66f40436351726",
+    "wellmanifest/report": "722e4f31e0f2d81b518661e523386597c9c514c7",
+    "semcod/apifit": "fa2db3ff24baf195dc94798ca76069f9bab5e169",
+    "uritime/uribus": "5ed3eb14111b2628fc2bc3ca0609bea8a0df5c04",
+    "anonflow-com/anonflow-handoff": "7ee5dbff3cd82f282097110f3586745be0010c07"
+  }
+}
