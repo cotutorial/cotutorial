@@ -777,18 +777,63 @@ def render_bottleneck_jsonl(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _extract_rows(source: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None, keys: tuple[str, ...]) -> list[Mapping[str, Any]]:
+def _extract_rows_with_default_observed(
+    source: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
+    keys: tuple[str, ...],
+) -> tuple[list[Mapping[str, Any]], str | None]:
     if source is None:
-        return []
+        return [], None
     if isinstance(source, Mapping):
+        default_obs = (
+            _clean_str(source.get("as_of") or source.get("observed_at") or source.get("observedAt"))
+            or None
+        )
         for key in keys:
             candidate = source.get(key)
             if isinstance(candidate, Sequence) and not isinstance(candidate, (str, bytes)):
-                return [row for row in candidate if isinstance(row, Mapping)]
-        return []
+                return [row for row in candidate if isinstance(row, Mapping)], default_obs
+        return [], default_obs
     if isinstance(source, Sequence) and not isinstance(source, (str, bytes)):
-        return [row for row in source if isinstance(row, Mapping)]
-    return []
+        return [row for row in source if isinstance(row, Mapping)], None
+    return [], None
+
+
+def _split_task_ref(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    repo = row.get("repo") or row.get("repository")
+    task_id = row.get("task_id") or row.get("taskId") or row.get("id")
+    task_ref = _clean_str(row.get("task_ref") or row.get("taskRef"))
+    if task_ref:
+        parts = task_ref.split("/")
+        if len(parts) >= 3:
+            if not repo:
+                repo = "/".join(parts[:2])
+            if not task_id:
+                task_id = "/".join(parts[2:])
+        elif not task_id:
+            task_id = task_ref
+    return repo, task_id
+
+
+def _normalize_version(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    if type(value) is int:
+        return str(value)
+    return None
+
+
+def _collect_gap_codes(row: Mapping[str, Any]) -> list[str]:
+    codes: list[str] = []
+    single = _clean_str(row.get("gap_code") or row.get("code")).upper()
+    if single:
+        codes.append(single)
+    many = row.get("gap_codes")
+    if isinstance(many, (list, tuple)):
+        for item in many:
+            cleaned = _clean_str(item).upper()
+            if cleaned:
+                codes.append(cleaned)
+    return codes
 
 
 def project_bottleneck_records(
@@ -803,10 +848,16 @@ def project_bottleneck_records(
     Never promotes DONE, missing-evidence rows, or VERIFIED file audits to ACCEPTED,
     and rejects secret material fail-closed across all sources.
     """
-    rb_rows = _extract_rows(readback_receipts, ("receipts",))
-    gap_rows = _extract_rows(urg_criterion_gaps, ("rows", "gaps"))
-    audit_rows = _extract_rows(urg_file_audits, ("rows", "files", "audits"))
-    pf_rows = _extract_rows(planfile_tasks, ("tasks", "rows"))
+    rb_rows, rb_as_of = _extract_rows_with_default_observed(readback_receipts, ("receipts",))
+    gap_rows, gap_as_of = _extract_rows_with_default_observed(
+        urg_criterion_gaps,
+        ("rows", "gaps", "evaluations"),
+    )
+    audit_rows, audit_as_of = _extract_rows_with_default_observed(
+        urg_file_audits,
+        ("rows", "files", "audits", "evaluations", "task_audits"),
+    )
+    pf_rows, pf_as_of = _extract_rows_with_default_observed(planfile_tasks, ("tasks", "rows"))
     _scan_for_secrets(
         {
             "readback_receipts": rb_rows,
@@ -824,14 +875,14 @@ def project_bottleneck_records(
                 "repo": row.get("repo") or row.get("repository"),
                 "task_id": row.get("task_id") or row.get("taskId"),
                 "criterion_id": row.get("criterion_id") or row.get("criterionId"),
-                "version": row.get("version"),
+                "version": _normalize_version(row.get("version")),
                 "uri": row.get("uri"),
                 "stage": row.get("stage") or row.get("status") or "UNKNOWN",
                 "producer_actor": row.get("producer_actor") or row.get("actor"),
                 "independent_verifier": row.get("independent_verifier") or row.get("verifier"),
                 "evidence_ref": row.get("evidence_ref") or row.get("evidenceRef"),
                 "source_hash": row.get("source_hash") or row.get("evidenceSha256"),
-                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "observed_at": row.get("observed_at") or row.get("observedAt") or rb_as_of,
                 "created_at": row.get("created_at") or row.get("createdAt"),
                 "claimed_at": row.get("claimed_at") or row.get("claimedAt"),
                 "merged_at": row.get("merged_at") or row.get("mergedAt"),
@@ -842,33 +893,36 @@ def project_bottleneck_records(
         )
 
     for row in gap_rows:
-        gap_code = _clean_str(row.get("gap_code") or row.get("code")).upper()
+        repo, task_id = _split_task_ref(row)
+        gap_codes = _collect_gap_codes(row)
         ev_ref = _clean_str(row.get("evidence_ref") or row.get("evidenceRef"))
         blockers: list[str] = []
-        if not ev_ref or "MISSING-EVIDENCE" in gap_code:
+        if not ev_ref or any("MISSING-EVIDENCE" in c or "MISSING_REF" in c for c in gap_codes):
             blockers.append("missing_evidence_ref")
-        if "MISSING-TEXT" in gap_code or row.get("missing_text") is True:
+        if any("MISSING-TEXT" in c for c in gap_codes) or row.get("missing_text") is True:
             blockers.append("missing_text")
-        if "CONFLICT" in gap_code:
+        if any("CONFLICT" in c for c in gap_codes):
             blockers.append("contract_conflict")
         projected.append(
             {
-                "repo": row.get("repo") or row.get("repository"),
-                "task_id": row.get("task_id") or row.get("taskId"),
+                "repo": repo,
+                "task_id": task_id,
                 "criterion_id": row.get("criterion_id") or row.get("criterionId"),
-                "version": row.get("version"),
+                "version": _normalize_version(row.get("version")),
                 "stage": "UNKNOWN",
                 "producer_actor": row.get("producer_actor") or row.get("actor"),
                 "evidence_ref": ev_ref,
-                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "observed_at": row.get("observed_at") or row.get("observedAt") or gap_as_of,
                 "blockers": blockers,
             }
         )
 
     for row in audit_rows:
-        audit_status = _clean_str(row.get("status")).upper()
+        repo, task_id = _split_task_ref(row)
+        gap_codes = _collect_gap_codes(row)
+        audit_status = _clean_str(row.get("file_status") or row.get("status")).upper()
         blockers = []
-        if audit_status == "ABSENT":
+        if audit_status in {"ABSENT", "MISSING_REF"}:
             stage = "UNKNOWN"
             blockers.append("missing_evidence_ref")
         elif audit_status == "HASH_MISMATCH":
@@ -882,18 +936,29 @@ def project_bottleneck_records(
             stage = "EVIDENCE_BOUND"
         else:
             stage = "UNKNOWN"
-            blockers.append("missing_data")
+            if any("MISSING-EVIDENCE" in c or "MISSING_REF" in c for c in gap_codes):
+                blockers.append("missing_evidence_ref")
+            if any("MISSING-TEXT" in c for c in gap_codes):
+                blockers.append("missing_text")
+            if any("CONFLICT" in c for c in gap_codes):
+                blockers.append("contract_conflict")
+            if any("HASH" in c for c in gap_codes):
+                blockers.append("hash_mismatch")
+            if not blockers:
+                blockers.append("missing_data")
         projected.append(
             {
-                "repo": row.get("repo") or row.get("repository"),
-                "task_id": row.get("task_id") or row.get("taskId"),
+                "repo": repo,
+                "task_id": task_id,
                 "criterion_id": row.get("criterion_id") or row.get("criterionId"),
-                "version": row.get("version"),
+                "version": _normalize_version(row.get("version")),
                 "stage": stage,
                 "producer_actor": row.get("producer_actor") or row.get("actor"),
                 "evidence_ref": row.get("evidence_ref") or row.get("evidenceRef"),
-                "source_hash": row.get("source_hash") or row.get("sha256"),
-                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "source_hash": (
+                    row.get("source_hash") or row.get("sha256") or row.get("file_sha256")
+                ),
+                "observed_at": row.get("observed_at") or row.get("observedAt") or audit_as_of,
                 "blockers": blockers,
             }
         )
@@ -904,13 +969,13 @@ def project_bottleneck_records(
                 "repo": row.get("repo") or row.get("repository"),
                 "task_id": row.get("task_id") or row.get("taskId") or row.get("id"),
                 "criterion_id": row.get("criterion_id") or row.get("criterionId"),
-                "version": row.get("version"),
+                "version": _normalize_version(row.get("version")),
                 "stage": row.get("stage") or row.get("status") or "UNKNOWN",
                 "producer_actor": row.get("producer_actor") or row.get("actor"),
                 "independent_verifier": row.get("independent_verifier") or row.get("verifier"),
                 "evidence_ref": row.get("evidence_ref") or row.get("evidenceRef"),
                 "source_hash": row.get("source_hash") or row.get("sha256"),
-                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "observed_at": row.get("observed_at") or row.get("observedAt") or pf_as_of,
                 "created_at": row.get("created_at") or row.get("createdAt"),
                 "claimed_at": row.get("claimed_at") or row.get("claimedAt"),
                 "merged_at": row.get("merged_at") or row.get("mergedAt"),

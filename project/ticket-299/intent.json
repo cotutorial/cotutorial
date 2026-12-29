@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-299",
+  "summary": "Support wellmanifest.urg criterion-evidence-file-audit v1alpha1 ingestion in bottleneck-report (Atlas r6.57)",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-299/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/bottleneck_report.py",
+    "src/cotutorial/cli.py",
+    "tests/test_bottleneck_report.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
