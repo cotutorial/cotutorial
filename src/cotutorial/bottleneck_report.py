@@ -1043,8 +1043,8 @@ def project_bottleneck_records(
         elif audit_status == "NON_JSON":
             stage = "UNKNOWN"
             blockers.append("missing_data")
-        elif audit_status == "VERIFIED":
-            # Verified bytes alone bind evidence; they never grant independent acceptance.
+        elif audit_status in {"VERIFIED", "VALID_JSON_BOUND", "EVIDENCE_BOUND"}:
+            # Verified/bound bytes alone bind evidence; they never grant independent acceptance.
             stage = "EVIDENCE_BOUND"
         else:
             stage = "UNKNOWN"
