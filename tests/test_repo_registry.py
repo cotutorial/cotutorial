@@ -729,3 +729,231 @@ def test_cotutorial_contracts_api_registry_registers_readonly_operations():
     )
     assert all(row["effects"] == ["read"] for row in ops)
     assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
+
+
+def _write_dockuri_v1(
+    path: Path,
+    *,
+    app: str,
+    operations: list[dict],
+    authority: str = "catalog_only_no_execution_grant",
+    grants_execution_authority: bool = False,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.dockuri/manifest/v1",
+                "app": app,
+                "repository": f"https://github.com/wellmanifest/{app}",
+                "authority": authority,
+                "grants_execution_authority": grants_execution_authority,
+                "operations": operations,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_dockuri_manifest_v1_discovers_operations_and_profiles_fail_closed(tmp_path):
+    apifit_uribus = pytest.importorskip("apifit.uribus")
+    root = tmp_path / "workspace"
+    _repo(root, "wellmanifest/report", revision="1" * 40, pyproject=True)
+    _repo(root, "wellmanifest/attest", revision="2" * 40, pyproject=True)
+    _repo(root, "wellmanifest/unsafe-auth", revision="3" * 40, pyproject=True)
+    _repo(root, "wellmanifest/unsafe-grant", revision="4" * 40, pyproject=True)
+    _repo(root, "wellmanifest/symlinked", revision="5" * 40, pyproject=True)
+
+    _write_dockuri_v1(
+        root / "wellmanifest/report/operations/dockuri.json",
+        app="wellmanifest-report",
+        operations=[
+            {
+                "id": "validate_return_package",
+                "uri": "proc://wellmanifest-report/validate-return-package/v1",
+                "desc": "Validate a return bundle ZIP fail-closed.",
+                "effects": ["read"],
+                "tags": ["report", "return-bundle"],
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["zip_path"],
+                    "properties": {"zip_path": {"type": "string"}},
+                },
+                "outputSchema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["status"],
+                    "properties": {"status": {"type": "string"}},
+                },
+            },
+            {
+                "id": "write_package",
+                "uri": "proc://wellmanifest-report/write-package/v1",
+                "desc": "Mutating write operation",
+                "effects": ["write"],
+                "inputSchema": {"type": "object", "properties": {}},
+                "outputSchema": {"type": "object", "properties": {}},
+            },
+            {
+                "id": "mixed_execute",
+                "uri": "proc://wellmanifest-report/mixed-execute/v1",
+                "desc": "Mixed read+execute operation",
+                "effects": ["read", "execute"],
+                "inputSchema": {"type": "object", "properties": {}},
+                "outputSchema": {"type": "object", "properties": {}},
+            },
+            {
+                "id": "destructive_read",
+                "uri": "proc://wellmanifest-report/destructive-read/v1",
+                "desc": "Destructive read",
+                "effects": ["read"],
+                "destructive_hint": True,
+                "inputSchema": {"type": "object", "properties": {}},
+                "outputSchema": {"type": "object", "properties": {}},
+            },
+            {
+                "id": "external_ref_schema",
+                "uri": "proc://wellmanifest-report/external-ref/v1",
+                "desc": "External $ref schema",
+                "effects": ["pure"],
+                "inputSchema": {"$ref": "https://example.com/schema.json"},
+                "outputSchema": {"type": "object", "properties": {}},
+            },
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/attest/profiles/dockuri.json",
+        app="wellmanifest-attest",
+        operations=[
+            {
+                "id": "verify_soak_window",
+                "uri": "proc://wellmanifest-attest/verify-soak-window/v1",
+                "desc": "Verify raw soak receipts read-only.",
+                "effects": ["pure"],
+                "tags": ["soak", "verify"],
+                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+                "outputSchema": {"type": "object", "properties": {"status": {"type": "string"}}},
+            }
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/unsafe-auth/operations/dockuri.json",
+        app="unsafe-auth",
+        authority="execution_grant",
+        operations=[
+            {
+                "id": "bad_auth",
+                "uri": "proc://unsafe-auth/bad-auth/v1",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "properties": {}},
+                "outputSchema": {"type": "object", "properties": {}},
+            }
+        ],
+    )
+    _write_dockuri_v1(
+        root / "wellmanifest/unsafe-grant/operations/dockuri.json",
+        app="unsafe-grant",
+        grants_execution_authority=True,
+        operations=[
+            {
+                "id": "bad_grant",
+                "uri": "proc://unsafe-grant/bad-grant/v1",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "properties": {}},
+                "outputSchema": {"type": "object", "properties": {}},
+            }
+        ],
+    )
+    symlink_dir = root / "wellmanifest/symlinked/operations"
+    symlink_dir.mkdir(parents=True, exist_ok=True)
+    (symlink_dir / "dockuri.json").symlink_to(root / "wellmanifest/attest/profiles/dockuri.json")
+
+    registry = build_repo_registry([root], ttl_seconds=60)
+    ops = registry["apiFitCatalog"]["operations"]
+    assert [row["uri"] for row in ops] == [
+        "proc://wellmanifest-attest/verify-soak-window/v1",
+        "proc://wellmanifest-report/validate-return-package/v1",
+    ]
+    assert all(row["effects"] == ["read"] for row in ops)
+    assert registry["apiFitCatalog"]["executionAllowed"] is False
+    report_op = next(row for row in ops if row["uri"] == "proc://wellmanifest-report/validate-return-package/v1")
+    assert report_op["inputSchema"]["required"] == ["zip_path"]
+    assert report_op["outputSchema"]["required"] == ["status"]
+    assert apifit_uribus.catalog_snapshot(registry["apiFitCatalog"]) == registry["apiFitCatalog"]
+
+    disabled = build_repo_registry([root], ttl_seconds=60, include_dockuri_v1=False)
+    assert disabled["apiFitCatalog"]["operations"] == []
+
+    enabled = build_repo_registry([root], ttl_seconds=60, include_dockuri_v1=True)
+    assert len(enabled["apiFitCatalog"]["operations"]) == 2
+
+
+def test_dockuri_manifest_v1_decide_action_uri_plan_and_missing_argument(tmp_path, monkeypatch):
+    chooser = pytest.importorskip("apifit.read_choice")
+    from cotutorial.decision import decide_action_uri
+
+    root = tmp_path / "workspace"
+    _repo(root, "wellmanifest/report", revision="a" * 40, pyproject=True)
+    _write_dockuri_v1(
+        root / "wellmanifest/report/operations/dockuri.json",
+        app="wellmanifest-report",
+        operations=[
+            {
+                "id": "validate_return_package",
+                "uri": "proc://wellmanifest-report/validate-return-package/v1",
+                "desc": "Validate a return bundle ZIP fail-closed.",
+                "effects": ["read"],
+                "tags": ["report", "return-bundle"],
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["zip_path"],
+                    "properties": {"zip_path": {"type": "string"}},
+                },
+                "outputSchema": {"type": "object", "properties": {}},
+            },
+            {
+                "id": "verify_return_bundle_zip",
+                "uri": "proc://wellmanifest-report/verify-return-bundle-zip/v1",
+                "desc": "Verify a return bundle ZIP archive budget.",
+                "effects": ["read"],
+                "tags": ["report", "verify"],
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["zip_path"],
+                    "properties": {"zip_path": {"type": "string"}},
+                },
+                "outputSchema": {"type": "object", "properties": {}},
+            },
+        ],
+    )
+    registry = build_repo_registry([root], ttl_seconds=60)
+    op_id = next(
+        row["id"]
+        for row in registry["apiFitCatalog"]["operations"]
+        if row["uri"] == "proc://wellmanifest-report/validate-return-package/v1"
+    )
+    monkeypatch.setattr(chooser, "_request", lambda req: _model_reply(req, op_id))
+
+    planned = decide_action_uri(
+        "validate return package",
+        use_remote=False,
+        catalog=build_diagnostic_catalog(registry, arguments={"zip_path": "bundle.zip"}),
+    )
+    assert planned["decision_source"] == "diagnostic-catalog"
+    assert planned["execution_allowed"] is False
+    assert planned["state"] == "plan"
+    assert planned["selected_uri"] == "proc://wellmanifest-report/validate-return-package/v1"
+    assert planned["catalog_preview"]["executed"] is False
+    assert planned["catalog_preview"]["executionAllowed"] is False
+
+    blocked = decide_action_uri(
+        "validate return package",
+        use_remote=False,
+        catalog=build_diagnostic_catalog(registry, arguments={}),
+    )
+    assert blocked["decision_source"] == "diagnostic-catalog"
+    assert blocked["execution_allowed"] is False
+    assert blocked["blocked_by_constraint"] == "missing_argument"
