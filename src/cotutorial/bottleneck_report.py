@@ -571,3 +571,147 @@ def render_bottleneck_jsonl(report: Mapping[str, Any]) -> str:
     for item in report.get("items", ()):
         lines.append(_canonical_json({"record_type": "item", **item}))
     return "\n".join(lines) + "\n"
+
+
+def _extract_rows(source: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None, keys: tuple[str, ...]) -> list[Mapping[str, Any]]:
+    if source is None:
+        return []
+    if isinstance(source, Mapping):
+        for key in keys:
+            candidate = source.get(key)
+            if isinstance(candidate, Sequence) and not isinstance(candidate, (str, bytes)):
+                return [row for row in candidate if isinstance(row, Mapping)]
+        return []
+    if isinstance(source, Sequence) and not isinstance(source, (str, bytes)):
+        return [row for row in source if isinstance(row, Mapping)]
+    return []
+
+
+def project_bottleneck_records(
+    *,
+    readback_receipts: Sequence[Mapping[str, Any]] | Mapping[str, Any] = (),
+    urg_criterion_gaps: Sequence[Mapping[str, Any]] | Mapping[str, Any] = (),
+    urg_file_audits: Sequence[Mapping[str, Any]] | Mapping[str, Any] = (),
+    planfile_tasks: Sequence[Mapping[str, Any]] | Mapping[str, Any] = (),
+) -> list[dict[str, Any]]:
+    """Project Report, URG, and Planfile read-only records into bottleneck_report inputs.
+
+    Never promotes DONE, missing-evidence rows, or VERIFIED file audits to ACCEPTED,
+    and rejects secret material fail-closed across all sources.
+    """
+    rb_rows = _extract_rows(readback_receipts, ("receipts",))
+    gap_rows = _extract_rows(urg_criterion_gaps, ("rows", "gaps"))
+    audit_rows = _extract_rows(urg_file_audits, ("rows", "files", "audits"))
+    pf_rows = _extract_rows(planfile_tasks, ("tasks", "rows"))
+    _scan_for_secrets(
+        {
+            "readback_receipts": rb_rows,
+            "urg_criterion_gaps": gap_rows,
+            "urg_file_audits": audit_rows,
+            "planfile_tasks": pf_rows,
+        }
+    )
+
+    projected: list[dict[str, Any]] = []
+
+    for row in rb_rows:
+        projected.append(
+            {
+                "repo": row.get("repo") or row.get("repository"),
+                "task_id": row.get("task_id") or row.get("taskId"),
+                "criterion_id": row.get("criterion_id") or row.get("criterionId"),
+                "version": row.get("version"),
+                "uri": row.get("uri"),
+                "stage": row.get("stage") or row.get("status") or "UNKNOWN",
+                "producer_actor": row.get("producer_actor") or row.get("actor"),
+                "independent_verifier": row.get("independent_verifier") or row.get("verifier"),
+                "evidence_ref": row.get("evidence_ref") or row.get("evidenceRef"),
+                "source_hash": row.get("source_hash") or row.get("evidenceSha256"),
+                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "created_at": row.get("created_at") or row.get("createdAt"),
+                "claimed_at": row.get("claimed_at") or row.get("claimedAt"),
+                "merged_at": row.get("merged_at") or row.get("mergedAt"),
+                "accepted_at": row.get("accepted_at") or row.get("acceptedAt"),
+                "active_seconds": row.get("active_seconds"),
+                "wait_seconds": row.get("wait_seconds"),
+            }
+        )
+
+    for row in gap_rows:
+        gap_code = _clean_str(row.get("gap_code") or row.get("code")).upper()
+        ev_ref = _clean_str(row.get("evidence_ref") or row.get("evidenceRef"))
+        blockers: list[str] = []
+        if not ev_ref or "MISSING-EVIDENCE" in gap_code:
+            blockers.append("missing_evidence_ref")
+        if "MISSING-TEXT" in gap_code or row.get("missing_text") is True:
+            blockers.append("missing_text")
+        if "CONFLICT" in gap_code:
+            blockers.append("contract_conflict")
+        projected.append(
+            {
+                "repo": row.get("repo") or row.get("repository"),
+                "task_id": row.get("task_id") or row.get("taskId"),
+                "criterion_id": row.get("criterion_id") or row.get("criterionId"),
+                "version": row.get("version"),
+                "stage": "UNKNOWN",
+                "producer_actor": row.get("producer_actor") or row.get("actor"),
+                "evidence_ref": ev_ref,
+                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "blockers": blockers,
+            }
+        )
+
+    for row in audit_rows:
+        audit_status = _clean_str(row.get("status")).upper()
+        blockers = []
+        if audit_status == "ABSENT":
+            stage = "UNKNOWN"
+            blockers.append("missing_evidence_ref")
+        elif audit_status == "HASH_MISMATCH":
+            stage = "UNKNOWN"
+            blockers.append("hash_mismatch")
+        elif audit_status == "NON_JSON":
+            stage = "UNKNOWN"
+            blockers.append("missing_data")
+        elif audit_status == "VERIFIED":
+            # Verified bytes alone bind evidence; they never grant independent acceptance.
+            stage = "EVIDENCE_BOUND"
+        else:
+            stage = "UNKNOWN"
+            blockers.append("missing_data")
+        projected.append(
+            {
+                "repo": row.get("repo") or row.get("repository"),
+                "task_id": row.get("task_id") or row.get("taskId"),
+                "criterion_id": row.get("criterion_id") or row.get("criterionId"),
+                "version": row.get("version"),
+                "stage": stage,
+                "producer_actor": row.get("producer_actor") or row.get("actor"),
+                "evidence_ref": row.get("evidence_ref") or row.get("evidenceRef"),
+                "source_hash": row.get("source_hash") or row.get("sha256"),
+                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "blockers": blockers,
+            }
+        )
+
+    for row in pf_rows:
+        projected.append(
+            {
+                "repo": row.get("repo") or row.get("repository"),
+                "task_id": row.get("task_id") or row.get("taskId") or row.get("id"),
+                "criterion_id": row.get("criterion_id") or row.get("criterionId"),
+                "version": row.get("version"),
+                "stage": row.get("stage") or row.get("status") or "UNKNOWN",
+                "producer_actor": row.get("producer_actor") or row.get("actor"),
+                "independent_verifier": row.get("independent_verifier") or row.get("verifier"),
+                "evidence_ref": row.get("evidence_ref") or row.get("evidenceRef"),
+                "source_hash": row.get("source_hash") or row.get("sha256"),
+                "observed_at": row.get("observed_at") or row.get("observedAt"),
+                "created_at": row.get("created_at") or row.get("createdAt"),
+                "claimed_at": row.get("claimed_at") or row.get("claimedAt"),
+                "merged_at": row.get("merged_at") or row.get("mergedAt"),
+                "accepted_at": row.get("accepted_at") or row.get("acceptedAt"),
+            }
+        )
+
+    return projected

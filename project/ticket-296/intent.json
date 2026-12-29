@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-296",
+  "summary": "Add Report/URG/Planfile source projector for bottleneck report (Atlas r6.56)",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-296/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/bottleneck_report.py",
+    "tests/test_bottleneck_report.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
