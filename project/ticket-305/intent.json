@@ -1,0 +1,79 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-305",
+  "summary": "Add deterministic Markdown renderer and CLI flag for bottleneck-report",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-305/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/bottleneck_report.py",
+    "src/cotutorial/cli.py",
+    "tests/test_bottleneck_report.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a886dba4ba768f949a096a5d8a2f6b7310a48759",
+    "targetBranch": "main",
+    "outcome": "Add deterministic read-only render_bottleneck_markdown() for single reports and window comparisons, wire --markdown with mutual-exclusion validation into bottleneck-report CLI, and add unit and CLI tests.",
+    "nonGoals": [
+      "Do not grant execution, import, or acceptance authority",
+      "No runtime dependency additions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Render existing bottleneck report and window comparison schemas into deterministic escaped Markdown while keeping production_gate=HOLD and enforcing mutual exclusion across output format flags.",
+      "components": [
+        {
+          "name": "bottleneck-report-markdown",
+          "paths": [
+            "src/cotutorial/bottleneck_report.py",
+            "src/cotutorial/cli.py",
+            "tests/test_bottleneck_report.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add render_bottleneck_markdown() helper and bottleneck-report --markdown flag"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket branch commit or close the pull request before merge."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "ruff check src/cotutorial/bottleneck_report.py src/cotutorial/cli.py tests/test_bottleneck_report.py",
+          "pytest -q tests/test_bottleneck_report.py"
+        ],
+        "evidence": "project/ticket-305/README.md"
+      }
+    ]
+  }
+}
