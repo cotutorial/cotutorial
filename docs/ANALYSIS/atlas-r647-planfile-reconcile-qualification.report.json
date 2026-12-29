@@ -1,0 +1,131 @@
+{
+  "schema": "cotutorial.atlas-r647-planfile-reconcile-qualification/v1",
+  "release": "r6.47",
+  "ticket": "ticket-284",
+  "repository": "cotutorial/cotutorial",
+  "source_revision": "64c30be06a534262c85eaa48d608adcc2115db44",
+  "captured_at": "2026-12-29T09:40:00Z",
+  "status": "QUALIFIED_READ_ONLY_WITH_REGISTRY_GAPS",
+  "new_canonical_ids_created": 0,
+  "execution_authority": false,
+  "acceptance_granted": false,
+  "auto_import": false,
+  "production_gate": "HOLD",
+  "native_store_readback": "NOT_RUN",
+  "docs_index_update_deferred": {
+    "path": "docs/README.md",
+    "reason": "GOV-WORK-START-001 overlap with stale unmerged local branch refs/heads/ticket/224-subactor-chat-evidence"
+  },
+  "docs_location_note": {
+    "path": "docs/ANALYSIS/ATLAS_R647_PLANFILE_RECONCILE_QUALIFICATION.md",
+    "reason": "Matches existing repo convention ATLAS_R638/R639/R644; wellmanifest/docs check.py prefers lowercase docs/analysis/."
+  },
+  "evidence_runs": {
+    "cotutorial_ticket_283_pr_360": {
+      "head_sha": "749675dcd4364dbb8a1cb2fa87044faaa5dfd042",
+      "merge_sha": "64c30be06a534262c85eaa48d608adcc2115db44",
+      "approval_id": 6542851409,
+      "approval_actor": "ifuri-validator-agent[bot]",
+      "pytest_passed": 65,
+      "pytest_subtests_passed": 44,
+      "pytest_failed": 0,
+      "pytest_skipped": 0,
+      "pytest_duration_s": 2.2,
+      "governance_gate": "GOV-PASS: passed (0 errors, 0 warnings)",
+      "onedev_local_verify": "SUCCESS"
+    },
+    "semcod_planfile_pr_677": {
+      "head_sha": "151e1e12fa0389940264c2b889b0e8639a58322e",
+      "test_file": "tests/test_proposal_reconcile.py",
+      "pytest_passed": 9,
+      "pytest_failed": 0,
+      "pytest_duration_s": 0.44,
+      "governance_gate": "GOV-PASS: passed (0 errors, 1 warnings; pre-existing GOV-WORKSTREAM-005 225 unowned paths)"
+    },
+    "atlas_r647_offline_prototype": {
+      "tests_passed": 24,
+      "tests_failed": 0,
+      "duration_s": 0.022,
+      "synthetic_fixtures_only": true
+    }
+  },
+  "cotutorial_registry_snapshot": {
+    "federated_operations_count": 27,
+    "dockuri_processes_count": 16,
+    "uribus_scenarios_count": 20
+  },
+  "registry_bindings": [
+    {
+      "logical_name": "resolve_registry",
+      "status": "MATCHED_READ_ONLY",
+      "native_uris": [
+        "proc://cotutorial/catalog/federated",
+        "proc://cotutorial/agent/context",
+        "proc://cotutorial/templates/list"
+      ],
+      "contract_home": "cotutorial/cotutorial",
+      "gap": null
+    },
+    {
+      "logical_name": "read_project_scope_revision",
+      "status": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY",
+      "native_uri": null,
+      "contract_home": "wellmanifest/scope@91e81bf1635f9795e784dd3b8c8ae12e041cf425",
+      "gap": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY"
+    },
+    {
+      "logical_name": "read_ticket_proposals",
+      "status": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY",
+      "native_uri": null,
+      "contract_home": "semcod/planfile@151e1e12fa0389940264c2b889b0e8639a58322e",
+      "gap": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY"
+    },
+    {
+      "logical_name": "compare_three_snapshots",
+      "status": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY",
+      "native_uri": null,
+      "contract_home": "semcod/planfile@151e1e12fa0389940264c2b889b0e8639a58322e",
+      "gap": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY"
+    },
+    {
+      "logical_name": "read_evidence_gaps",
+      "status": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY",
+      "native_uri": null,
+      "contract_home": "semcod/planfile, uritime/uribus@5ed3eb14111b2628fc2bc3ca0609bea8a0df5c04",
+      "gap": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY"
+    },
+    {
+      "logical_name": "source_diff",
+      "status": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY",
+      "native_uri": null,
+      "contract_home": "semcod/planfile@151e1e12fa0389940264c2b889b0e8639a58322e",
+      "gap": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY"
+    },
+    {
+      "logical_name": "manifest_bundle",
+      "status": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY",
+      "native_uri": null,
+      "contract_home": "wellmanifest/scope@91e81bf1635f9795e784dd3b8c8ae12e041cf425, wellmanifest/report@adc7a0510a5f07b2410216aba92279226b7f7b0f",
+      "gap": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY"
+    },
+    {
+      "logical_name": "validate_return",
+      "status": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY",
+      "native_uri": null,
+      "contract_home": "wellmanifest/scope, wellmanifest/report, semcod/apifit@fa2db3ff24baf195dc94798ca76069f9bab5e169",
+      "gap": "GAP_NOT_REGISTERED_IN_COTUTORIAL_REGISTRY"
+    }
+  ],
+  "cross_repo_readback": {
+    "cotutorial/cotutorial": "64c30be06a534262c85eaa48d608adcc2115db44",
+    "semcod/planfile": "151e1e12fa0389940264c2b889b0e8639a58322e",
+    "wellmanifest/scope": "91e81bf1635f9795e784dd3b8c8ae12e041cf425",
+    "wellmanifest/report": "adc7a0510a5f07b2410216aba92279226b7f7b0f",
+    "semcod/apifit": "fa2db3ff24baf195dc94798ca76069f9bab5e169",
+    "uritime/uribus": "5ed3eb14111b2628fc2bc3ca0609bea8a0df5c04",
+    "uritime/urireactor": "fb266e9c6d9bd4764fdeaf3e3b82a03a2d92206e",
+    "tellmesh/uri2flow": "7fa68fd3b86e61730898bbfc6f653e555a8f3fed",
+    "prototypowanie/fabless": "3d96da72f4f1e50fecaa14e654d9c860e3e9b868",
+    "anonflow-com/anonflow-handoff": "7ee5dbff3cd82f282097110f3586745be0010c07"
+  }
+}
