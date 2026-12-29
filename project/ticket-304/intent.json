@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-304",
+  "summary": "Preserve URG EVIDENCE_BOUND and VALID_JSON_BOUND statuses in bottleneck-report",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-304/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/bottleneck_report.py",
+    "tests/test_bottleneck_report.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

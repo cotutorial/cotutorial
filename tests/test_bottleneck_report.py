@@ -1087,3 +1087,89 @@ def test_task_backlog_summary_ranking_and_determinism():
     assert big["waiting_owners"] == ["UNASSIGNED_INDEPENDENT_VERIFIER", "agent:urg"]
     assert big["waiting_steps"] == ["evidence_binding", "independent_acceptance"]
     assert backlog[1]["has_missing_text"] is True
+
+
+def test_project_and_cli_preserve_urg_evidence_bound_and_valid_json_bound(tmp_path, capsys):
+    from cotutorial.bottleneck_report import project_bottleneck_records
+    from cotutorial.cli import main
+
+    # Direct projection preserves both evaluations[].status=EVIDENCE_BOUND and task_audits[].file_status=VALID_JSON_BOUND
+    eval_audit = {
+        "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+        "as_of": "2026-12-29T14:26:00Z",
+        "evaluations": [
+            {
+                "criterion_id": "wellmanifest/uriprocess/ur-01#primary:bf37a4b65351e835",
+                "task_ref": "wellmanifest/uriprocess/ur-01",
+                "version": 1,
+                "status": "EVIDENCE_BOUND",
+                "gap_codes": [],
+            },
+            {
+                "criterion_id": "wellmanifest/urg/u-1#c1:deadbeef",
+                "task_ref": "wellmanifest/urg/u-1",
+                "version": 1,
+                "status": "UNKNOWN",
+                "gap_codes": ["GAP-CRIT-MISSING-EVIDENCE-REF"],
+            },
+        ],
+    }
+    task_audit = {
+        "schema": "wellmanifest.urg/criterion-evidence-file-audit/v1alpha1",
+        "as_of": "2026-12-29T14:26:00Z",
+        "task_audits": [
+            {
+                "task_ref": "wellmanifest/dsl/dsl-02",
+                "evidence_ref": "wellmanifest/dsl/docs/evidence/PR-58.json",
+                "file_status": "VALID_JSON_BOUND",
+                "file_sha256": "6e2e6b8d9937" + "0" * 52,
+                "gap_codes": [],
+            },
+            {
+                "task_ref": "wellmanifest/urg/u-2",
+                "evidence_ref": None,
+                "file_status": "MISSING_REF",
+                "gap_codes": ["GAP-CRIT-MISSING-EVIDENCE-REF"],
+            },
+        ],
+    }
+
+    projected_evals = project_bottleneck_records(urg_file_audits=eval_audit)
+    by_cid = {row["criterion_id"]: row for row in projected_evals}
+    assert by_cid["wellmanifest/uriprocess/ur-01#primary:bf37a4b65351e835"]["stage"] == "EVIDENCE_BOUND"
+    assert by_cid["wellmanifest/uriprocess/ur-01#primary:bf37a4b65351e835"]["blockers"] == []
+    assert by_cid["wellmanifest/urg/u-1#c1:deadbeef"]["stage"] == "UNKNOWN"
+    assert "missing_evidence_ref" in by_cid["wellmanifest/urg/u-1#c1:deadbeef"]["blockers"]
+
+    projected_tasks = project_bottleneck_records(urg_file_audits=task_audit)
+    by_task = {row["task_id"]: row for row in projected_tasks}
+    assert by_task["dsl-02"]["stage"] == "EVIDENCE_BOUND"
+    assert by_task["dsl-02"]["blockers"] == []
+    assert by_task["u-2"]["stage"] == "UNKNOWN"
+    assert "missing_evidence_ref" in by_task["u-2"]["blockers"]
+
+    snap = tmp_path / "snap_bound.json"
+    snap.write_text(json.dumps(_base_kwargs(observed_at="2026-12-29T14:26:00Z")), encoding="utf-8")
+    urg_file = tmp_path / "urg_bound.json"
+    urg_file.write_text(json.dumps(eval_audit), encoding="utf-8")
+
+    assert (
+        main(
+            [
+                "bottleneck-report",
+                "--input",
+                str(snap),
+                "--urg-audits",
+                str(urg_file),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    cli_out = json.loads(capsys.readouterr().out)
+    assert cli_out["metrics"]["total_records"] == 2
+    assert cli_out["metrics"]["wip_count"] == 1
+    assert cli_out["metrics"]["accepted_count"] == 0
+    assert cli_out["acceptance_granted"] is False
+    assert cli_out["production_gate"] == "HOLD"
+
