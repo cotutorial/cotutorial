@@ -2,15 +2,47 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import shlex
-from collections.abc import Mapping
+import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 DISCRIMINATION_SCHEMA = "cotutorial.wellman-fixture-discrimination/v1"
 TUTORIAL_SCHEMA = "cotutorial.tutorial/v1"
+MAX_PROBE_JSON_BYTES = 2_097_152
 _PRECONDITION_PREFIX = "GOV-WORKTREE-ADMISSION-"
 _TMP_ROOT = Path("/tmp").resolve()
+
+
+def load_strict_probe_json(path: Path) -> dict[str, Any]:
+    """Load one bounded regular JSON object file, rejecting symlinks, duplicates, and NaN."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("probe_json_must_be_regular_file")
+    if path.stat().st_size > MAX_PROBE_JSON_BYTES:
+        raise ValueError("probe_json_exceeds_size_limit")
+
+    def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"duplicate_json_key:{key}")
+            out[key] = value
+        return out
+
+    def _reject_constant(token: str) -> Any:
+        raise ValueError(f"invalid_json_constant:{token}")
+
+    data = json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=_unique,
+        parse_constant=_reject_constant,
+    )
+    if not isinstance(data, dict):
+        raise TypeError("probe_json_must_be_object")
+    return data
 
 
 def validate_git_fixture_root(root: Path) -> Path:
@@ -203,3 +235,167 @@ def evaluate_fixture_discrimination(
         "auto_import": False,
         "production_gate": "HOLD",
     }
+
+
+def register_wellman_gate_probe_parser(parser: argparse.ArgumentParser) -> None:
+    """Register `plan` and `evaluate` subcommands for Wellman fixture discrimination."""
+    sub = parser.add_subparsers(dest="wellman_gate_probe_command", required=True)
+
+    p_plan = sub.add_parser(
+        "plan",
+        help="Emit a read-only cotutorial.tutorial/v1 plan for an isolated non-/tmp Git fixture",
+    )
+    p_plan.add_argument(
+        "--root",
+        required=True,
+        metavar="PATH",
+        help="Validated non-/tmp Git fixture checkout root",
+    )
+    p_plan.add_argument(
+        "--wellman-bin",
+        default="wellman",
+        help="Wellman executable name or path",
+    )
+    p_plan.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_eval = sub.add_parser(
+        "evaluate",
+        help="Evaluate compliant vs noncompliant Wellman check JSON outputs fail-closed",
+    )
+    p_eval.add_argument(
+        "--compliant-payload",
+        default=None,
+        metavar="PATH",
+        help="Strict JSON payload from Wellman check on compliant fixture",
+    )
+    p_eval.add_argument(
+        "--noncompliant-payload",
+        default=None,
+        metavar="PATH",
+        help="Strict JSON payload from Wellman check on noncompliant fixture",
+    )
+    p_eval.add_argument("--compliant-rc", type=int, default=0)
+    p_eval.add_argument("--noncompliant-rc", type=int, default=1)
+    p_eval.add_argument(
+        "--compliant-receipt",
+        default=None,
+        metavar="PATH",
+        help="Optional CoTutorial run receipt JSON for compliant fixture",
+    )
+    p_eval.add_argument(
+        "--noncompliant-receipt",
+        default=None,
+        metavar="PATH",
+        help="Optional CoTutorial run receipt JSON for noncompliant fixture",
+    )
+    p_eval.add_argument("--compliant-timed-out", action="store_true")
+    p_eval.add_argument("--noncompliant-timed-out", action="store_true")
+    p_eval.add_argument(
+        "--wellman-version",
+        default="unknown",
+        help="Pinned Wellman version string (e.g. 0.29.1)",
+    )
+    p_eval.add_argument(
+        "--cotutorial-revision",
+        default="unknown",
+        help="Pinned CoTutorial revision SHA",
+    )
+    p_eval.add_argument("--json", action="store_true", help="Emit JSON output")
+
+
+def _load_side(
+    *,
+    label: str,
+    payload_path: str | None,
+    receipt_path: str | None,
+    returncode: int,
+    timed_out: bool,
+) -> dict[str, Any]:
+    if payload_path is not None:
+        payload: dict[str, Any] | None = load_strict_probe_json(Path(payload_path))
+    elif timed_out:
+        payload = None
+    else:
+        raise ValueError(f"{label}_payload_required_unless_timed_out")
+    receipt = load_strict_probe_json(Path(receipt_path)) if receipt_path is not None else None
+    return classify_wellman_probe_outcome(
+        returncode=returncode,
+        payload=payload,
+        receipt=receipt,
+        timed_out=timed_out,
+    )
+
+
+def handle_wellman_gate_probe(args: argparse.Namespace) -> int:
+    """Execute a parsed `wellman-gate-probe` CLI invocation without mutating state."""
+    try:
+        if args.wellman_gate_probe_command == "plan":
+            plan = build_isolated_fleet_check_plan(
+                Path(args.root), wellman_bin=args.wellman_bin
+            )
+            if args.json:
+                print(json.dumps(plan, indent=2, ensure_ascii=False))
+            else:
+                print(f"plan: {plan['id']} ({len(plan['steps'])} read steps)")
+            return 0
+
+        if args.wellman_gate_probe_command == "evaluate":
+            compliant = _load_side(
+                label="compliant",
+                payload_path=args.compliant_payload,
+                receipt_path=args.compliant_receipt,
+                returncode=args.compliant_rc,
+                timed_out=args.compliant_timed_out,
+            )
+            noncompliant = _load_side(
+                label="noncompliant",
+                payload_path=args.noncompliant_payload,
+                receipt_path=args.noncompliant_receipt,
+                returncode=args.noncompliant_rc,
+                timed_out=args.noncompliant_timed_out,
+            )
+            report = evaluate_fixture_discrimination(
+                compliant,
+                noncompliant,
+                wellman_version=args.wellman_version,
+                cotutorial_revision=args.cotutorial_revision,
+            )
+            if args.json:
+                print(json.dumps(report, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"discriminated={report['discriminated']} "
+                    f"compliant={compliant['classification']} "
+                    f"noncompliant={noncompliant['classification']}"
+                )
+            return 0 if report["discriminated"] else 1
+
+        raise ValueError(f"unknown_command:{args.wellman_gate_probe_command}")
+    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        if getattr(args, "json", False):
+            print(
+                json.dumps(
+                    {"error": "wellman_gate_probe_failed", "detail": str(exc)},
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"wellman-gate-probe failed: {exc}", file=sys.stderr)
+        return 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Standalone read-only CLI entry point (`python -m cotutorial.wellman_gate_probe`)."""
+    parser = argparse.ArgumentParser(
+        prog="python -m cotutorial.wellman_gate_probe",
+        description=(
+            "Plan or evaluate read-only Wellman isolated Git-fixture discrimination "
+            "(Atlas r6.56/r6.57)."
+        ),
+    )
+    register_wellman_gate_probe_parser(parser)
+    return handle_wellman_gate_probe(parser.parse_args(list(argv) if argv is not None else None))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
