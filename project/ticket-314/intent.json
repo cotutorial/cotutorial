@@ -1,0 +1,75 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-314",
+  "summary": "Preserve DockURI description field in repo registry operationLabels",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-314/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "73214e615478e32d084334f299c7d79bbeac3608",
+    "targetBranch": "main",
+    "outcome": "Fall back to op/proc \"description\" when \"desc\" is absent in _discover_dockuri_manifest_v1_operations and _discover_dockuri_operations so all 18 src/dockuri.json operations (bottlenecks, diagit, reflex) retain their descriptions in operationLabels while preserving \"desc\" precedence, MAX_OPERATIONS=64, and HOLD.",
+    "nonGoals": [
+      "Changing MAX_OPERATIONS=64 or schema validation rules",
+      "Adding runtime dependencies or changing execution authority"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Read standard DockURI \"description\" fallback right after \"desc\" (and \"title\" for v1 root processes) without altering discovery filtering, URI deduplication, or authority checks.",
+      "components": [
+        {
+          "name": "repo-registry-dockuri-discovery",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "ruff check src/cotutorial/repo_registry.py tests/test_repo_registry.py",
+          "PYTHONDONTWRITEBYTECODE=1 pytest --noconftest -q -o addopts=\"\" -p no:wellmanifest_governance tests/test_repo_registry.py"
+        ],
+        "evidence": "project/ticket-314/README.md"
+      }
+    ]
+  }
+}

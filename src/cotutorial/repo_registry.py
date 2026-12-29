@@ -721,7 +721,7 @@ def _discover_dockuri_operations(path: Path, owner: str) -> list[tuple[dict[str,
         if not uri.startswith("proc://") or uri in seen:
             continue
         record: dict[str, Any] = {
-            "title": proc.get("title") or proc.get("desc") or uri,
+            "title": proc.get("title") or proc.get("desc") or proc.get("description") or uri,
         }
         pl = proc.get("pl")
         en = proc.get("en")
@@ -780,7 +780,7 @@ def _discover_dockuri_manifest_v1_operations(path: Path, owner: str) -> list[tup
             except (ValueError, RecursionError):
                 continue
             op_id_text = str(op.get("id") or "").replace("_", " ").strip()
-            desc_text = str(op.get("desc") or op.get("title") or op.get("name") or "").strip()
+            desc_text = str(op.get("desc") or op.get("description") or op.get("title") or op.get("name") or "").strip()
             raw_tags = op.get("tags")
             tags = [t.strip() for t in raw_tags if isinstance(t, str) and t.strip()][:4] if isinstance(raw_tags, list) else []
             parts = [part for part in (op_id_text, desc_text) if part]

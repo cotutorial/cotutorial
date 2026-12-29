@@ -1552,3 +1552,58 @@ def test_src_dockuri_v1_rejects_authority_grant_and_symlink(tmp_path):
 
     registry = build_repo_registry([root], now="2026-12-29T18:05:00Z", ttl_seconds=60, include_dockuri_v1=True)
     assert registry["apiFitCatalog"]["operations"] == []
+
+
+def test_dockuri_description_preserved_in_operation_labels(tmp_path):
+    root = tmp_path / "workspace"
+    rel = "semcod/desc-pkg"
+    _repo(root, rel, revision="e" * 40, pyproject=True)
+    _write_dockuri_v1(
+        root / rel / "src" / "dockuri.json",
+        app="desc-pkg",
+        operations=[
+            {
+                "id": "with_description_only",
+                "uri": "proc://semcod-desc-pkg/only-description/v1",
+                "description": "Reads catalog diagnostics.",
+                "effects": ["read"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            },
+            {
+                "id": "with_desc_and_description",
+                "uri": "proc://semcod-desc-pkg/both/v1",
+                "desc": "Short desc wins.",
+                "description": "Fallback description.",
+                "effects": ["pure"],
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+                "outputSchema": {"type": "object"},
+            },
+        ],
+    )
+    (root / rel / "dockuri.json").write_text(
+        json.dumps(
+            {
+                "schema": "wellmanifest.dockuri/v1",
+                "app": "desc-pkg",
+                "processes": [
+                    {
+                        "uri": "proc://semcod-desc-pkg/root-query/v1",
+                        "kind": "query",
+                        "effects": ["read"],
+                        "description": "Root dockuri query description.",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    registry = build_repo_registry([root], now="2026-12-29T18:05:00Z", ttl_seconds=60, include_dockuri_v1=True)
+    labels = registry["operationLabels"]
+    by_uri = {op["uri"]: labels[op["id"]] for op in registry["apiFitCatalog"]["operations"]}
+    assert "Reads catalog diagnostics." in by_uri["proc://semcod-desc-pkg/only-description/v1"]
+    assert "Short desc wins." in by_uri["proc://semcod-desc-pkg/both/v1"]
+    assert "Fallback description." not in by_uri["proc://semcod-desc-pkg/both/v1"]
+    assert "Root dockuri query description." in by_uri["proc://semcod-desc-pkg/root-query/v1"]
+
