@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
 
 from cotutorial.evidence import _comparison_value, _load_json, compare_run_evidence, main
 from cotutorial.run_receipt import receipt_digest
@@ -19,6 +20,15 @@ def inputs():
     receipt = json.loads((DATA / "receipt.json").read_text(encoding="utf-8"))
     events = [json.loads(row) for row in (DATA / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     return expected, events, receipt
+
+
+def _has_uribus_records() -> bool:
+    if importlib.util.find_spec("uribus") is None:
+        return False
+    try:
+        return importlib.util.find_spec("uribus.records") is not None
+    except ModuleNotFoundError:
+        return False
 
 
 class Acceptance(unittest.TestCase):
@@ -96,9 +106,24 @@ class Acceptance(unittest.TestCase):
             with self.subTest(bad=str(bad)), self.assertRaisesRegex(ValueError, "non-finite"):
                 _comparison_value(bad)
 
+    def test_has_uribus_records_returns_false_when_parent_package_missing(self):
+        with mock.patch("importlib.util.find_spec", return_value=None) as find_spec:
+            self.assertFalse(_has_uribus_records())
+            find_spec.assert_called_once_with("uribus")
+
+        with mock.patch("importlib.util.find_spec", side_effect=[object(), object()]) as find_spec:
+            self.assertTrue(_has_uribus_records())
+            self.assertEqual(find_spec.call_args_list, [mock.call("uribus"), mock.call("uribus.records")])
+
+        with mock.patch(
+            "importlib.util.find_spec",
+            side_effect=[object(), ModuleNotFoundError("No module named 'urtlog'")],
+        ):
+            self.assertFalse(_has_uribus_records())
+
     def test_cli_compare_preserves_decimal_on_json_and_uribus_readers(self):
         readers = ["json"]
-        if importlib.util.find_spec("uribus.records") is not None:
+        if _has_uribus_records():
             readers.append("uribus")
         cli_cases = (
             ("9007199254740993", "9007199254740993.0", 0, "MATCH"),
