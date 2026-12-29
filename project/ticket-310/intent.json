@@ -1,0 +1,75 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-310",
+  "summary": "Add deterministic bounded catalog partitioning preserving MAX_OPERATIONS=64",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-310/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/repo_registry.py",
+    "tests/test_repo_registry.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "7aa8d7135c1b75426512d76535143189838745bb",
+    "targetBranch": "main",
+    "outcome": "Add build_partitioned_repo_registries() (cotutorial.repo-registry-partition/v1) in src/cotutorial/repo_registry.py preserving MAX_OPERATIONS=64 without cap bypass, packing complete repositories deterministically with verified full URI union, duplicate/oversized rejection, and HOLD invariants, plus 4 unit tests.",
+    "nonGoals": [
+      "Do not raise or bypass MAX_OPERATIONS=64 in build_repo_registry()",
+      "No runtime dependency additions"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Share _collect_discovered_repos() and _build_registry_snapshot() between build_repo_registry() and build_partitioned_repo_registries() so every partition produces a valid sealed cotutorial.repo-registry/v1 + urtlog.apifit-catalog/v1 within MAX_OPERATIONS=64.",
+      "components": [
+        {
+          "name": "repo-registry-partitioning",
+          "paths": [
+            "src/cotutorial/repo_registry.py",
+            "tests/test_repo_registry.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket branch commit or close the pull request before merge."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "ruff check src/cotutorial/repo_registry.py tests/test_repo_registry.py",
+          "pytest --noconftest -q -o addopts=\"\" -p no:wellmanifest_governance tests/test_repo_registry.py"
+        ],
+        "evidence": "project/ticket-310/README.md"
+      }
+    ]
+  }
+}

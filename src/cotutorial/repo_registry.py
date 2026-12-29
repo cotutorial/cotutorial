@@ -22,6 +22,7 @@ from typing import Any, Mapping, Sequence
 from urllib.error import HTTPError
 
 SCHEMA = "cotutorial.repo-registry/v1"
+PARTITION_SCHEMA = "cotutorial.repo-registry-partition/v1"
 CATALOG_SCHEMA = "urtlog.apifit-catalog/v1"
 PREVIEW_SCHEMA = "urtlog.apifit-operation-preview/v1"
 DEFAULT_TTL_SECONDS = 300
@@ -817,21 +818,12 @@ def _discover_repo_operations(
     return discovered
 
 
-def build_repo_registry(
-    roots: Sequence[str | Path] | None = None,
-    *,
-    now: datetime | str | None = None,
-    ttl_seconds: int = DEFAULT_TTL_SECONDS,
-    include_dockuri_v1: bool | None = None,
-) -> dict[str, Any]:
-    """Scan configured roots and build a local repository/ApiFit registry."""
-    if type(ttl_seconds) is not int or not 0 <= ttl_seconds <= 300:
-        raise ValueError("ttl_seconds must be between 0 and 300")
-    moment = _now(now)
-    selected_roots = [Path(root).expanduser() for root in (roots or default_roots())]
-    repositories: list[dict[str, Any]] = []
-    operations: list[dict[str, Any]] = []
-    labels: dict[str, str] = {}
+def _collect_discovered_repos(
+    selected_roots: Sequence[Path],
+    moment: datetime,
+    ttl_seconds: int,
+    include_dockuri_v1: bool | None,
+) -> list[tuple[dict[str, Any], list[tuple[dict[str, Any], str]]]]:
     discovered = _discover_repositories(selected_roots)
     enable_v1 = (
         include_dockuri_v1
@@ -841,6 +833,7 @@ def build_repo_registry(
             or len(discovered) <= _DOCKURI_V1_AUTO_MAX_REPOS
         )
     )
+    collected: list[tuple[dict[str, Any], list[tuple[dict[str, Any], str]]]] = []
     for name, path in discovered:
         apifit = _detect_apifit(path)
         entry = {
@@ -871,13 +864,18 @@ def build_repo_registry(
                 ]
         else:
             rows = _discover_repo_operations(path, name, include_dockuri_v1=enable_v1)
-        for operation, label in rows:
-            entry["operations"].append(operation["id"])
-            operations.append(operation)
-            labels[operation["id"]] = label
-        repositories.append(entry)
-    if len(operations) > MAX_OPERATIONS:
-        raise ValueError("too many operations for ApiFit catalog")
+        collected.append((entry, rows))
+    return collected
+
+
+def _build_registry_snapshot(
+    selected_roots: Sequence[Path],
+    moment: datetime,
+    ttl_seconds: int,
+    repositories: list[dict[str, Any]],
+    operations: list[dict[str, Any]],
+    labels: dict[str, str],
+) -> dict[str, Any]:
     catalog: dict[str, Any] = {
         "schema": CATALOG_SCHEMA,
         "revision": _catalog_revision(operations),
@@ -894,6 +892,190 @@ def build_repo_registry(
         "repositories": repositories,
         "operationLabels": labels,
         "apiFitCatalog": catalog,
+    }
+
+
+def build_repo_registry(
+    roots: Sequence[str | Path] | None = None,
+    *,
+    now: datetime | str | None = None,
+    ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    include_dockuri_v1: bool | None = None,
+) -> dict[str, Any]:
+    """Scan configured roots and build a local repository/ApiFit registry."""
+    if type(ttl_seconds) is not int or not 0 <= ttl_seconds <= 300:
+        raise ValueError("ttl_seconds must be between 0 and 300")
+    moment = _now(now)
+    selected_roots = [Path(root).expanduser() for root in (roots or default_roots())]
+    repositories: list[dict[str, Any]] = []
+    operations: list[dict[str, Any]] = []
+    labels: dict[str, str] = {}
+    for entry, rows in _collect_discovered_repos(
+        selected_roots, moment, ttl_seconds, include_dockuri_v1
+    ):
+        for operation, label in rows:
+            entry["operations"].append(operation["id"])
+            operations.append(operation)
+            labels[operation["id"]] = label
+        repositories.append(entry)
+    if len(operations) > MAX_OPERATIONS:
+        raise ValueError("too many operations for ApiFit catalog")
+    return _build_registry_snapshot(
+        selected_roots, moment, ttl_seconds, repositories, operations, labels
+    )
+
+
+def build_partitioned_repo_registries(
+    roots: Sequence[str | Path] | None = None,
+    *,
+    now: datetime | str | None = None,
+    ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    include_dockuri_v1: bool | None = None,
+    max_operations_per_partition: int = MAX_OPERATIONS,
+    domain_name: str = "default",
+) -> dict[str, Any]:
+    """Partition discovered repositories into bounded sealed ApiFit catalogs without bypassing MAX_OPERATIONS."""
+    if type(ttl_seconds) is not int or not 0 <= ttl_seconds <= 300:
+        raise ValueError("ttl_seconds must be between 0 and 300")
+    if (
+        type(max_operations_per_partition) is not int
+        or not 1 <= max_operations_per_partition <= MAX_OPERATIONS
+    ):
+        raise ValueError("max_operations_per_partition must be between 1 and MAX_OPERATIONS")
+    if not isinstance(domain_name, str) or not domain_name.strip():
+        raise ValueError("domain_name must be a non-empty string")
+    clean_domain = domain_name.strip()
+
+    moment = _now(now)
+    selected_roots = [Path(root).expanduser() for root in (roots or default_roots())]
+    collected = _collect_discovered_repos(
+        selected_roots, moment, ttl_seconds, include_dockuri_v1
+    )
+
+    seen_ids: set[str] = set()
+    seen_uris: set[str] = set()
+    all_uris: list[str] = []
+    all_entries: list[dict[str, Any]] = []
+
+    buckets: list[tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]] = []
+    cur_repos: list[dict[str, Any]] = []
+    cur_ops: list[dict[str, Any]] = []
+    cur_labels: dict[str, str] = {}
+
+    for entry, rows in collected:
+        if len(rows) > max_operations_per_partition:
+            raise ValueError(
+                f"repository exceeds max_operations_per_partition: {entry['name']}"
+            )
+        for operation, _label in rows:
+            op_id = str(operation.get("id") or "")
+            uri = str(operation.get("uri") or "")
+            if op_id in seen_ids:
+                raise ValueError(f"duplicate operation id: {op_id}")
+            if uri in seen_uris:
+                raise ValueError(f"duplicate operation uri: {uri}")
+            seen_ids.add(op_id)
+            seen_uris.add(uri)
+            all_uris.append(uri)
+
+        if cur_repos and len(cur_ops) + len(rows) > max_operations_per_partition:
+            buckets.append((cur_repos, cur_ops, cur_labels))
+            cur_repos = []
+            cur_ops = []
+            cur_labels = {}
+
+        for operation, label in rows:
+            entry["operations"].append(operation["id"])
+            cur_ops.append(operation)
+            cur_labels[operation["id"]] = label
+        cur_repos.append(entry)
+        all_entries.append(entry)
+
+    if cur_repos or not buckets:
+        buckets.append((cur_repos, cur_ops, cur_labels))
+
+    partitions: list[dict[str, Any]] = []
+    union_uris: list[str] = []
+    for idx, (part_repos, part_ops, part_labels) in enumerate(buckets, start=1):
+        if len(part_ops) > max_operations_per_partition:
+            raise ValueError("partition exceeds max_operations_per_partition")
+        part_registry = _build_registry_snapshot(
+            selected_roots, moment, ttl_seconds, part_repos, part_ops, part_labels
+        )
+        catalog = part_registry["apiFitCatalog"]
+        union_uris.extend(str(op.get("uri") or "") for op in catalog["operations"])
+        partitions.append(
+            {
+                "partitionId": f"{clean_domain}:part-{idx:02d}",
+                "partitionIndex": idx,
+                "repositoryCount": len(part_repos),
+                "operationCount": len(part_ops),
+                "repositories": [repo["name"] for repo in part_repos],
+                "catalogDigest": catalog["catalogDigest"],
+                "revision": catalog["revision"],
+                "registry": part_registry,
+            }
+        )
+
+    union_set = set(union_uris)
+    expected_set = set(all_uris)
+    duplicate_uri_count = len(union_uris) - len(union_set)
+    missing_operation_count = len(expected_set - union_set)
+    complete_union_verified = (
+        duplicate_uri_count == 0
+        and missing_operation_count == 0
+        and len(union_uris) == len(all_uris)
+    )
+    if not complete_union_verified:
+        raise ValueError("partitioned registry URI union mismatch")
+
+    union_uri_digest = (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(sorted(union_uris), separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+    )
+    summary = {
+        "schema": PARTITION_SCHEMA,
+        "domain": clean_domain,
+        "generatedAt": _iso(moment),
+        "maxOperationsCap": MAX_OPERATIONS,
+        "maxOperationsPerPartition": max_operations_per_partition,
+        "partitionCount": len(partitions),
+        "totalRepositories": len(all_entries),
+        "totalOperations": len(all_uris),
+        "completeUnionVerified": complete_union_verified,
+        "duplicateUriCount": duplicate_uri_count,
+        "missingOperationCount": missing_operation_count,
+        "unionUriDigest": union_uri_digest,
+        "partitionDigests": [p["catalogDigest"] for p in partitions],
+    }
+    partition_digest = (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+    )
+    return {
+        "schema": PARTITION_SCHEMA,
+        "domain": clean_domain,
+        "generatedAt": _iso(moment),
+        "maxOperationsCap": MAX_OPERATIONS,
+        "maxOperationsPerPartition": max_operations_per_partition,
+        "partitionCount": len(partitions),
+        "totalRepositories": len(all_entries),
+        "totalOperations": len(all_uris),
+        "completeUnionVerified": complete_union_verified,
+        "duplicateUriCount": duplicate_uri_count,
+        "missingOperationCount": missing_operation_count,
+        "unionUriDigest": union_uri_digest,
+        "partitionDigest": partition_digest,
+        "executionAllowed": False,
+        "authority": "advisory_only",
+        "autoImport": False,
+        "acceptanceGranted": False,
+        "productionGate": "HOLD",
+        "partitions": partitions,
     }
 
 
