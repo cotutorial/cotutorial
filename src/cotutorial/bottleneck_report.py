@@ -1,0 +1,573 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Read-only automatic bottleneck report and two-window throughput comparator (Atlas r6.56).
+
+Pure stdlib aggregator operating over already-observed records without mutating
+repositories, invoking external endpoints, imputing missing timestamps, or
+granting acceptance, execution, or import authority.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
+from typing import Any
+
+BOTTLENECK_REPORT_SCHEMA = "cotutorial.bottleneck-report/v1"
+WINDOW_COMPARISON_SCHEMA = "cotutorial.bottleneck-window-comparison/v1"
+STAGES = (
+    "CREATED",
+    "CLAIMED",
+    "MERGED",
+    "TESTED",
+    "EVIDENCE_BOUND",
+    "ACCEPTED",
+    "UNKNOWN",
+    "HOLD",
+)
+_STAGE_SET = frozenset(STAGES)
+BLOCKER_KINDS = frozenset(
+    {
+        "missing_timestamp",
+        "missing_actor",
+        "missing_evidence_ref",
+        "missing_text",
+        "hash_mismatch",
+        "missing_independent_verifier",
+        "self_verified_disallowed",
+        "version_mismatch",
+        "contract_conflict",
+        "unreachable_environment",
+        "queue_wait",
+        "grant_wait",
+        "test_repeat",
+        "missing_data",
+    }
+)
+_WIP_STAGES = frozenset({"CREATED", "CLAIMED", "MERGED", "TESTED", "EVIDENCE_BOUND", "HOLD"})
+_STAGE_RANK = {
+    "UNKNOWN": 0,
+    "CREATED": 1,
+    "CLAIMED": 2,
+    "HOLD": 3,
+    "MERGED": 4,
+    "TESTED": 5,
+    "EVIDENCE_BOUND": 6,
+    "ACCEPTED": 7,
+}
+_SECRET_VALUE_PATTERNS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"-----BEGIN [A-Z0-9 ]+PRIV" + r"ATE KEY-----",
+        r"\bsk" + r"-[A-Za-z0-9_-]{8,}",
+        r"\bgh" + r"[pousr]_[A-Za-z0-9]{12,}",
+        r"\bgithub_" + r"pat_[A-Za-z0-9_]{12,}",
+        r"\bAK" + r"IA[0-9A-Z]{16}\b",
+    )
+)
+_RFC3339_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$",
+    re.ASCII,
+)
+
+
+def _non_authority_footer() -> dict[str, Any]:
+    return {
+        "authority": "advisory_only",
+        "execution_allowed": False,
+        "auto_import": False,
+        "acceptance_granted": False,
+        "production_gate": "HOLD",
+    }
+
+
+def _canonical_json(payload: Any) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def _sha256_digest(payload: Any) -> str:
+    return "sha256:" + hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def _scan_for_secrets(value: Any) -> None:
+    if isinstance(value, str):
+        for pattern in _SECRET_VALUE_PATTERNS:
+            if pattern.search(value):
+                raise ValueError("secret_material_forbidden")
+    elif isinstance(value, Mapping):
+        for key, child in value.items():
+            if isinstance(key, str):
+                _scan_for_secrets(key)
+            _scan_for_secrets(child)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _scan_for_secrets(item)
+
+
+def _parse_rfc3339(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not _RFC3339_RE.fullmatch(value.strip()):
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _require_rfc3339(value: str, label: str) -> datetime:
+    parsed = _parse_rfc3339(value)
+    if parsed is None:
+        raise ValueError(f"invalid_rfc3339_{label}")
+    return parsed
+
+
+def _clean_str(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _nonneg_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    val = float(value)
+    if not math.isfinite(val) or val < 0:
+        return None
+    return val
+
+
+def _percentile(values: Sequence[float], pct: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    idx = (len(ordered) - 1) * pct
+    low = math.floor(idx)
+    high = math.ceil(idx)
+    if low == high:
+        return round(ordered[low], 4)
+    weight = idx - low
+    return round(ordered[low] + (ordered[high] - ordered[low]) * weight, 4)
+
+
+def _dist_summary(values: Sequence[float]) -> dict[str, Any]:
+    return {
+        "n": len(values),
+        "p50_seconds": _percentile(values, 0.50),
+        "p90_seconds": _percentile(values, 0.90),
+    }
+
+
+def _evaluate_record(
+    raw: Mapping[str, Any],
+    observed_dt: datetime,
+) -> tuple[tuple[str, str, str, str], dict[str, Any]]:
+    repo = _clean_str(raw.get("repo")) or "UNKNOWN"
+    task_id = _clean_str(raw.get("task_id")) or "UNKNOWN"
+    criterion_id = _clean_str(raw.get("criterion_id"))
+    version = _clean_str(raw.get("version"))
+    uri = _clean_str(raw.get("uri"))
+    source_hash = _clean_str(raw.get("source_hash"))
+    producer_actor = _clean_str(raw.get("producer_actor") or raw.get("actor"))
+    verifier = _clean_str(raw.get("independent_verifier"))
+    evidence_ref = _clean_str(raw.get("evidence_ref"))
+
+    raw_stage = _clean_str(raw.get("stage")).upper()
+    claimed_accepted = raw_stage == "ACCEPTED" or bool(raw.get("claimed_accepted"))
+    if raw_stage == "DONE":
+        # DONE is never treated as ACCEPTED; evaluate explicitly as UNKNOWN unless preconditions prove acceptance.
+        raw_stage = "UNKNOWN"
+    stage = raw_stage if raw_stage in _STAGE_SET else "UNKNOWN"
+
+    blockers: set[str] = set()
+    for b in raw.get("blockers") or ():
+        if isinstance(b, str) and b in BLOCKER_KINDS:
+            blockers.add(b)
+    if raw.get("hash_mismatch") is True:
+        blockers.add("hash_mismatch")
+    if raw.get("version_mismatch") is True:
+        blockers.add("version_mismatch")
+    if raw.get("missing_text") is True:
+        blockers.add("missing_text")
+    if raw.get("contract_conflict") is True:
+        blockers.add("contract_conflict")
+
+    created_dt = _parse_rfc3339(raw.get("created_at"))
+    claimed_dt = _parse_rfc3339(raw.get("claimed_at"))
+    merged_dt = _parse_rfc3339(raw.get("merged_at"))
+    accepted_dt = _parse_rfc3339(raw.get("accepted_at"))
+    blocked_since_dt = _parse_rfc3339(raw.get("blocked_since"))
+    item_observed_dt = _parse_rfc3339(raw.get("observed_at"))
+
+    if not producer_actor:
+        blockers.add("missing_actor")
+    if raw_stage not in _STAGE_SET:
+        blockers.add("missing_data")
+
+    if claimed_accepted or stage == "ACCEPTED":
+        precond_failed = False
+        if not criterion_id or not version or not source_hash:
+            blockers.add("missing_data")
+            precond_failed = True
+        if not producer_actor:
+            blockers.add("missing_actor")
+            precond_failed = True
+        if not evidence_ref:
+            blockers.add("missing_evidence_ref")
+            precond_failed = True
+        if not verifier:
+            blockers.add("missing_independent_verifier")
+            precond_failed = True
+        elif producer_actor and verifier == producer_actor:
+            blockers.add("self_verified_disallowed")
+            precond_failed = True
+        if blockers & {"hash_mismatch", "version_mismatch", "missing_text", "contract_conflict"}:
+            precond_failed = True
+        stage = "UNKNOWN" if precond_failed else "ACCEPTED"
+
+    if raw_stage == "DONE" and stage != "ACCEPTED":
+        blockers.add("missing_independent_verifier" if not verifier else "missing_evidence_ref")
+
+    # Never impute missing timestamps from merged_at.
+    start_dt = claimed_dt or created_dt
+    assigned_to_merged_s: float | None = None
+    if start_dt is not None and merged_dt is not None and merged_dt >= start_dt:
+        assigned_to_merged_s = round((merged_dt - start_dt).total_seconds(), 4)
+    elif merged_dt is not None and start_dt is None:
+        blockers.add("missing_timestamp")
+
+    merged_to_accepted_s: float | None = None
+    if stage == "ACCEPTED":
+        if merged_dt is not None and accepted_dt is not None and accepted_dt >= merged_dt:
+            merged_to_accepted_s = round((accepted_dt - merged_dt).total_seconds(), 4)
+        else:
+            blockers.add("missing_timestamp")
+
+    if item_observed_dt is None and created_dt is None and claimed_dt is None and merged_dt is None:
+        blockers.add("missing_timestamp")
+
+    blocked_age_s: float | None = None
+    if stage != "ACCEPTED":
+        anchor_dt = blocked_since_dt or item_observed_dt or created_dt
+        if anchor_dt is not None and observed_dt >= anchor_dt:
+            blocked_age_s = round((observed_dt - anchor_dt).total_seconds(), 4)
+
+    active_s = _nonneg_number(raw.get("active_seconds"))
+    wait_s = _nonneg_number(raw.get("wait_seconds"))
+    attempts_hint = raw.get("attempt")
+    attempt_num = attempts_hint if type(attempts_hint) is int and attempts_hint >= 1 else 1
+    complete = (
+        bool(repo != "UNKNOWN" and task_id != "UNKNOWN" and producer_actor)
+        and "missing_timestamp" not in blockers
+    )
+
+    key = (task_id, criterion_id, version, repo)
+    item = {
+        "repo": repo,
+        "task_id": task_id,
+        "criterion_id": criterion_id,
+        "version": version,
+        "uri": uri or None,
+        "source_hash": source_hash or None,
+        "stage": stage,
+        "producer_actor": producer_actor or None,
+        "independent_verifier": verifier or None,
+        "evidence_ref": evidence_ref or None,
+        "blockers": sorted(blockers),
+        "assigned_to_merged_seconds": assigned_to_merged_s,
+        "merged_to_accepted_seconds": merged_to_accepted_s,
+        "active_seconds": active_s,
+        "wait_seconds": wait_s,
+        "blocked_age_seconds": blocked_age_s,
+        "attempt_count": attempt_num,
+        "complete": complete,
+        "has_timestamp_gap": "missing_timestamp" in blockers,
+    }
+    return key, item
+
+
+def _merge_item(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    merged_blockers = set(existing["blockers"]) | set(incoming["blockers"])
+    merged_blockers.add("test_repeat")
+    if _STAGE_RANK[incoming["stage"]] > _STAGE_RANK[existing["stage"]]:
+        stage = incoming["stage"]
+    else:
+        stage = existing["stage"]
+    if existing["stage"] == "ACCEPTED" or incoming["stage"] == "ACCEPTED":
+        # Acceptance stays valid only if an accepted entry exists without disqualifying conflict.
+        if merged_blockers & {"hash_mismatch", "version_mismatch", "contract_conflict"}:
+            stage = "UNKNOWN"
+        else:
+            stage = "ACCEPTED"
+    def pick(field: str) -> Any:
+        return incoming[field] if incoming[field] is not None else existing[field]
+    return {
+        **existing,
+        "uri": incoming["uri"] or existing["uri"],
+        "source_hash": incoming["source_hash"] or existing["source_hash"],
+        "stage": stage,
+        "producer_actor": incoming["producer_actor"] or existing["producer_actor"],
+        "independent_verifier": incoming["independent_verifier"] or existing["independent_verifier"],
+        "evidence_ref": incoming["evidence_ref"] or existing["evidence_ref"],
+        "blockers": sorted(merged_blockers),
+        "assigned_to_merged_seconds": pick("assigned_to_merged_seconds"),
+        "merged_to_accepted_seconds": pick("merged_to_accepted_seconds"),
+        "active_seconds": pick("active_seconds"),
+        "wait_seconds": pick("wait_seconds"),
+        "blocked_age_seconds": pick("blocked_age_seconds"),
+        "attempt_count": existing["attempt_count"] + 1,
+        "complete": existing["complete"] and incoming["complete"],
+        "has_timestamp_gap": existing["has_timestamp_gap"] or incoming["has_timestamp_gap"],
+    }
+
+
+def build_bottleneck_report(
+    records: Sequence[Mapping[str, Any]],
+    *,
+    scope_id: str,
+    release_id: str,
+    delta_sha256: str,
+    window_start: str,
+    window_end: str,
+    observed_at: str,
+    catalog_scopes: Mapping[str, int] | None = None,
+    causal_hypotheses: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Build a deterministic, read-only bottleneck report from observed records."""
+    _scan_for_secrets(
+        {
+            "records": list(records),
+            "scope_id": scope_id,
+            "release_id": release_id,
+            "delta_sha256": delta_sha256,
+            "catalog_scopes": dict(catalog_scopes) if catalog_scopes else None,
+            "causal_hypotheses": list(causal_hypotheses) if causal_hypotheses else None,
+        }
+    )
+    clean_scope = _clean_str(scope_id)
+    clean_release = _clean_str(release_id)
+    clean_delta = _clean_str(delta_sha256)
+    if not clean_scope or not clean_release or not clean_delta:
+        raise ValueError("scope_release_delta_required")
+
+    start_dt = _require_rfc3339(window_start, "window_start")
+    end_dt = _require_rfc3339(window_end, "window_end")
+    observed_dt = _require_rfc3339(observed_at, "observed_at")
+    if end_dt <= start_dt:
+        raise ValueError("invalid_window_range")
+    window_hours = round((end_dt - start_dt).total_seconds() / 3600.0, 6)
+
+    deduped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    rework_count = 0
+    for raw in records:
+        if not isinstance(raw, Mapping):
+            raise ValueError("record_must_be_mapping")
+        key, item = _evaluate_record(raw, observed_dt)
+        if key in deduped:
+            rework_count += 1
+            deduped[key] = _merge_item(deduped[key], item)
+        else:
+            deduped[key] = item
+
+    items = [deduped[k] for k in sorted(deduped)]
+    stage_counts = {stage: 0 for stage in STAGES}
+    blocker_counts: dict[str, int] = defaultdict(int)
+    blocker_repos: dict[str, set[str]] = defaultdict(set)
+    repo_agg: dict[str, dict[str, Any]] = {}
+    assigned_to_merged: list[float] = []
+    merged_to_accepted: list[float] = []
+    active_durations: list[float] = []
+    wait_durations: list[float] = []
+    blocked_ages: list[float] = []
+    unknown_ts = 0
+    complete_items = 0
+
+    for item in items:
+        st = item["stage"]
+        repo = item["repo"]
+        stage_counts[st] += 1
+        bucket = repo_agg.setdefault(
+            repo,
+            {
+                "stage_counts": {s: 0 for s in STAGES},
+                "wip_count": 0,
+                "rework_count": 0,
+                "accepted_count": 0,
+                "blocker_counts": {},
+                "distinct_uris": set(),
+            },
+        )
+        bucket["stage_counts"][st] += 1
+        if st in _WIP_STAGES:
+            bucket["wip_count"] += 1
+        if st == "ACCEPTED":
+            bucket["accepted_count"] += 1
+        if item["attempt_count"] > 1:
+            bucket["rework_count"] += item["attempt_count"] - 1
+        if item["uri"]:
+            bucket["distinct_uris"].add(item["uri"])
+        for blk in item["blockers"]:
+            blocker_counts[blk] += 1
+            blocker_repos[blk].add(repo)
+            bucket["blocker_counts"][blk] = bucket["blocker_counts"].get(blk, 0) + 1
+        if item["assigned_to_merged_seconds"] is not None:
+            assigned_to_merged.append(item["assigned_to_merged_seconds"])
+        if item["merged_to_accepted_seconds"] is not None:
+            merged_to_accepted.append(item["merged_to_accepted_seconds"])
+        if item["active_seconds"] is not None:
+            active_durations.append(item["active_seconds"])
+        if item["wait_seconds"] is not None:
+            wait_durations.append(item["wait_seconds"])
+        if item["blocked_age_seconds"] is not None:
+            blocked_ages.append(item["blocked_age_seconds"])
+        if item["has_timestamp_gap"]:
+            unknown_ts += 1
+        if item["complete"]:
+            complete_items += 1
+
+    per_repo = {
+        repo: {
+            "stage_counts": data["stage_counts"],
+            "wip_count": data["wip_count"],
+            "rework_count": data["rework_count"],
+            "accepted_count": data["accepted_count"],
+            "blocker_counts": dict(sorted(data["blocker_counts"].items())),
+            "distinct_uris": sorted(data["distinct_uris"]),
+        }
+        for repo, data in sorted(repo_agg.items())
+    }
+    accepted_count = stage_counts["ACCEPTED"]
+    unique_count = len(items)
+    total_records = len(records)
+    wip_count = sum(stage_counts[s] for s in _WIP_STAGES)
+    blocker_summary = [
+        {
+            "blocker": blk,
+            "count": cnt,
+            "affected_repos": sorted(blocker_repos[blk]),
+            "confirmed_symptom": True,
+        }
+        for blk, cnt in sorted(blocker_counts.items(), key=lambda pair: (-pair[1], pair[0]))
+    ]
+    hypotheses = [
+        {"hypothesis": text.strip(), "confirmed": False}
+        for text in (causal_hypotheses or ())
+        if isinstance(text, str) and text.strip()
+    ]
+    scopes_payload = (
+        {
+            "counts": {k: int(v) for k, v in sorted(catalog_scopes.items())},
+            "mismatch": False,
+        }
+        if catalog_scopes
+        else {"counts": {}, "mismatch": False}
+    )
+
+    body: dict[str, Any] = {
+        "schema": BOTTLENECK_REPORT_SCHEMA,
+        "scope_id": clean_scope,
+        "release_id": clean_release,
+        "delta_sha256": clean_delta,
+        "window": {
+            "start": window_start.strip(),
+            "end": window_end.strip(),
+            "hours": window_hours,
+            "observed_at": observed_at.strip(),
+        },
+        "stage_counts": stage_counts,
+        "metrics": {
+            "total_records": total_records,
+            "unique_items": unique_count,
+            "rework_count": rework_count,
+            "rework_rate": round(rework_count / total_records, 4) if total_records else 0.0,
+            "wip_count": wip_count,
+            "accepted_count": accepted_count,
+            "window_hours": window_hours,
+            "accepted_per_hour": round(accepted_count / window_hours, 4),
+            "data_coverage": round(complete_items / unique_count, 4) if unique_count else 0.0,
+            "unknown_timestamp_count": unknown_ts,
+            "oldest_blocked_age_seconds": max(blocked_ages) if blocked_ages else None,
+            "elapsed_assigned_to_merged": _dist_summary(assigned_to_merged),
+            "elapsed_merged_to_accepted": _dist_summary(merged_to_accepted),
+            "active_seconds": _dist_summary(active_durations),
+            "wait_seconds": _dist_summary(wait_durations),
+        },
+        "per_repo": per_repo,
+        "blocker_summary": blocker_summary,
+        "causal_hypotheses": hypotheses,
+        "catalog_scopes": scopes_payload,
+        "items": items,
+        **_non_authority_footer(),
+    }
+    body["report_digest"] = _sha256_digest(body)
+    return body
+
+
+def compare_bottleneck_windows(
+    before_report: Mapping[str, Any],
+    after_report: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compare two bottleneck reports over the same scope and release without resetting denominator."""
+    for label, rep in (("before", before_report), ("after", after_report)):
+        if not isinstance(rep, Mapping) or rep.get("schema") != BOTTLENECK_REPORT_SCHEMA:
+            raise ValueError(f"invalid_{label}_report_schema")
+
+    if (
+        before_report.get("scope_id") != after_report.get("scope_id")
+        or before_report.get("release_id") != after_report.get("release_id")
+    ):
+        payload: dict[str, Any] = {
+            "schema": WINDOW_COMPARISON_SCHEMA,
+            "status": "SCOPE_MISMATCH",
+            "before_scope_id": before_report.get("scope_id"),
+            "after_scope_id": after_report.get("scope_id"),
+            "before_release_id": before_report.get("release_id"),
+            "after_release_id": after_report.get("release_id"),
+            "before_digest": before_report.get("report_digest"),
+            "after_digest": after_report.get("report_digest"),
+            "deltas": None,
+            **_non_authority_footer(),
+        }
+        payload["comparison_digest"] = _sha256_digest(payload)
+        return payload
+
+    b_m = before_report["metrics"]
+    a_m = after_report["metrics"]
+    b_age = b_m.get("oldest_blocked_age_seconds")
+    a_age = a_m.get("oldest_blocked_age_seconds")
+    age_delta = round(a_age - b_age, 4) if (b_age is not None and a_age is not None) else None
+    payload = {
+        "schema": WINDOW_COMPARISON_SCHEMA,
+        "status": "COMPARABLE",
+        "scope_id": before_report["scope_id"],
+        "release_id": before_report["release_id"],
+        "before_digest": before_report.get("report_digest"),
+        "after_digest": after_report.get("report_digest"),
+        "deltas": {
+            "accepted_delta": a_m["accepted_count"] - b_m["accepted_count"],
+            "accepted_per_hour_delta": round(a_m["accepted_per_hour"] - b_m["accepted_per_hour"], 4),
+            "wip_delta": a_m["wip_count"] - b_m["wip_count"],
+            "rework_rate_delta": round(a_m["rework_rate"] - b_m["rework_rate"], 4),
+            "oldest_blocked_age_delta_seconds": age_delta,
+        },
+        **_non_authority_footer(),
+    }
+    payload["comparison_digest"] = _sha256_digest(payload)
+    return payload
+
+
+def render_bottleneck_jsonl(report: Mapping[str, Any]) -> str:
+    """Serialize a bottleneck report as deterministic read-only JSONL."""
+    if not isinstance(report, Mapping) or report.get("schema") != BOTTLENECK_REPORT_SCHEMA:
+        raise ValueError("invalid_report_schema")
+    summary = {k: v for k, v in report.items() if k != "items"}
+    lines = [_canonical_json({"record_type": "summary", **summary})]
+    for item in report.get("items", ()):
+        lines.append(_canonical_json({"record_type": "item", **item}))
+    return "\n".join(lines) + "\n"

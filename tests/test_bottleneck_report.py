@@ -1,0 +1,305 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for cotutorial.bottleneck_report (Atlas r6.56 read-only bottleneck report)."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+
+import pytest
+
+from cotutorial.bottleneck_report import (
+    BOTTLENECK_REPORT_SCHEMA,
+    STAGES,
+    WINDOW_COMPARISON_SCHEMA,
+    build_bottleneck_report,
+    compare_bottleneck_windows,
+    render_bottleneck_jsonl,
+)
+
+
+def _base_kwargs(**overrides):
+    kwargs = {
+        "scope_id": "atlas-r656-pilot",
+        "release_id": "r6.56",
+        "delta_sha256": "sha256:" + "a" * 64,
+        "window_start": "2026-12-29T10:00:00Z",
+        "window_end": "2026-12-29T12:00:00Z",
+        "observed_at": "2026-12-29T12:05:00Z",
+    }
+    kwargs.update(overrides)
+    return kwargs
+
+
+def test_valid_and_incomplete_stages_never_equate_done_with_accepted():
+    records = [
+        {
+            "repo": "wellmanifest/report",
+            "task_id": "t-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "ACCEPTED",
+            "producer_actor": "agent:builder",
+            "independent_verifier": "app/ifuri-validator-agent",
+            "evidence_ref": "receipt:report:22",
+            "source_hash": "sha256:" + "1" * 64,
+            "claimed_at": "2026-12-29T10:00:00Z",
+            "merged_at": "2026-12-29T10:30:00Z",
+            "accepted_at": "2026-12-29T11:00:00Z",
+            "active_seconds": 600,
+            "wait_seconds": 1200,
+        },
+        {
+            "repo": "wellmanifest/report",
+            "task_id": "t-2",
+            "criterion_id": "AC-2",
+            "version": "1.0.0",
+            "stage": "DONE",
+            "producer_actor": "agent:builder",
+            "merged_at": "2026-12-29T10:20:00Z",
+        },
+        {
+            "repo": "wellmanifest/urg",
+            "task_id": "t-3",
+            "criterion_id": "AC-3",
+            "version": "1.0.0",
+            "stage": "ACCEPTED",
+            "producer_actor": "agent:same",
+            "independent_verifier": "agent:same",
+            "evidence_ref": "receipt:urg:16",
+            "source_hash": "sha256:" + "2" * 64,
+            "claimed_at": "2026-12-29T10:10:00Z",
+            "merged_at": "2026-12-29T10:40:00Z",
+            "accepted_at": "2026-12-29T11:10:00Z",
+        },
+        {
+            "repo": "wellmanifest/urg",
+            "task_id": "t-4",
+            "criterion_id": "AC-4",
+            "version": "1.0.0",
+            "stage": "ACCEPTED",
+            "producer_actor": "agent:builder",
+            "independent_verifier": "app/verifier",
+            "source_hash": "sha256:" + "3" * 64,
+            "hash_mismatch": True,
+            "version_mismatch": True,
+        },
+        {
+            "repo": "uritime/urireactor",
+            "task_id": "t-5",
+            "criterion_id": "AC-5",
+            "version": "1.0.0",
+            "stage": "HOLD",
+            "producer_actor": "agent:builder",
+            "observed_at": "2026-12-29T10:05:00Z",
+        },
+    ]
+    report = build_bottleneck_report(records, **_base_kwargs())
+    assert report["schema"] == BOTTLENECK_REPORT_SCHEMA
+    assert set(report["stage_counts"]) == set(STAGES)
+    assert report["stage_counts"]["ACCEPTED"] == 1
+    assert report["stage_counts"]["UNKNOWN"] == 3
+    assert report["stage_counts"]["HOLD"] == 1
+    assert report["authority"] == "advisory_only"
+    assert report["acceptance_granted"] is False
+    assert report["execution_allowed"] is False
+    assert report["auto_import"] is False
+    assert report["production_gate"] == "HOLD"
+
+    by_task = {item["task_id"]: item for item in report["items"]}
+    assert "self_verified_disallowed" in by_task["t-3"]["blockers"]
+    assert "missing_evidence_ref" in by_task["t-4"]["blockers"]
+    assert "hash_mismatch" in by_task["t-4"]["blockers"]
+    assert "version_mismatch" in by_task["t-4"]["blockers"]
+    assert by_task["t-2"]["stage"] == "UNKNOWN"
+    assert report["metrics"]["accepted_per_hour"] == 0.5
+    assert report["metrics"]["oldest_blocked_age_seconds"] == 7200.0
+
+
+def test_missing_timestamps_are_never_imputed_from_merge_time():
+    records = [
+        {
+            "repo": "wellmanifest/poa",
+            "task_id": "p-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "MERGED",
+            "producer_actor": "agent:a",
+            "merged_at": "2026-12-29T11:00:00Z",
+        },
+        {
+            "repo": "wellmanifest/poa",
+            "task_id": "p-2",
+            "criterion_id": "AC-2",
+            "version": "1.0.0",
+            "stage": "MERGED",
+            "producer_actor": "agent:a",
+            "claimed_at": "2026-12-29T10:00:00Z",
+            "merged_at": "2026-12-29T10:30:00Z",
+        },
+    ]
+    report = build_bottleneck_report(records, **_base_kwargs())
+    by_task = {item["task_id"]: item for item in report["items"]}
+    assert by_task["p-1"]["assigned_to_merged_seconds"] is None
+    assert "missing_timestamp" in by_task["p-1"]["blockers"]
+    assert report["metrics"]["unknown_timestamp_count"] == 1
+    assert report["metrics"]["elapsed_assigned_to_merged"] == {
+        "n": 1,
+        "p50_seconds": 1800.0,
+        "p90_seconds": 1800.0,
+    }
+    assert report["metrics"]["elapsed_merged_to_accepted"] == {
+        "n": 0,
+        "p50_seconds": None,
+        "p90_seconds": None,
+    }
+
+
+def test_rework_deduplication_distinct_uris_and_catalog_scopes():
+    report_uri = "proc://wellmanifest-report/validate-report-return-package/v1"
+    va_uri = "proc://wellmanifest-validation-attestation/validate-return-package/v1"
+    records = [
+        {
+            "repo": "wellmanifest/report",
+            "task_id": "r-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "TESTED",
+            "uri": report_uri,
+            "producer_actor": "agent:x",
+            "observed_at": "2026-12-29T10:00:00Z",
+        },
+        {
+            "repo": "wellmanifest/report",
+            "task_id": "r-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "ACCEPTED",
+            "uri": report_uri,
+            "producer_actor": "agent:x",
+            "independent_verifier": "app/validator",
+            "evidence_ref": "receipt:report:22",
+            "source_hash": "sha256:" + "9" * 64,
+            "claimed_at": "2026-12-29T10:00:00Z",
+            "merged_at": "2026-12-29T10:15:00Z",
+            "accepted_at": "2026-12-29T10:30:00Z",
+        },
+        {
+            "repo": "wellmanifest/validation-attestation",
+            "task_id": "va-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "EVIDENCE_BOUND",
+            "uri": va_uri,
+            "producer_actor": "agent:y",
+            "observed_at": "2026-12-29T10:20:00Z",
+        },
+    ]
+    report = build_bottleneck_report(
+        records,
+        **_base_kwargs(
+            catalog_scopes={"scoped_catalog": 63, "full_registry": 117},
+            causal_hypotheses=["Missing independent verifier accounts for queue wait"],
+        ),
+    )
+    assert report["metrics"]["total_records"] == 3
+    assert report["metrics"]["unique_items"] == 2
+    assert report["metrics"]["accepted_count"] == 1
+    assert report["metrics"]["rework_count"] == 1
+    assert report["catalog_scopes"] == {
+        "counts": {"full_registry": 117, "scoped_catalog": 63},
+        "mismatch": False,
+    }
+    assert report["per_repo"]["wellmanifest/report"]["distinct_uris"] == [report_uri]
+    assert report["per_repo"]["wellmanifest/validation-attestation"]["distinct_uris"] == [va_uri]
+    assert report["causal_hypotheses"] == [
+        {"hypothesis": "Missing independent verifier accounts for queue wait", "confirmed": False}
+    ]
+    assert all(entry["confirmed_symptom"] is True for entry in report["blocker_summary"])
+
+
+def test_two_window_comparison_same_scope_and_scope_mismatch_fail_closed():
+    rec_before = [
+        {
+            "repo": "wellmanifest/urg",
+            "task_id": "u-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "CLAIMED",
+            "producer_actor": "agent:a",
+            "observed_at": "2026-12-29T10:00:00Z",
+        }
+    ]
+    rec_after = [
+        {
+            "repo": "wellmanifest/urg",
+            "task_id": "u-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "ACCEPTED",
+            "producer_actor": "agent:a",
+            "independent_verifier": "app/v",
+            "evidence_ref": "receipt:urg:1",
+            "source_hash": "sha256:" + "4" * 64,
+            "claimed_at": "2026-12-29T10:00:00Z",
+            "merged_at": "2026-12-29T10:30:00Z",
+            "accepted_at": "2026-12-29T11:00:00Z",
+        }
+    ]
+    before = build_bottleneck_report(rec_before, **_base_kwargs())
+    after = build_bottleneck_report(rec_after, **_base_kwargs())
+    comp = compare_bottleneck_windows(before, after)
+    assert comp["schema"] == WINDOW_COMPARISON_SCHEMA
+    assert comp["status"] == "COMPARABLE"
+    assert comp["deltas"]["accepted_delta"] == 1
+    assert comp["deltas"]["wip_delta"] == -1
+    assert comp["acceptance_granted"] is False
+    assert comp["production_gate"] == "HOLD"
+
+    other_scope = build_bottleneck_report(rec_after, **_base_kwargs(scope_id="other-scope"))
+    mismatch = compare_bottleneck_windows(before, other_scope)
+    assert mismatch["status"] == "SCOPE_MISMATCH"
+    assert mismatch["deltas"] is None
+
+
+def test_determinism_jsonl_secret_rejection_and_zero_filesystem_writes(tmp_path):
+    records = [
+        {
+            "repo": "wellmanifest/poa",
+            "task_id": "p-1",
+            "criterion_id": "AC-1",
+            "version": "1.0.0",
+            "stage": "TESTED",
+            "producer_actor": "agent:a",
+            "observed_at": "2026-12-29T11:00:00Z",
+        }
+    ]
+    r1 = build_bottleneck_report(records, **_base_kwargs())
+    r2 = build_bottleneck_report(list(reversed(records)), **_base_kwargs())
+    assert r1["report_digest"] == r2["report_digest"]
+
+    jsonl_lines = [json.loads(line) for line in render_bottleneck_jsonl(r1).splitlines()]
+    assert len(jsonl_lines) == 2
+    assert jsonl_lines[0]["record_type"] == "summary"
+    assert jsonl_lines[1]["record_type"] == "item"
+
+    fake_token = "gh" + "p_" + "A" * 24
+    with pytest.raises(ValueError, match="secret_material_forbidden"):
+        build_bottleneck_report(
+            [{"repo": "x/y", "task_id": fake_token, "stage": "CREATED"}],
+            **_base_kwargs(),
+        )
+
+    ro_dir = tmp_path / "readonly"
+    ro_dir.mkdir()
+    os.chmod(ro_dir, stat.S_IRUSR | stat.S_IXUSR)
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(ro_dir)
+        out = build_bottleneck_report(records, **_base_kwargs())
+        assert out["report_digest"] == r1["report_digest"]
+    finally:
+        os.chdir(old_cwd)
+        os.chmod(ro_dir, stat.S_IRWXU)
+    assert list(ro_dir.iterdir()) == []
