@@ -2650,6 +2650,106 @@
           "description": "submission_authority=false, auto_contact_providers=false, production_gate=HOLD."
         }
       ]
+    },
+    {
+      "id": "wellman-reactor-acceptance-gate-draft",
+      "title": "Wellman ↔ Reactor Acceptance Gate (DRAFT) — read-only evidence & receipt verification",
+      "summary": "Read-only DRAFT scenario (execution_authority=false, auto_import=false, acceptance_granted=false, production_gate=HOLD) closing GAP-COTUTORIAL-WELLMAN-GATE-SCENARIO by pinning runtime/catalog revisions, running native wellman cotutorial fleet-check on isolated fixtures, auditing URG criteria evidence, and validating Report vs Attestation contracts before human owner review.",
+      "tags": [
+        "wellman",
+        "reactor",
+        "acceptance-gate",
+        "draft",
+        "p0",
+        "r655",
+        "read-only"
+      ],
+      "steps": [
+        {
+          "id": "step-1-catalog-and-runtime-pin",
+          "title": "Pin release delta SHA, repository revisions, and runtime hash",
+          "actor": "machine",
+          "kind": "read",
+          "description": "Verify exact release delta SHA, CoTutorial/Wellman/Reactor revisions, and read-only catalog snapshot before running gate checks.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: wellman_gate_runtime_pin — pin release delta SHA, CoTutorial/Wellman/Reactor revisions, and runtime hash before read-only gate checks"
+          },
+          "actions": [
+            {
+              "uri": "proc://cotutorial/catalog/federated"
+            }
+          ]
+        },
+        {
+          "id": "step-2-isolated-wellman-fleet-check",
+          "title": "Run native wellman cotutorial fleet-check on isolated authorized fixture",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-catalog-and-runtime-pin"
+          ],
+          "description": "Reuse native wellman cotutorial fleet-check without --apply/--yes on an isolated fixture and verify the emitted receipt digest and signature.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: wellman_reactor_auto_trigger — run existing native wellman cotutorial fleet-check on isolated authorized fixture; no verified automatic Reactor->Wellman trigger exists"
+          }
+        },
+        {
+          "id": "step-3-reactor-soak-and-attestation-check",
+          "title": "Verify Reactor R4 raw receipts via validation-attestation",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-isolated-wellman-fleet-check"
+          ],
+          "description": "Verify exact soak window raw receipts and criteria snapshot without rerunning soak or fabricating acceptance; preserve 564 criteria UNKNOWN.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: reactor_soak_criterion_binding — verify Reactor R4 raw receipts via validation-attestation while preserving 564 criteria UNKNOWN"
+          }
+        },
+        {
+          "id": "step-4-urg-criterion-evidence-audit",
+          "title": "Audit versioned criterion evidence files via wellmanifest/urg",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-reactor-soak-and-attestation-check"
+          ],
+          "description": "Audit referenced evidence files fail-closed with distinct verifier enforcement and host-path/secret hygiene checks.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: urg_versioned_criterion_evidence — audit versioned criterion evidence files via wellmanifest/urg without manufacturing acceptance"
+          }
+        },
+        {
+          "id": "step-5-report-return-package-validation",
+          "title": "Validate return bundle via Report #20 preserving Attestation #24 contract",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-urg-criterion-evidence-audit"
+          ],
+          "description": "Validate return package ZIP across manifest SHA-256, Scope hygiene, Report v2 conformance, and URG criterion audit while keeping Report and Attestation URIs distinct.",
+          "probe": {
+            "type": "needs_probe",
+            "reason": "GAP: report_return_package_attestation — validate return bundle via Report #20 while preserving distinct Attestation #24 contract"
+          }
+        },
+        {
+          "id": "step-6-human-owner-acceptance-review",
+          "title": "Owner reviews pinned receipts, digests, and remaining gaps",
+          "actor": "human",
+          "kind": "manual",
+          "requires_grant": true,
+          "boundary_code": "wellman_reactor_gate_owner_review",
+          "depends_on": [
+            "step-5-report-return-package-validation"
+          ],
+          "description": "Owner reviews pinned receipts, digests, and gaps; missing independent verifier or evidence binding keeps production_gate HOLD."
+        }
+      ]
     }
   ]
 }
