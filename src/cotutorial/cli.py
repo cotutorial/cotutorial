@@ -32,7 +32,8 @@ from cotutorial.models import format_version_output, get_api_registry, get_gbnf_
 from cotutorial.ecosystem_bridge import discover_ecosystem_status, list_dockuri_procedures, tutorial_to_taskand_dag
 from cotutorial.env_to_lockerless import format_env_import_report, import_env_to_lockerless, parse_name_map
 from cotutorial.ops_bridge import parse_var_entries, render_tutorial_vars
-from cotutorial.oql_bridge import oql_to_tutorial
+from cotutorial.markdown_oql import MarkdownOqlBlock, select_oql_block
+from cotutorial.oql_bridge import OqlSyntaxError, oql_to_tutorial
 from cotutorial.oql_config_bridge import handle_config_nl, handle_from_oql_uribus, handle_to_oql
 from cotutorial.oqllm_bridge import (
     OqllmGenerationError,
@@ -168,7 +169,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--require-oqllm", action="store_true", help="Fail instead of falling back when OQLLM generation is unavailable")
 
     p_oql = sub.add_parser("from-oql", help="Compile an OQL v6 scenario file into a human-readable Co-Tutorial (optionally with OQLLM & Twinerd VM)")
-    p_oql.add_argument("oql_file", help="Path to .oql scenario file")
+    p_oql.add_argument("oql_file", help="Path to an .oql scenario or, with --markdown, a Markdown document")
+    p_oql.add_argument("--markdown", action="store_true", help="Compile one top-level fenced oql block offline (preview or tutorial JSON only)")
+    p_oql.add_argument("--block", type=int, action="append", metavar="N", help="Select one OQL block by its 1-based position in --markdown input")
     p_oql.add_argument("--connect-url", default="", help="Target connect-scenario UI URL")
     p_oql.add_argument("--scenario-id", default="", help="Override scenario slug/id")
     p_oql.add_argument("--lang", default="pl", help="Human description language (pl/en)")
@@ -1028,6 +1031,84 @@ def _emit_tui_exports(
         paths["heyasa_state"] = str(written)
         lines.append(f"Heyasa workspace state exported: {written}")
     return lines, paths
+
+
+def _read_oql_input(args: argparse.Namespace, path: Path) -> tuple[str, MarkdownOqlBlock | None]:
+    if not args.markdown:
+        if args.block:
+            raise ValueError("--block requires --markdown")
+        if path.suffix.lower() in {".md", ".markdown", ".mdown", ".mkd", ".mdx"}:
+            raise ValueError("Markdown input requires from-oql --markdown")
+        if path.suffix.lower() != ".oql":
+            raise ValueError("Expected an .oql scenario or explicit --markdown input")
+        return path.read_text(encoding="utf-8"), None
+
+    if args.explain or args.twinerd_guide or args.twinerd_demo or args.uribus_out or args.urtlog_state:
+        raise ValueError("--markdown is compile-only. OQLLM, Twinerd, UriBus export and UrtLog are unavailable")
+    if args.block and len(args.block) != 1:
+        raise ValueError("Specify --block only once")
+    if args.output and Path(args.output).exists() and path.samefile(args.output):
+        raise ValueError("--output must not overwrite the source Markdown")
+    block = select_oql_block(path.read_bytes().decode("utf-8"), args.block[0] if args.block else None)
+    return block.source, block
+
+
+def _handle_from_oql(args: argparse.Namespace) -> int:
+    src_path = Path(args.oql_file)
+    if not src_path.is_file():
+        print(f"OQL file not found: {src_path}", file=sys.stderr)
+        return 2
+    block = None
+    try:
+        src_text, block = _read_oql_input(args, src_path)
+        tut = oql_to_tutorial(
+            src_text,
+            scenario_id=args.scenario_id or None,
+            source_path=str(src_path),
+            connect_url=args.connect_url or None,
+            lang=args.lang,
+            explain_via_oqllm=bool(args.explain),
+            include_twinerd_probe=not args.no_vm_probe,
+            strict=block is not None,
+        )
+        tut, uribus_meta = handle_from_oql_uribus(
+            tut,
+            src_text,
+            scenario_id=args.scenario_id or None,
+            uribus_out=args.uribus_out,
+            urtlog_state=args.urtlog_state,
+        )
+        if block is not None:
+            gate = uribus_meta.get("urirun_gate")
+            if not isinstance(gate, dict) or gate.get("accepted") is not True:
+                raise ValueError("URI action validation rejected the selected OQL plan")
+            tut.source_provenance = block.provenance()
+            # The normal CLI envelope can propose an automatic next intent.
+            # Markdown exports only the validated tutorial, including its provenance.
+            uribus_meta = {}
+        if args.output:
+            Path(args.output).write_text(json.dumps(tut.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        location = str(src_path)
+        if block is not None and not isinstance(exc, OSError):
+            line = block.start_line + exc.line - 1 if isinstance(exc, OqlSyntaxError) else block.start_line
+            location += f":{line} (OQL block {block.block_id})"
+        print(f"from-oql: {location}: {exc}", file=sys.stderr)
+        return 2
+
+    tw_res = None
+    if args.twinerd_demo:
+        tw_res = run_twinerd_demo(tut, target_id=args.vm, dry_run=bool(args.dry_run), use_llm=bool(args.explain))
+    elif args.twinerd_guide:
+        tw_res = run_twinerd_guide(tut, target_id=args.vm)
+    if args.json:
+        payload = {**tut.to_dict(), **uribus_meta} if tw_res is None else {"tutorial": tut.to_dict(), "twinerd": tw_res, **uribus_meta}
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(render_tutorial_markdown(tut.to_dict()))
+        if tw_res is not None:
+            print(f"Twinerd [{tw_res.get('status')}] planned_actions={len(tw_res.get('planned_actions') or [])} frame_b64={tw_res.get('captured_frame_bytes', 0)}")
+    return 0
 
 
 def _main(argv: Optional[List[str]] = None) -> int:
@@ -2402,42 +2483,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return handle_runtime_parity(args)
 
     if args.command == "from-oql":
-        src_path = Path(args.oql_file)
-        if not src_path.is_file():
-            print(f"OQL file not found: {src_path}", file=sys.stderr)
-            return 2
-        src_text = src_path.read_text(encoding="utf-8")
-        tut = oql_to_tutorial(
-            src_text,
-            scenario_id=args.scenario_id or None,
-            source_path=str(src_path),
-            connect_url=args.connect_url or None,
-            lang=args.lang,
-            explain_via_oqllm=bool(args.explain),
-            include_twinerd_probe=not args.no_vm_probe,
-        )
-        tut, uribus_meta = handle_from_oql_uribus(
-            tut,
-            src_text,
-            scenario_id=args.scenario_id or None,
-            uribus_out=args.uribus_out,
-            urtlog_state=args.urtlog_state,
-        )
-        if args.output:
-            Path(args.output).write_text(json.dumps(tut.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        tw_res = None
-        if args.twinerd_demo:
-            tw_res = run_twinerd_demo(tut, target_id=args.vm, dry_run=bool(args.dry_run), use_llm=bool(args.explain))
-        elif args.twinerd_guide:
-            tw_res = run_twinerd_guide(tut, target_id=args.vm)
-        if args.json:
-            payload = {**tut.to_dict(), **uribus_meta} if tw_res is None else {"tutorial": tut.to_dict(), "twinerd": tw_res, **uribus_meta}
-            print(json.dumps(payload, indent=2, ensure_ascii=False))
-        else:
-            print(render_tutorial_markdown(tut.to_dict()))
-            if tw_res is not None:
-                print(f"Twinerd [{tw_res.get('status')}] planned_actions={len(tw_res.get('planned_actions') or [])} frame_b64={tw_res.get('captured_frame_bytes', 0)}")
-        return 0
+        return _handle_from_oql(args)
 
     if args.command == "to-oql":
         return handle_to_oql(args)
