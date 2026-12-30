@@ -8,7 +8,8 @@
       "expected": {
         "selected_uri": "proc://lockerless/secrets/list",
         "risk_score": 1,
-        "execution_allowed": true,
+        "decision_status": "proposed",
+        "execution_allowed": false,
         "blocked_by_constraint": null,
         "negated": false,
         "slots": {}
@@ -21,7 +22,8 @@
       "expected": {
         "selected_uri": "proc://lockerless/secrets/list",
         "risk_score": 1,
-        "execution_allowed": true,
+        "decision_status": "proposed",
+        "execution_allowed": false,
         "blocked_by_constraint": null,
         "negated": false,
         "slots": {}
@@ -33,6 +35,7 @@
       "autonomy_mode": "auto",
       "expected": {
         "selected_uri_prefix": "proc://lockerless/secrets/",
+        "decision_status": "blocked",
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
         "negated": true,
@@ -44,6 +47,7 @@
       "query": "nie uruchamiaj wdrozenia",
       "autonomy_mode": "auto",
       "expected": {
+        "decision_status": "blocked",
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
         "negated": true,
@@ -56,6 +60,7 @@
       "autonomy_mode": "confirm",
       "expected": {
         "selected_uri_prefix": "proc://lockerless/secrets/",
+        "decision_status": "blocked",
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
         "negated": true,
@@ -69,6 +74,7 @@
       "expected": {
         "selected_uri": "proc://lockerless/leases/issue",
         "risk_score": 3,
+        "decision_status": "blocked",
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-AUTONOMY-CONFIRM-GATE",
         "negated": false,
@@ -84,7 +90,8 @@
       "expected": {
         "selected_uri": "proc://lockerless/leases/issue",
         "risk_score": 3,
-        "execution_allowed": true,
+        "decision_status": "proposed",
+        "execution_allowed": false,
         "blocked_by_constraint": null,
         "negated": false,
         "slots": {
@@ -99,7 +106,8 @@
       "expected": {
         "selected_uri": "proc://lockerless/audit/list",
         "risk_score": 1,
-        "execution_allowed": true,
+        "decision_status": "proposed",
+        "execution_allowed": false,
         "blocked_by_constraint": null,
         "negated": false,
         "slots": {}
@@ -112,7 +120,8 @@
       "expected": {
         "selected_uri": "proc://cotutorial/twinerd/clone-plan/v1",
         "risk_score": 1,
-        "execution_allowed": true,
+        "decision_status": "proposed",
+        "execution_allowed": false,
         "blocked_by_constraint": null,
         "negated": false,
         "slots": {
@@ -128,6 +137,7 @@
       "expected": {
         "selected_uri": "proc://lockerless/shares/create",
         "risk_score": 3,
+        "decision_status": "blocked",
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-AUTONOMY-SUGGEST-GATE",
         "negated": false,
@@ -141,7 +151,8 @@
       "expected": {
         "selected_uri": "proc://lockerless/audit/list",
         "risk_score": 1,
-        "execution_allowed": true,
+        "decision_status": "proposed",
+        "execution_allowed": false,
         "blocked_by_constraint": null,
         "negated": false,
         "slots": {}
@@ -154,7 +165,8 @@
       "expected": {
         "selected_uri": "proc://lockerless/secrets/list",
         "risk_score": 1,
-        "execution_allowed": true,
+        "decision_status": "proposed",
+        "execution_allowed": false,
         "blocked_by_constraint": null,
         "negated": false,
         "slots": {}
@@ -167,6 +179,7 @@
       "expected": {
         "selected_uri": "proc://lockerless/secrets/put",
         "risk_score": 3,
+        "decision_status": "blocked",
         "execution_allowed": false,
         "blocked_by_constraint": "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION",
         "negated": true,

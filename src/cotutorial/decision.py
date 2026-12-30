@@ -246,7 +246,7 @@ def decide_action_uri(
     timeout: float = 30.0,
     catalog: DiagnosticCatalog | None = None,
 ) -> dict[str, Any]:
-    """Decide through the existing policy or an explicitly admitted diagnostic catalog."""
+    """Recommend a route without granting execution, including in auto mode."""
     if catalog is None:
         from cotutorial.repo_registry import diagnostic_catalog_from_env
 
@@ -307,7 +307,7 @@ def decide_action_uri(
 
     selected_uri: str = ""
     risk_score: int = 2
-    execution_allowed: bool = not negated
+    positive_vote = False
     probabilities: dict[str, Any] = {}
     decision_source = "local-deterministic"
     decide_receipt_id: str | None = None
@@ -377,10 +377,10 @@ def decide_action_uri(
                         risk_score = max(1, min(3, round(float(answers.get("risk_score", 2)))))
                     except (TypeError, ValueError):
                         risk_score = _risk_for_operation(meta_by_uri.get(cand_choice), cand_choice)
-                    if isinstance(raw_exec, bool):
-                        execution_allowed = raw_exec
-                    elif isinstance(raw_exec, str):
-                        execution_allowed = raw_exec.strip().lower() in ("true", "1", "yes", "allow")
+                    positive_vote = (
+                        raw_exec if isinstance(raw_exec, bool)
+                        else raw_exec.strip().lower() in ("true", "1", "yes", "allow")
+                    )
                     risk_score = max(risk_score, _risk_for_operation(meta_by_uri.get(cand_choice), cand_choice))
                     selected_uri = cand_choice
                     failure = None
@@ -401,42 +401,42 @@ def decide_action_uri(
     if not selected_uri:
         selected_uri, uri_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
         risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
-        execution_allowed = bool(selected_uri) and not negated
+        positive_vote = bool(selected_uri) and not negated
         probabilities = {
             "action_uri": uri_probs,
             "risk_score": {str(i): (1.0 if i == risk_score else 0.0) for i in (1, 2, 3)},
-            "execution_allowed": {"true": float(execution_allowed), "false": float(not execution_allowed)},
+            "execution_allowed": {"true": float(positive_vote), "false": float(not positive_vote)},
         }
 
     # NUL-020 deterministic cross-question Policy-DSL constraint enforcement
     blocked_by_constraint: str | None = None
     if failure:
-        execution_allowed = False
         blocked_by_constraint = failure
     elif not selected_uri and not negated:
         blocked_by_constraint = "no_match"
-    elif negated or not execution_allowed:
-        execution_allowed = False
+    elif negated or not positive_vote:
         blocked_by_constraint = "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
     elif autonomy_mode == "suggest" and risk_score >= 2:
-        execution_allowed = False
         blocked_by_constraint = "POLICY-AUTONOMY-SUGGEST-GATE"
     elif autonomy_mode == "confirm" and risk_score >= 3:
-        execution_allowed = False
         blocked_by_constraint = "POLICY-AUTONOMY-CONFIRM-GATE"
 
+    # A model or local vote can support a proposal. Only the execution
+    # boundary can grant permission, so both public flags follow the preview.
+    status = "proposed"
+    if blocked_by_constraint:
+        status = "clarify" if blocked_by_constraint == "no_match" else "blocked"
+    decision = recommendation(
+        uri=selected_uri, risk=risk_score, status=status, reason=blocked_by_constraint or "policy",
+    )
     selected = meta_by_uri.get(selected_uri) or {}
     return {
         "schema": SYSTEM_ONE_DECISION_SCHEMA,
-        "decision": recommendation(
-            uri=selected_uri, risk=risk_score,
-            status="proposed" if execution_allowed else "clarify" if blocked_by_constraint == "no_match" else "blocked",
-            reason=blocked_by_constraint or "policy",
-        ),
+        "decision": decision,
         "selected_uri": selected_uri,
         "title": selected.get("title") or selected.get("summary", ""),
         "risk_score": risk_score,
-        "execution_allowed": execution_allowed,
+        "execution_allowed": decision["execution_allowed"],
         "blocked_by_constraint": blocked_by_constraint,
         "negated": negated,
         "slots": slots,

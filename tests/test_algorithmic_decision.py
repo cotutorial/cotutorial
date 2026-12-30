@@ -12,7 +12,11 @@ import pytest
 from cotutorial import cli, detect_negation, extract_slots, match_intent
 from cotutorial.decision import decide_action_uri, enforce_secret_boundaries
 from cotutorial.models import Tutorial
-from cotutorial.oqllm_bridge import _chat_completion_json, delegated_chat_completion, generate_tutorial
+from cotutorial.oqllm_bridge import (
+    _chat_completion_json,
+    delegated_chat_completion,
+    generate_tutorial,
+)
 
 
 def test_rust_levenshtein_negation_and_slot_extraction() -> None:
@@ -113,8 +117,23 @@ def test_system_one_decide_offline_remote_and_policy_gates() -> None:
     assert gated["decision_source"] == "oqllm-decide"
     assert gated["decide_receipt_id"] == "oqdec_test_01"
     assert gated["selected_uri"] == "proc://lockerless/leases/issue"
-    assert gated["execution_allowed"] is False
+    assert gated["decision"]["status"] == "blocked"
+    assert gated["execution_allowed"] is gated["decision"]["execution_allowed"] is False
     assert gated["blocked_by_constraint"] == "POLICY-AUTONOMY-CONFIRM-GATE"
+
+    # Even a positive vote in auto mode can only propose the route.
+    with patch("urllib.request.urlopen", return_value=_FakeResp(remote_body, "oqdec_test_02")):
+        proposed = decide_action_uri(
+            "issue openrouter lease",
+            autonomy_mode="auto",
+            base_url="http://127.0.0.1:11437",
+            auth_key="dummy-key",
+        )
+    assert proposed["decision_source"] == "oqllm-decide"
+    assert proposed["decision"]["status"] == "proposed"
+    assert proposed["selected_uri"] == proposed["decision"]["selected_uri"] == gated["selected_uri"]
+    assert proposed["blocked_by_constraint"] is None
+    assert proposed["execution_allowed"] is proposed["decision"]["execution_allowed"] is False
 
 
 def test_enforce_secret_boundaries_promotes_machine_secret_steps() -> None:
@@ -204,11 +223,26 @@ def test_oqllm_schema_fallback_headers_and_delegated_chat() -> None:
         assert sample_secret not in json.dumps(seen_reqs[-1][2])
 
 
+def test_offline_decide_proposes_without_granting_execution(capsys, monkeypatch) -> None:
+    monkeypatch.delenv("COTUTORIAL_REPO_REGISTRY", raising=False)
+    with patch("urllib.request.urlopen") as request:
+        rc = cli.main(["decide", "pokaż stan CoTutorial", "--offline", "--json"])
+    request.assert_not_called()
+    result = json.loads(capsys.readouterr().out)
+    assert result["decision_source"] == "local-deterministic"
+    assert result["decision"]["status"] == "proposed"
+    assert result["selected_uri"] and result["selected_uri"] == result["decision"]["selected_uri"]
+    assert result["execution_allowed"] is result["decision"]["execution_allowed"] is False
+    assert result["blocked_by_constraint"] is None
+    assert rc == 2
+
+
 def test_cli_decide_and_enriched_ask(capsys) -> None:
     rc_blocked = cli.main(["decide", "nie uruchamiaj wdrozenia", "--offline", "--json"])
     assert rc_blocked == 2
     dec_out = json.loads(capsys.readouterr().out)
-    assert dec_out["execution_allowed"] is False
+    assert dec_out["decision"]["status"] == "blocked"
+    assert dec_out["execution_allowed"] is dec_out["decision"]["execution_allowed"] is False
     assert dec_out["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
 
     rc_ask = cli.main(["ask", "klonuj przegladarke chrome --vm dev-onboarding", "--json"])
@@ -226,7 +260,8 @@ def test_cli_decide_and_enriched_ask(capsys) -> None:
 def test_system_one_lockerless_ranking_and_noul_options_payload() -> None:
     show_lk = decide_action_uri("pokaz wpisy w lockerless", use_remote=False)
     assert show_lk["selected_uri"] == "proc://lockerless/secrets/list"
-    assert show_lk["execution_allowed"] is True
+    assert show_lk["decision"]["status"] == "proposed"
+    assert show_lk["execution_allowed"] is show_lk["decision"]["execution_allowed"] is False
 
     neg_lk = decide_action_uri("nie usuwaj sekretow w lockerless", use_remote=False)
     assert neg_lk["selected_uri"].startswith("proc://lockerless/secrets/")
@@ -343,6 +378,8 @@ def test_decide_action_uri_local_oqllm_sub03_headers_float_risk_and_fallback() -
         fb = decide_action_uri("pokaz wpisy w lockerless", auth_key="", use_remote=True)
     assert fb["decision_source"] == "local-deterministic"
     assert fb["selected_uri"] == "proc://lockerless/secrets/list"
+    assert fb["decision"]["status"] == "proposed"
+    assert fb["execution_allowed"] is fb["decision"]["execution_allowed"] is False
     assert fb["decision_model"] is None
 
 
