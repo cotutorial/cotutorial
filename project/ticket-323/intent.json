@@ -1,0 +1,56 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-323",
+  "summary": "Document and qualify the local Markdown OQL import",
+  "workstream": "integration",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-323/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/MARKDOWN_OQL.md",
+    "docs/DEVELOPMENT.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "29eb3cb8fddabfd073fbc4c9e4c3b51ad2f3add0",
+    "targetBranch": "main",
+    "outcome": "Operators can preview one Markdown OQL block and reproduce the offline checks on the recorded implementation.",
+    "nonGoals": ["Release metadata, deployment, runtime effects, external publication or acceptance"],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep the instructions and qualification report together in the indexed DEVELOPMENT guide. Preserve the existing documentation index and store CLI receipts in ignored recovery storage.",
+      "components": [
+        {"name": "documentation", "paths": ["docs/DEVELOPMENT.md"]}
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {"impact": "none", "states": [], "evidence": []},
+      "rollback": "Revert the documentation change independently of the import implementation."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {"criterion": "AC-01", "commands": ["cotutorial from-oql --help", "cotutorial plan tutorial.json --json"], "evidence": "docs/DEVELOPMENT.md"},
+      {"criterion": "AC-02", "commands": ["git diff --check", "./project/governance-check.sh", "wellman check"], "evidence": "docs/DEVELOPMENT.md"}
+    ]
+  }
+}
