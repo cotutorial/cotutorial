@@ -12,7 +12,8 @@
     "project/ticket-325/**",
     "TODO.md",
     "project/TICKETS.md",
-    "pyproject.toml"
+    "pyproject.toml",
+    "MANIFEST.in"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -24,12 +25,12 @@
   "delivery": {
     "acceptedBaseSha": "27d738c482d0159a58ccebc18651b32cbe491823",
     "targetBranch": "main",
-    "outcome": "Ship the existing root DockURI manifest as a file owned by the CoTutorial distribution.",
+    "outcome": "Ship the existing root DockURI manifest with the CoTutorial distribution and retain regression fixtures in the source archive.",
     "nonGoals": ["Changing runtime policy, version, dependencies, global installations or release state."],
     "complexity": "S",
     "estimatedMinutes": 25,
     "budgets": {
-      "maxImplementationFiles": 1,
+      "maxImplementationFiles": 2,
       "maxAffectedComponents": 1,
       "maxPublicInterfaceChanges": 0,
       "maxRuntimeDependencies": 0
@@ -37,7 +38,7 @@
     "architecture": {
       "status": "accepted",
       "decision": "Install the canonical manifest under share/cotutorial in RECORD. Exclude generated DockURI projection data from Python package discovery.",
-      "components": [{"name": "packaging", "paths": ["pyproject.toml"]}],
+      "components": [{"name": "packaging", "paths": ["pyproject.toml", "MANIFEST.in"]}],
       "responsibilityChanges": false,
       "interfaceChanges": [],
       "dataChanges": [],
@@ -48,7 +49,8 @@
     "validation": [
       {"criterion": "AC-01", "commands": ["python -m build --wheel", "./project/governance-check.sh"], "evidence": "project/ticket-325/README.md"},
       {"criterion": "AC-02", "commands": ["cotutorial runtime-parity --json", "wellman check"], "evidence": "project/ticket-325/README.md"},
-      {"criterion": "AC-03", "commands": ["python -m build --sdist", "python -m build --wheel"], "evidence": "project/ticket-325/README.md"}
+      {"criterion": "AC-03", "commands": ["python -m build --sdist", "python -m build --wheel"], "evidence": "project/ticket-325/README.md"},
+      {"criterion": "AC-04", "commands": ["python -m build --sdist", "python -m tarfile -l dist/cotutorial-0.13.0.tar.gz"], "evidence": "project/ticket-325/README.md"}
     ]
   }
 }
