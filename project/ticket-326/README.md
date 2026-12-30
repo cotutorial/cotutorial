@@ -43,6 +43,12 @@ passed against the same implementation with the Git checkout available.
 The Rust kernel passed 9 tests. These local results confer no execution,
 acceptance or publication authority.
 
+The two metadata fixtures now use interpreter symlinks on POSIX and a
+separate console entry point. On this host their combined disk use fell
+from 192,286,720 to 176,128 bytes. The two test partitions passed again.
+Both direct and source-archive builds produced the same wheels as before
+this test-only change. The control wheel still failed the manifest check.
+
 ## Tracking boundary
 
 This directory contains the minimal reviewed intent. Optional participant prose

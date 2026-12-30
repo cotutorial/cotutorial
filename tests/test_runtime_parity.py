@@ -156,8 +156,12 @@ def test_collect_source_snapshot_on_repo() -> None:
 def installed_layout(tmp_path, monkeypatch):
     """Run the actual isolated metadata probe against a minimal wheel layout."""
     root = tmp_path / "env"
-    venv.EnvBuilder(with_pip=False).create(root)
+    venv.EnvBuilder(with_pip=False, symlinks=os.name == "posix").create(root)
     python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    # Resolving the interpreter symlink would leave the venv. Match the
+    # installed layout with a separate entry point beside the interpreter.
+    binary = python.with_name("cotutorial.exe" if os.name == "nt" else "cotutorial")
+    binary.touch(mode=0o700)
     site = Path(subprocess.check_output(
         [python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
         text=True,
@@ -179,38 +183,38 @@ def installed_layout(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr("cotutorial.runtime_parity._collect_cli_flags", lambda *a, **k: ["--help"])
-    return python, shared, package / "dockuri.json", record
+    return binary, shared, package / "dockuri.json", record
 
 
 def test_installed_manifest_uses_recorded_bytes_and_detects_drift(installed_layout) -> None:
-    python, shared, _, record = installed_layout
+    binary, shared, _, record = installed_layout
     data = b'{"revision":1}\r\n'
     shared.write_bytes(data)
     record(shared)
-    installed = collect_installed_snapshot(python)
+    installed = collect_installed_snapshot(binary)
     assert installed["manifestSha256"] == hashlib.sha256(data).hexdigest()
     assert installed["manifestPath"] == "dockuri.json"
     assert compare_runtime_snapshots(installed, installed)["verdict"] == "PARITY_OK"
 
     shared.write_bytes(b'{"revision":2}\n')
-    drift = compare_runtime_snapshots(installed, collect_installed_snapshot(python))
+    drift = compare_runtime_snapshots(installed, collect_installed_snapshot(binary))
     assert drift["verdict"] == "PARITY_BLOCKED"
     assert [row["kind"] for row in drift["drifts"]] == ["manifestSha256_mismatch"]
     assert drift["grantsAuthority"] is False
 
 
 def test_installed_manifest_requires_unambiguous_ownership(installed_layout) -> None:
-    python, shared, local, record = installed_layout
+    binary, shared, local, record = installed_layout
     record(shared)
-    assert collect_installed_snapshot(python)["manifestSha256"] is None
+    assert collect_installed_snapshot(binary)["manifestSha256"] is None
     shared.write_bytes(b"{}")
     local.write_bytes(b"{}")
     record()
-    assert collect_installed_snapshot(python)["manifestSha256"] is None
+    assert collect_installed_snapshot(binary)["manifestSha256"] is None
     record(shared, local)
-    assert collect_installed_snapshot(python)["manifestSha256"] is None
+    assert collect_installed_snapshot(binary)["manifestSha256"] is None
     record(local)
-    assert collect_installed_snapshot(python)["manifestSha256"] == hashlib.sha256(b"{}").hexdigest()
+    assert collect_installed_snapshot(binary)["manifestSha256"] == hashlib.sha256(b"{}").hexdigest()
 
 
 def test_catalog_comparison_keeps_both_seals_and_verifies_the_same_instant(tmp_path) -> None:
