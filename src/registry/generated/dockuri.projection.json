@@ -2,7 +2,7 @@
   "authority": "catalog_only_no_execution_grant",
   "entries": [
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Sign in to cotutorial via PersonAuth RFC 8628 Device Grant",
       "effects": [
         "unknown"
@@ -15,7 +15,7 @@
       "uri": "proc://cotutorial/auth/login/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Map a tutorial step into canonical kvm:// connector and twinerd-mcp actions",
       "effects": [
         "unknown"
@@ -28,7 +28,7 @@
       "uri": "proc://cotutorial/kvm/plan/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Discover available TUI, GUI, and VUI surface backends across local, Twinerd, Kasm, willmux, Docker, and SSH (observation-only)",
       "effects": [
         "unknown"
@@ -41,7 +41,7 @@
       "uri": "proc://cotutorial/surfaces/discover/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Execute a fail-closed Co-Tutorial scenario across TUI, GUI, and VUI surfaces with cryptographic run receipt",
       "effects": [
         "unknown",
@@ -55,7 +55,7 @@
       "uri": "proc://cotutorial/surfaces/run/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Analyze a failing step or human boundary blocker through oqllm.com",
       "effects": [
         "unknown"
@@ -68,7 +68,7 @@
       "uri": "proc://cotutorial/tutorial/analyze/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Generate a dual human+machine tutorial via oqllm with secret redaction and Rust DAG validation",
       "effects": [
         "unknown"
@@ -81,7 +81,7 @@
       "uri": "proc://cotutorial/tutorial/generate/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Compute deterministic topological wave plan for a tutorial",
       "effects": [
         "unknown"
@@ -94,7 +94,7 @@
       "uri": "proc://cotutorial/tutorial/plan/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Run read-only machine probes and detect human boundary pauses",
       "effects": [
         "unknown",
@@ -108,7 +108,7 @@
       "uri": "proc://cotutorial/tutorial/verify/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Plan PC browser tab/cookie cloning (twinerd-browser-vault) and Lockerless password import",
       "effects": [
         "unknown"
@@ -121,7 +121,7 @@
       "uri": "proc://cotutorial/twinerd/clone_plan/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Observe Twinerd VM via desktop_observe, plan KVM actions via OQLLM Vision/POA, and drive bounded demo",
       "effects": [
         "unknown",
@@ -135,7 +135,7 @@
       "uri": "proc://cotutorial/twinerd/demo/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Stage HTML step guide into Twinerd VM noVNC embedded browser and send OSD coaching notifications",
       "effects": [
         "unknown",
@@ -149,7 +149,7 @@
       "uri": "proc://cotutorial/twinerd/guide/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Launch cloned Twinerd VM Chrome with --remote-debugging-port and target display/noVNC diagnostics",
       "effects": [
         "unknown",
@@ -163,7 +163,7 @@
       "uri": "proc://cotutorial/twinerd/launch_browser/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Plan TellMesh service sharing + Lockerless lease handoff (OQLLM to Codex)",
       "effects": [
         "unknown"
@@ -176,7 +176,7 @@
       "uri": "proc://cotutorial/twinerd/share_plan/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Open single-use Lockerless share in VM and inject via origin-checked CDP or auto-wiping clipboard",
       "effects": [
         "unknown",
@@ -190,7 +190,7 @@
       "uri": "proc://cotutorial/twinerd/vm_inject/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Serve loopback-only split-screen Monitor + Redacted Chat + Host Lockerless Relay workspace",
       "effects": [
         "unknown"
@@ -203,7 +203,7 @@
       "uri": "proc://cotutorial/twinerd/workspace/v1"
     },
     {
-      "content_sha256": "sha256:eae9bab8f4baec17b162756c5b1e0db12864a4ce331afcb6d29202477a2f7500",
+      "content_sha256": "sha256:3453616ccef7c2157f5fdddf1edcef2dce547038f9f82b49a45af166784e8307",
       "desc": "Execute 5-mode UriBus workflow through urirun decision-loop acceptance gate with UrtLogStore live mirror",
       "effects": [
         "unknown",
