@@ -94,7 +94,7 @@ def _parse_oql_fallback(source: str, *, strict: bool = False) -> Dict[str, Any]:
                 if strict:
                     if key in meta:
                         raise OqlSyntaxError(lineno, f"duplicate {key.upper()} declaration")
-                    if not value:
+                    if not value.strip("'\"").strip():
                         raise OqlSyntaxError(lineno, f"missing {key.upper()} value")
                     if value.startswith(("'", '"')):
                         _split_oql_tokens(value, strict_line=lineno)
@@ -291,6 +291,10 @@ def _validate_probe(args: list[str], line: int) -> None:
         "shell": ("command",), "git_ref": ("repo", "ref"), "file_contains": ("path", "text"),
         "http_json": ("url",), "http_origin": ("url",), "oql_scenario_store": ("url",), "dns_a": ("hosts",),
     }
+    if kind == "git_ref" and "expected" in probe and not probe["expected"]:
+        # An absent expected revision is optional. An explicitly empty one
+        # would silently turn a comparison into a ref-existence check.
+        raise OqlSyntaxError(line, "incomplete PROBE git_ref")
     if any(not probe.get(field) for field in required.get(kind, ())) or (
         kind == "dns_a" and not all(probe["hosts"])
     ):
@@ -334,8 +338,17 @@ def _validate_bridge_command(cmd: str, args: list[str], line: int) -> None:
         _validate_expectation(args, line)
     elif cmd not in _BRIDGE_COMMANDS:
         raise OqlSyntaxError(line, "unsupported OQL command")
-    elif cmd in {"SET", "PRESSURE"} and (len(args) < 2 or not args[1].strip()):
+    elif cmd in {"SET", "PRESSURE", "SAMPLE", "MIN", "MAX"} and (len(args) < 2 or not args[1].strip()):
         raise OqlSyntaxError(line, f"incomplete {cmd} command")
+    elif cmd == "SAMPLE" and args[1].upper() not in {"START", "STOP"}:
+        raise OqlSyntaxError(line, "invalid SAMPLE direction")
+    elif cmd in {"IF_DELTA_IN", "IF_PREDELTA_IN"}:
+        if len(args) < 4 or any(not token.strip() for token in args[:4]):
+            raise OqlSyntaxError(line, f"incomplete {cmd} command")
+        if args[1].strip() not in {"<", "<=", ">", ">=", "≤", "≥"}:
+            raise OqlSyntaxError(line, f"invalid {cmd} operator")
+        if len(args) != 4 and (len(args) != 6 or args[4].upper() != "EVERY" or not args[5].strip()):
+            raise OqlSyntaxError(line, f"invalid {cmd} interval")
 
 
 def _validate_scenario(parsed: dict[str, Any]) -> None:

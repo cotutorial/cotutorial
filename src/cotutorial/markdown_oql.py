@@ -13,7 +13,12 @@ from cotutorial.oql_bridge import OQL_GRAMMAR_VERSION
 # Track other languages and longer example fences too. Only a column-one
 # opener with the entire info string "oql" can contribute scenario text.
 _FENCE = re.compile(r"( {0,3}(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)")
-_HTML_OPEN = re.compile(r" {0,3}<(?:[a-zA-Z][a-zA-Z0-9.-]*(?=[ \t>]|/>|$)|!--|!\[CDATA\[|![A-Z]|\?)")
+_HTML_OPEN = re.compile(r" {0,3}<(?:[a-zA-Z][a-zA-Z0-9._:-]*(?=[ \t>]|/>|$)|!--|!\[CDATA\[|![A-Z]|\?)")
+_INLINE_RAW = re.compile(
+    r"(?<!\\)<(?:!--|!\[CDATA\[|\?|(?:pre|details|code|script|style|textarea)(?=[ \t>]|$))",
+    re.IGNORECASE,
+)
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 _VOID_TAGS = {
     "area", "base", "br", "col", "embed", "hr", "img", "input",
     "link", "meta", "param", "source", "track", "wbr",
@@ -62,11 +67,22 @@ class _HtmlExample(HTMLParser):
         if tag == self.tag and self.depth:
             self.depth -= 1
 
-    def consume_line(self, line: str) -> bool:
+    @property
+    def active(self) -> bool:
         # HTMLParser buffers an incomplete tag or comment across lines.
-        if not (self.terminator or self.depth or self.rawdata):
-            if not _HTML_OPEN.match(line):
+        return bool(self.terminator or self.depth or self.rawdata)
+
+    def consume_line(self, line: str) -> bool:
+        if not self.active:
+            if "<" not in line or line.startswith(("    ", "\t")) or line.lstrip(" ").startswith(">"):
                 return False
+            # A comment can start after ordinary prose. A literal marker in
+            # an inline code span must not hide a later top-level block.
+            line = _CODE_SPAN.sub(" ", line)
+            start = _HTML_OPEN.match(line) or _INLINE_RAW.search(line)
+            if not start:
+                return False
+            line = line[start.start():]
             # Keep long raw examples out of the parser's incremental buffer.
             for start, end in (("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")):
                 if line.lstrip(" ").startswith(start):
@@ -81,24 +97,53 @@ class _HtmlExample(HTMLParser):
         return True
 
 
+def _document_lines(markdown: str) -> enumerate[str]:
+    # Keep CR, LF and CRLF, including the last newline of each body.
+    lines = io.StringIO(markdown.removeprefix("\ufeff"), newline="")
+    delimiter = lines.readline().rstrip("\r\n")
+    if delimiter in {"---", "+++"}:
+        # Never deserialize metadata. Require a field or JSON object before
+        # treating an initial horizontal rule as a front matter delimiter.
+        endings = {"---", "..."} if delimiter == "---" else {"+++"}
+        in_metadata = False
+        for number, line in enumerate(lines, 2):
+            if in_metadata:
+                if line.rstrip("\r\n") in endings:
+                    return enumerate(lines, number + 1)
+                continue
+            first = line.strip()
+            if not first or first.startswith("#"):
+                continue
+            if first != "{" and not re.match(r"[\w.-]+\s*(?::(?:\s|$)|=)", first):
+                break
+            in_metadata = True
+        if in_metadata:
+            raise ValueError("Unclosed Markdown front matter at line 1")
+    lines.seek(0)
+    return enumerate(lines, 1)
+
+
+def _closes_fence(line: str, marker: str, list_indent: int) -> bool:
+    trimmed = line.lstrip(" \t")
+    if not trimmed.startswith(marker) or trimmed.rstrip(" \t").strip(marker[0]):
+        return False
+    indent = line[:len(line) - len(trimmed)]
+    return len(indent.expandtabs(4)) <= list_indent + 3
+
+
 def extract_oql_blocks(markdown: str) -> list[MarkdownOqlBlock]:
     """Return exact fence bodies in order, with inclusive, one-based body lines."""
     digest = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
     blocks = []
     fence = ""
+    list_indent = 0
     opened = 0
     body: list[str] | None = None
     html = _HtmlExample()
-    # newline="" preserves CR, LF and CRLF, including the last body newline.
-    lines = io.StringIO(markdown.removeprefix("\ufeff"), newline="")
-    for number, line in enumerate(lines, 1):
+    for number, line in _document_lines(markdown):
         content = line.rstrip("\r\n")
-        if not fence and html.consume_line(content):
-            continue
-
-        match = _FENCE.fullmatch(content)
         if fence:
-            if match and not match[1].strip() and match[2].startswith(fence) and not match[3].strip(" \t"):
+            if _closes_fence(content, fence, list_indent):
                 if body is not None:
                     blocks.append(MarkdownOqlBlock(
                         len(blocks) + 1, opened + 1, number - 1, "".join(body), digest,
@@ -109,11 +154,15 @@ def extract_oql_blocks(markdown: str) -> list[MarkdownOqlBlock]:
                 body.append(line)
             continue
 
+        match = _FENCE.fullmatch(content)
+        if (html.active or not match) and html.consume_line(content):
+            continue
         if match:
             indent, marker, info = match.groups()
             if marker[0] == "`" and "`" in info:
                 continue  # Backticks are forbidden inside a backtick fence's info string.
             fence, opened = marker, number
+            list_indent = len(indent.expandtabs(4)) if indent.strip() else 0
             body = [] if not indent and info.strip(" \t") == "oql" else None
 
     if fence:

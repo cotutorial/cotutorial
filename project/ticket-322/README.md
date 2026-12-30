@@ -19,6 +19,10 @@ shared final review text. A pending plan must not claim completed work or
 mention equipment unrelated to a read-only review. Preserve the plan hash,
 probe selection, grants and human review.
 
+The requested continuation checks inline comments, raw examples, document
+metadata, list fence endings and incomplete declarations during explicit
+Markdown import. Keep literal code examples and valid standalone OQL intact.
+
 ## Acceptance criteria
 
 - [x] AC-01: Select one explicit top-level OQL fence, keep its bytes, order and line range, and reject incomplete or ambiguous input.
@@ -26,6 +30,21 @@ probe selection, grants and human review.
 - [x] AC-03: Exercise Atlas, invalid syntax, versions, JSON round trips, offline import, probe and grant boundaries, and regressions.
 
 ## Local checks
+
+The follow-up reproduced 17 failures with the previous importer. After
+the changes, 131 tests passed with each parser and all 9 Rust tests
+passed. The new cases check block numbering after metadata and hidden
+examples, literal markup, list indentation and malformed declarations.
+An explicitly empty expected Git revision now fails import. Omitting
+the optional revision still allows the existing ref-existence probe.
+
+The full rerun passed 1521 tests and 138 subtests. The first run failed
+the live queue stress test with 181 of 202 tasks complete and 21 pending.
+On the rerun all 202 distinct tasks completed. The queue source, the test
+and its 15-second deadline were unchanged. This is a timing observation
+on the local host. No product queue was used.
+
+### Previous local check
 
 The revised source passed 1488 tests and 138 subtests. The 98 focused
 tests passed with the fallback parser and again with OQLOS. All 9 Rust

@@ -175,6 +175,10 @@ def test_only_top_level_oql_survives_examples_prose_and_other_languages():
     ("<div></div><section>", "</section>"),
     ("<!-- example --><section>", "</section>"),
     ("<!--\n--><section>", "</section>"),
+    ("Proza <!-- ukryty przykład", "-->"),
+    ("# Example <!--", "-->"),
+    ("Example <details>", "</details>"),
+    ("<x:example>", "</x:example>"),
     ("<br><details>", "</details>"),
     ("<div><code>literal</code></div><pre>", "</pre>"),
     ("<details>\n<!-- </details> -->", "</details>"),
@@ -196,6 +200,63 @@ def test_raw_html_examples_do_not_count_as_oql(start, end):
 def test_inline_markup_and_empty_tags_leave_the_next_block_visible():
     prose = "<https://example.invalid/>\n<user@example.invalid>\n<br>\n<hr />\n<x-tag/>\n"
     assert select_oql_block(prose + _fence(SAMPLE)).source == SAMPLE
+
+
+@pytest.mark.parametrize("prose", [
+    "<kbd>Help</kbd> and `<!--`",
+    "Use ``<pre>`literal``",
+    r"Escaped \<!-- marker",
+    "    Example <!--",
+    "> Quote <!--",
+    "Write <value> here.",
+    "---\n# Instructions\n---",
+])
+def test_literal_markup_in_prose_does_not_hide_a_real_block(prose):
+    assert select_oql_block(prose + "\n" + _fence(SAMPLE)).source == SAMPLE
+
+
+@pytest.mark.parametrize(("intro", "end"), [
+    ('---\ndescription: "sample', '"\n---'),
+    ('---\n\n# Source\ndescription: "sample', '"\n---'),
+    ('---\ntitle: "sample', '"\n...'),
+    ('+++\ndescription = """sample', '"""\n+++'),
+])
+def test_document_metadata_cannot_supply_a_block(intro, end):
+    prefix = f"{intro}\n{_fence(SAMPLE.replace('Review', 'Example'))}{end}\n"
+    assert extract_oql_blocks(prefix) == []
+    document = "\ufeff" + (prefix + _fence(SAMPLE)).replace("\n", "\r\n")
+    block = select_oql_block(document)
+    assert block.source == SAMPLE.replace("\n", "\r\n")
+    assert block.block_id == 1 and block.start_line == prefix.count("\n") + 2
+    assert block.markdown_sha256 == hashlib.sha256(document.encode()).hexdigest()
+
+
+def test_unclosed_front_matter_never_supplies_a_partial_block():
+    with pytest.raises(ValueError, match="Unclosed Markdown front matter"):
+        select_oql_block('---\ntitle: "sample\n' + _fence(SAMPLE), 1)
+    assert select_oql_block("---\nhttps://example.invalid\n" + _fence(SAMPLE)).source == SAMPLE
+
+
+def test_hidden_comment_cannot_be_chosen_even_with_an_explicit_index(capsys, tmp_path):
+    source = tmp_path / "example.md"
+    hidden = "Example <!--\n" + _fence(SAMPLE.replace("needs_probe", "shell 'example'")) + "-->\n"
+    source.write_text(hidden, encoding="utf-8")
+    args = ["from-oql", "--markdown", source, "--block"]
+    assert "No top-level" in _invoke(capsys, *args, 1, status=2)
+    source.write_text(hidden + _fence(SAMPLE), encoding="utf-8")
+    assert "1..1" in _invoke(capsys, *args, 2, status=2)
+    doc = json.loads(_compile(capsys, source, "--block", 1, "--json"))
+    assert doc["source_provenance"]["start_line"] == hidden.count("\n") + 2
+    assert doc["steps"][0]["probe"] == {"type": "needs_probe"}
+
+
+@pytest.mark.parametrize("list_marker", ["10. ", "100) ", "-   ", "1.\t"])
+def test_indented_end_of_list_example_does_not_hide_real_fence(list_marker):
+    indent = " " * len(list_marker.expandtabs(4))
+    prefix = f"{list_marker}````md\n{indent}```oql\n{indent}```\n{indent}````\n"
+    assert select_oql_block(prefix + _fence(SAMPLE)).source == SAMPLE
+    with pytest.raises(ValueError, match="Unclosed"):
+        select_oql_block(_fence(SAMPLE).replace("\n```\n", "\n    ```\n"))
 
 
 def test_missing_probe_and_mixed_hardware_plans_keep_their_review_boundaries(capsys, tmp_path):
@@ -264,6 +325,17 @@ def test_mixed_newlines_and_changed_prose_preserve_source_bytes_and_plan(capsys,
     (SAMPLE + "  NAME 'title\u2028  SET key value'\n", "control character"),
     (SAMPLE + "  NAME 'title\x1b'\n", "control character"),
     (SAMPLE.replace("Review", ""), "missing SCENARIO"),
+    (SAMPLE.replace("Review", "''"), "missing SCENARIO"),
+    (SAMPLE.replace("Review", '"  "'), "missing SCENARIO"),
+    (SAMPLE.replace("needs_probe", "git_ref directory HEAD ''"), "incomplete PROBE"),
+    (SAMPLE + "  IF_DELTA_IN PI1\n", "incomplete IF_DELTA_IN"),
+    (SAMPLE + "  IF_PREDELTA_IN PI1 '<' '1 mbar' ''\n", "incomplete IF_PREDELTA_IN"),
+    (SAMPLE + "  IF_DELTA_IN PI1 '<' '1 mbar' '10 s' EVERY\n", "invalid IF_DELTA_IN interval"),
+    (SAMPLE + "  IF_DELTA_IN PI1 '?' '1 mbar' '10 s'\n", "invalid IF_DELTA_IN operator"),
+    (SAMPLE + "  SAMPLE PI1\n", "incomplete SAMPLE"),
+    (SAMPLE + "  SAMPLE PI1 maybe\n", "invalid SAMPLE direction"),
+    (SAMPLE + "  MIN PI1\n", "incomplete MIN"),
+    (SAMPLE + "  MAX PI1\n", "incomplete MAX"),
     (SAMPLE + "SCENARIO: shadow\n", "duplicate SCENARIO"),
     (SAMPLE + "  EXPECT exit invalid\n", "integer"),
     (SAMPLE + "  PROBE needs_probe\n", "multiple PROBE"),
@@ -366,7 +438,8 @@ def test_optional_core_dialect_diagnostics_and_real_errors(monkeypatch, capsys, 
     assert "Atlas qualification" in _invoke(capsys, "from-oql", ATLAS_OQL)
 
 
-def test_measurement_preview_retains_quantity_and_unit(tmp_path, capsys):
+@pytest.mark.parametrize("suffix", ["", " EVERY '2 s'"])
+def test_measurement_preview_retains_quantity_and_unit(tmp_path, capsys, suffix):
     task = """VERSION: 6
 TEST_STEP:
   NAME 'Leak check'
@@ -376,6 +449,7 @@ TEST_STEP:
   PASS 'PI1' 'OK'
   FAIL 'PI1' 'NOK'
 """
+    task = task.replace("'10.0 s'", "'10.0 s'" + suffix)
     md, plain = tmp_path / "measurement.md", tmp_path / "measurement.oql"
     md.write_text(_fence(task), encoding="utf-8")
     plain.write_text(task, encoding="utf-8")
