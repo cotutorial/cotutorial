@@ -21,6 +21,10 @@ Atlas links and fix the section markers in the r6.38 report. Preserve all
 historical results and decisions. The separate authorized archive of the
 merged ticket-224 ref cleared the index conflict.
 
+The local continuation updates the guide to the revised ticket-322 source.
+Recheck the guide, the original example and the affected document set.
+Keep the Atlas records and publication boundary unchanged.
+
 ## Acceptance criteria
 
 - [x] AC-01: Explain explicit selection, output, preview, plan and the separate verification boundary using a self-contained example.
@@ -28,6 +32,15 @@ merged ticket-224 ref cleared the index conflict.
 - [x] AC-03: Verify the indexed guide and previously affected documents against the live documentation standard.
 
 ## Local checks
+
+The revised guide targets `4d0088aa0a78f7b90175f7fe55c70e0920dd39fb`.
+All four commands were checked again offline. Preview, JSON export and
+planning succeeded. Verification stopped with exit 1 at `needs_probe`.
+The 12 cases, 29 links and seven retained headings were checked separately.
+The duplicate check and both delivery plans passed for 14 documents
+with zero findings and zero warnings after shortening the guide.
+
+### Previous qualification
 
 The CLI at `608d6e4d892027b79e0ad4ccd06403dc952e7925` compiled
 `docs/ANALYSIS/MARKDOWN_OQL.md` directly. The four documented commands
