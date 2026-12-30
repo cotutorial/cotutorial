@@ -128,7 +128,7 @@ _QUERY_STOPWORDS = frozenset(
 _LOCKERLESS_QUERY_HINTS = frozenset({"lockerless", "sekret", "sekretow", "haslo", "hasla", "wpisy", "wpis", "lease", "share", "audyt", "audit", "approval", "akceptacj", "vault"})
 _GENERIC_INTENT_WORDS = frozenset(
     {"show", "get", "please", "check", "inspect", "read", "status", "state", "pokaz", "podaj", "sprawdz",
-     "odczytaj", "stan", "prosze"},
+     "odczytaj", "stan", "prosze", "list", "lista", "approval", "approvals"},
 )
 
 
@@ -139,23 +139,45 @@ def _fold_tokens(text: str) -> list[str]:
     return [tok for tok in "".join(cleaned).split() if tok and tok not in _QUERY_STOPWORDS]
 
 
+def _routing_subjects(tokens: list[str]) -> set[str]:
+    return {t for t in tokens if len(t) >= 3 and t not in _GENERIC_INTENT_WORDS}
+
+
 def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[str, dict[str, Any]], catalog_lines: list[str]) -> tuple[str, dict[str, float]]:
     if not uris:
         return "", {}
 
     q_toks = _fold_tokens(safe_query)
     q_stems = {t[:5] for t in q_toks if len(t) >= 3}
-    subjects = {t[:5] for t in q_toks if len(t) >= 3 and t not in _GENERIC_INTENT_WORDS}
-    wants_lockerless = any(any(h in t for h in _LOCKERLESS_QUERY_HINTS) for t in q_toks)
+    subjects = _routing_subjects(q_toks)
+    # Keep whole words for eligibility. The short prefixes used for ranking
+    # otherwise turn "przegląd" (review) into "przeglądarkę" (browser).
+    # Some Polish triggers declare plural endings separately, e.g. szablon(y|ow).
+    subjects |= {t.removesuffix(s) for t in subjects for s in ("y", "ow") if len(t) >= 7 and t.endswith(s)}
+    status_words = {"health", "zdrowie", "status", "stan", "ping"}
+    product_status = (
+        "cotutorial" in q_toks
+        and set(q_toks) <= _GENERIC_INTENT_WORDS | status_words | {"cotutorial"}
+        and bool(status_words.intersection(q_toks))
+    )
+    wants_lockerless = any(t.startswith(h) for t in q_toks for h in _LOCKERLESS_QUERY_HINTS)
 
     raw_weights: list[float] = []
     for uri, line in zip(uris, catalog_lines):
         op = meta_by_uri.get(uri) or {}
-        op_toks = _fold_tokens(f"{op.get('id', '')} {uri} {line}")
-        op_stems = {t[:5] for t in op_toks if len(t) >= 3}
-        if not subjects & op_stems:
+        # Descriptions can rank a candidate, but cannot nominate one. For example,
+        # "owner" occurs in the description of a secret operation. Neither that
+        # word nor the shared service prefix identifies the requested operation.
+        nl = op.get("nl") or {}
+        triggers = [*(nl.get("pl") or []), *(nl.get("en") or [])]
+        literals = " ".join(str(t).partition("(?<")[0] for t in triggers)
+        path = uri.partition("://")[2].partition("/")[2]
+        topics = _routing_subjects(_fold_tokens(f"{op.get('id', '')} {path} {literals}"))
+        if not subjects.intersection(topics) and not (product_status and op.get("id") == "health"):
             raw_weights.append(0.0)
             continue
+        op_toks = _fold_tokens(f"{op.get('id', '')} {uri} {line}")
+        op_stems = {t[:5] for t in op_toks if len(t) >= 3}
         _idx, score = match_intent(safe_query, [line])
         weight = max(0.01, float(score))
 
@@ -171,8 +193,7 @@ def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[
         if id_toks and id_toks & set(q_toks):
             weight += 0.25
 
-        nl = op.get("nl") or {}
-        for trig in (*(nl.get("pl") or []), *(nl.get("en") or [])):
+        for trig in triggers:
             trig_s = str(trig)
             if "(?<" in trig_s or "[" in trig_s:
                 continue

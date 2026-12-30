@@ -231,10 +231,62 @@ def test_offline_decide_proposes_without_granting_execution(capsys, monkeypatch)
     result = json.loads(capsys.readouterr().out)
     assert result["decision_source"] == "local-deterministic"
     assert result["decision"]["status"] == "proposed"
-    assert result["selected_uri"] and result["selected_uri"] == result["decision"]["selected_uri"]
+    assert result["selected_uri"] == result["decision"]["selected_uri"] == "proc://cotutorial/health/query"
     assert result["execution_allowed"] is result["decision"]["execution_allowed"] is False
     assert result["blocked_by_constraint"] is None
     assert rc == 2
+
+
+@pytest.mark.parametrize("query", [
+    "Pokaż dane o skuteczności Twin Owner.",
+    "Show performance data for Twin Owner",
+    "List project owners",
+    "Show the field names",
+    "Display the latest build origin",
+    "Przegląd zgód dla oceny Atlasu",
+    "Review approval for Atlas G18",
+    "Sprawdź F3 i zgodność wersji polecenia cotutorial z instalacją usług.",
+    "Sprawdź obciążenie i dostępne zasoby hosta przed testami CoTutorial.",
+    "Sprawdź zgodność lokalnej paczki CoTutorial z manifestem DockURI.",
+])
+@pytest.mark.parametrize("mode", ["suggest", "confirm", "auto"])
+def test_offline_route_requires_an_operation_subject(query, mode, monkeypatch):
+    monkeypatch.delenv("COTUTORIAL_REPO_REGISTRY", raising=False)
+    with patch("urllib.request.urlopen") as request:
+        result = decide_action_uri(query, autonomy_mode=mode, use_remote=False)
+    request.assert_not_called()
+    assert result["decision"]["status"] == "clarify"
+    assert result["blocked_by_constraint"] == "no_match"
+    assert result["selected_uri"] == ""
+    assert "selected_uri" not in result["decision"]
+    assert result["probabilities"]["action_uri"] == {}
+    assert result["execution_allowed"] is result["decision"]["execution_allowed"] is False
+
+
+def test_candidate_restriction_does_not_make_an_incidental_word_a_match(monkeypatch):
+    monkeypatch.delenv("COTUTORIAL_REPO_REGISTRY", raising=False)
+    result = decide_action_uri(
+        "Show Twin Owner outcomes", candidates=["proc://lockerless/secrets/reveal"], use_remote=False,
+    )
+    assert result["decision"]["status"] == "clarify"
+    assert result["selected_uri"] == ""
+    assert result["execution_allowed"] is result["decision"]["execution_allowed"] is False
+
+
+@pytest.mark.parametrize(("query", "uri"), [
+    ("Show CoTutorial status", "proc://cotutorial/health/query"),
+    ("list templates", "proc://cotutorial/templates/list"),
+    ("pokaż szablony CoTutorial", "proc://cotutorial/templates/list"),
+    ("sklonuj przeglądarkę", "proc://cotutorial/twinerd/clone-plan/v1"),
+    ("list lockerless approvals", "proc://lockerless/approvals/list"),
+    ("list secrets", "proc://lockerless/secrets/list"),
+    ("wydaj lease openrouter", "proc://lockerless/leases/issue"),
+])
+def test_named_operation_still_has_a_preview(query, uri, monkeypatch):
+    monkeypatch.delenv("COTUTORIAL_REPO_REGISTRY", raising=False)
+    result = decide_action_uri(query, use_remote=False)
+    assert result["selected_uri"] == uri
+    assert result["execution_allowed"] is result["decision"]["execution_allowed"] is False
 
 
 def test_cli_decide_and_enriched_ask(capsys) -> None:
