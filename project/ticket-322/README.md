@@ -14,6 +14,11 @@ probes, grants and independent acceptance. No install, publication or deployment
 The source is the supplied Markdown/OQL handoff and its MD01–MD12 matrix.
 The implementation session is bounded to 120 minutes with 30 minute checkpoints.
 
+The local continuation covers nested raw documentation examples and the
+shared final review text. A pending plan must not claim completed work or
+mention equipment unrelated to a read-only review. Preserve the plan hash,
+probe selection, grants and human review.
+
 ## Acceptance criteria
 
 - [x] AC-01: Select one explicit top-level OQL fence, keep its bytes, order and line range, and reject incomplete or ambiguous input.
@@ -22,14 +27,18 @@ The implementation session is bounded to 120 minutes with 30 minute checkpoints.
 
 ## Local checks
 
-The initial full suite passed 1470 tests and 138 subtests. After adding
-the dated filename comparison and materializing the original input bytes
-from test fixtures, 114 focused tests and 77 tests with OQLOS passed.
-The Rust kernel passed 9 tests. The handoff fixture
-was compiled and compared without verifying its probes. In a separate
-user-requested check of the dated Scope document, read-only verification
-found the historical index marker and stopped at the first missing probe.
-No execution grant, independent acceptance or publication was issued.
+The revised source passed 1488 tests and 138 subtests. The 98 focused
+tests passed with the fallback parser and again with OQLOS. All 9 Rust
+kernel tests passed. Before the fixes, the first set of regression cases
+exposed 10 failures and the adjacent HTML example cases exposed 4 more.
+
+The handoff fixture and dated Scope document each matched the corresponding
+standalone OQL preview and plan. Only the title and description of the final
+human step changed in the previous Scope tutorial. Both Atlas START files
+reported missing OQL with exit 2. The handoff fixture was only compiled
+and planned. The separate read-only Scope check found the historical index
+marker and stopped at the first missing probe. No execution grant, independent
+acceptance or publication was issued.
 
 ## Tracking boundary
 

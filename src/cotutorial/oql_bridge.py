@@ -769,25 +769,31 @@ def _build_final_safety_step(
     connect_url: Optional[str],
     is_pl: bool,
 ) -> TutorialStep:
-    safe_end = _has_safe_pump_off(runnable)
-    tail_pl = (
-        "Widoczne wyłączenie pompy na końcu scenariusza."
-        if safe_end
-        else "Uwaga: zweryfikuj ręcznie wyłączenie pompy i zamknięcie zaworów po teście."
-    )
-    tail_en = (
-        "Pump switch-off observed at end of scenario."
-        if safe_end
-        else "Warning: verify pump off and valve closure manually."
-    )
-    desc = _pick_lang(
-        is_pl,
-        f"Zakończono {len(runnable)} bloków OQL v{version}. {tail_pl}",
-        f"Completed {len(runnable)} OQL v{version} blocks. {tail_en}",
-    )
+    commands = {c["cmd"] for block in runnable for c in block.get("cmds") or ()}
+    if commands <= {"NAME", "PROBE", "EXPECT"}:
+        title = _pick_lang(is_pl, "Przegląd wyników sond", "Review probe results")
+        desc = _pick_lang(
+            is_pl,
+            "Sprawdź wyniki sond i odnotuj brakujące dowody przed potwierdzeniem raportu.",
+            "Check the probe results and record missing evidence before confirming the report.",
+        )
+    else:
+        title = _pick_lang(is_pl, "Potwierdzenie stanu bezpiecznego i raportu", "Confirm safe end-state and protocol report")
+        if _has_safe_pump_off(runnable):
+            desc = _pick_lang(
+                is_pl,
+                f"Plan OQL v{version} zawiera polecenie wyłączenia pompy. Sprawdź jej stan po teście.",
+                f"Pump switch-off observed in the OQL v{version} plan. Check the pump state after the test.",
+            )
+        else:
+            desc = _pick_lang(
+                is_pl,
+                "Uwaga: zweryfikuj ręcznie wyłączenie pompy i zamknięcie zaworów po teście.",
+                "Warning: verify pump off and valve closure manually.",
+            )
     return TutorialStep(
         id="step-final-safety-review",
-        title=_pick_lang(is_pl, "Potwierdzenie stanu bezpiecznego i raportu", "Confirm safe end-state and protocol report"),
+        title=title,
         actor="human",
         kind="manual",
         boundary_code="final_safety_review",

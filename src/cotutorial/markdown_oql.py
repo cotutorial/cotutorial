@@ -6,13 +6,18 @@ import hashlib
 import io
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 
 from cotutorial.oql_bridge import OQL_GRAMMAR_VERSION
 
 # Track other languages and longer example fences too. Only a column-one
 # opener with the entire info string "oql" can contribute scenario text.
 _FENCE = re.compile(r"( {0,3}(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})(.*)")
-_RAW_HTML = re.compile(r" {0,3}<(pre|code|script|style|textarea|blockquote|details|div)(?:\s|>|$)", re.IGNORECASE)
+_HTML_OPEN = re.compile(r" {0,3}<(?:[a-zA-Z][a-zA-Z0-9.-]*(?=[ \t>]|/>|$)|!--|!\[CDATA\[|![A-Z]|\?)")
+_VOID_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+}
 
 
 @dataclass(frozen=True)
@@ -36,11 +41,44 @@ class MarkdownOqlBlock:
         }
 
 
-def _html_terminator(line: str) -> str:
-    if re.match(r" {0,3}<!--", line):
-        return "-->"
-    tag = _RAW_HTML.match(line)
-    return f"</{tag[1].lower()}>" if tag else ""
+class _HtmlExample(HTMLParser):
+    """Track the outer element without treating text in comments as closing tags."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.tag = ""
+        self.depth = 0
+        self.terminator = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _VOID_TAGS:
+            return
+        if not self.depth:
+            self.tag = tag
+        if tag == self.tag:
+            self.depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self.tag and self.depth:
+            self.depth -= 1
+
+    def consume_line(self, line: str) -> bool:
+        # HTMLParser buffers an incomplete tag or comment across lines.
+        if not (self.terminator or self.depth or self.rawdata):
+            if not _HTML_OPEN.match(line):
+                return False
+            # Keep long raw examples out of the parser's incremental buffer.
+            for start, end in (("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")):
+                if line.lstrip(" ").startswith(start):
+                    self.terminator = end
+                    break
+        if self.terminator:
+            _, closed, line = line.partition(self.terminator)
+            if not closed:
+                return True
+            self.terminator = ""
+        self.feed(line + "\n")
+        return True
 
 
 def extract_oql_blocks(markdown: str) -> list[MarkdownOqlBlock]:
@@ -50,17 +88,13 @@ def extract_oql_blocks(markdown: str) -> list[MarkdownOqlBlock]:
     fence = ""
     opened = 0
     body: list[str] | None = None
-    html_end = ""
+    html = _HtmlExample()
     # newline="" preserves CR, LF and CRLF, including the last body newline.
     lines = io.StringIO(markdown.removeprefix("\ufeff"), newline="")
     for number, line in enumerate(lines, 1):
         content = line.rstrip("\r\n")
-        if not fence:
-            html_end = html_end or _html_terminator(content)
-            if html_end:
-                if html_end in content.lower():
-                    html_end = ""
-                continue
+        if not fence and html.consume_line(content):
+            continue
 
         match = _FENCE.fullmatch(content)
         if fence:

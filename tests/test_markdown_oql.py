@@ -86,6 +86,19 @@ def test_atlas_preview_json_and_plan_match_standalone_oql(tmp_path, capsys, atla
     assert _invoke(capsys, "plan", imported) == _invoke(capsys, "plan", plain)
 
 
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_preview_describes_a_pending_review_in_both_formats(atlas, capsys, lang):
+    preview = _compile(capsys, atlas, "--lang", lang)
+    assert preview == _invoke(capsys, "from-oql", ATLAS_OQL, "--no-vm-probe", "--lang", lang)
+    tutorial = json.loads(_compile(capsys, atlas, "--json", "--lang", lang))
+    review = tutorial["steps"][-1]
+    assert review["actor"] == "human" and review["status"] == "pending"
+    assert review["description"] in preview
+    assert ("sond" if lang == "pl" else "probe") in review["description"].lower()
+    assert all(term not in preview.lower() for term in ("pompy", "zawor", "pump", "valve", "zakończono", "completed"))
+    assert tutorial["plan_hash"] == "af1756fa339da89768659104f8331454de6114d20d0ce50eac5390fd0802b374"
+
+
 def test_renamed_document_matches_the_reference_with_an_explicit_id(tmp_path, capsys, atlas):
     # A dated report and its original .oql often have different file stems.
     report = tmp_path / "report-2026-12-30.md"
@@ -152,6 +165,53 @@ def test_only_top_level_oql_survives_examples_prose_and_other_languages():
     block = select_oql_block(document + real)
     assert block.block_id == 1 and "Selected" in block.source
     assert inspect_markdown_document(document + real)["executionGranted"] is False
+
+
+@pytest.mark.parametrize(("start", "end"), [
+    ("<section>", "</section>"),
+    ('<ARTICLE class="code">', "</ARTICLE>"),
+    ("<table><tr><td>", "</td></tr></table>"),
+    ("<div>\n<div>\n</div>", "</div>"),
+    ("<div></div><section>", "</section>"),
+    ("<!-- example --><section>", "</section>"),
+    ("<!--\n--><section>", "</section>"),
+    ("<br><details>", "</details>"),
+    ("<div><code>literal</code></div><pre>", "</pre>"),
+    ("<details>\n<!-- </details> -->", "</details>"),
+    ("<example-box\n  lang='oql'>", "</example-box>"),
+    ("<![CDATA[", "]]>"),
+    ("<?example\nx > y", "?>"),
+])
+def test_raw_html_examples_do_not_count_as_oql(start, end):
+    hidden = _fence(SAMPLE.replace("Review", "Example"))
+    prefix = f"{start}\n{hidden}{end}\n"
+    assert extract_oql_blocks(prefix) == []
+    with pytest.raises(ValueError, match="No top-level"):
+        select_oql_block(prefix)
+    selected = select_oql_block(prefix + _fence(SAMPLE))
+    assert selected.source == SAMPLE and selected.block_id == 1
+    assert selected.start_line == prefix.count("\n") + 2
+
+
+def test_inline_markup_and_empty_tags_leave_the_next_block_visible():
+    prose = "<https://example.invalid/>\n<user@example.invalid>\n<br>\n<hr />\n<x-tag/>\n"
+    assert select_oql_block(prose + _fence(SAMPLE)).source == SAMPLE
+
+
+def test_missing_probe_and_mixed_hardware_plans_keep_their_review_boundaries(capsys, tmp_path):
+    scenario = "VERSION: 6\nTASK observe:\n  NAME 'Review'\n"
+    md = tmp_path / "review.md"
+    md.write_text(_fence(scenario), encoding="utf-8")
+    read, final = json.loads(_compile(capsys, md, "--json", "--lang", "en"))["steps"]
+    assert read["probe"] == {"type": "needs_probe"}
+    assert "probe" in final["description"] and "pump" not in final["description"]
+
+    hardware = SAMPLE + "TASK change:\n  SET pump on\n"
+    md.write_text(_fence(hardware), encoding="utf-8")
+    _, write, final = json.loads(_compile(capsys, md, "--json", "--lang", "en"))["steps"]
+    assert write["kind"] == "write" and write["requires_grant"]
+    assert final["boundary_code"] == "final_safety_review" and final["actor"] == "human"
+    assert "pump off" in final["description"] and "Completed" not in final["description"]
 
 
 def test_literal_comment_marker_in_code_or_fence_info_does_not_hide_the_next_block():
