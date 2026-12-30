@@ -1,0 +1,54 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-325",
+  "summary": "Include the canonical DockURI manifest in the installed CoTutorial wheel",
+  "workstream": "integration",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-325/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "27d738c482d0159a58ccebc18651b32cbe491823",
+    "targetBranch": "main",
+    "outcome": "Ship the existing root DockURI manifest as a file owned by the CoTutorial distribution.",
+    "nonGoals": ["Changing runtime policy, version, dependencies, global installations or release state."],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Install the canonical manifest under share/cotutorial in RECORD. Exclude generated DockURI projection data from Python package discovery.",
+      "components": [{"name": "packaging", "paths": ["pyproject.toml"]}],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {"impact": "none", "states": [], "evidence": []},
+      "rollback": "Revert the packaging entry independently. A missing manifest must block runtime parity."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {"criterion": "AC-01", "commands": ["python -m build --wheel", "./project/governance-check.sh"], "evidence": "project/ticket-325/README.md"},
+      {"criterion": "AC-02", "commands": ["cotutorial runtime-parity --json", "wellman check"], "evidence": "project/ticket-325/README.md"},
+      {"criterion": "AC-03", "commands": ["python -m build --sdist", "python -m build --wheel"], "evidence": "project/ticket-325/README.md"}
+    ]
+  }
+}
