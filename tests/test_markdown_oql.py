@@ -16,8 +16,20 @@ from cotutorial.models import Tutorial
 from cotutorial.multi_dsl_contract import inspect_markdown_document
 
 FIXTURES = Path(__file__).parent / "fixtures" / "markdown_oql"
-ATLAS = FIXTURES / "Atlas-Qualification-CoTutorial.md"
+ATLAS_OQL = FIXTURES / "Atlas-Qualification-CoTutorial.oql"
 SAMPLE = "VERSION: 6\nSCENARIO: Review\nTASK review:\n  PROBE needs_probe\n"
+
+
+def _markdown_example(tmp_path, filename):
+    """Materialize the exact input bytes, including intentionally malformed examples."""
+    source = tmp_path / filename
+    source.write_bytes((FIXTURES / f"{filename}.fixture").read_bytes())
+    return source
+
+
+@pytest.fixture
+def atlas(tmp_path):
+    return _markdown_example(tmp_path, ATLAS_OQL.with_suffix(".md").name)
 
 
 def _invoke(capsys, *args, status=0):
@@ -42,16 +54,16 @@ def _forbidden(*args, **kwargs):
     pytest.fail("unexpected effect during Markdown import")
 
 
-def test_atlas_preview_json_and_plan_match_standalone_oql(tmp_path, capsys):
+def test_atlas_preview_json_and_plan_match_standalone_oql(tmp_path, capsys, atlas):
     """MD01, MD10, MD12. Compare both artifacts and the consumer's actual plan."""
-    reference = ATLAS.with_suffix(".oql")
-    block = select_oql_block(ATLAS.read_text(encoding="utf-8"))
+    reference = ATLAS_OQL
+    block = select_oql_block(atlas.read_text(encoding="utf-8"))
     assert block.source.encode("utf-8") == reference.read_bytes()
     plain = tmp_path / "plain.json"
     imported = tmp_path / "imported.json"
     preview = _invoke(capsys, "from-oql", reference, "--no-vm-probe", "--output", plain)
-    assert _compile(capsys, ATLAS, "--output", imported) == preview
-    assert _compile(capsys, ATLAS, "--json") == imported.read_text(encoding="utf-8")
+    assert _compile(capsys, atlas, "--output", imported) == preview
+    assert _compile(capsys, atlas, "--json") == imported.read_text(encoding="utf-8")
     document = json.loads(imported.read_bytes())
     assert Tutorial.from_dict(document).to_dict() == document
     evidence = document.pop("source_provenance")
@@ -74,9 +86,21 @@ def test_atlas_preview_json_and_plan_match_standalone_oql(tmp_path, capsys):
     assert _invoke(capsys, "plan", imported) == _invoke(capsys, "plan", plain)
 
 
-def test_several_blocks_require_one_explicit_selection(capsys):
+def test_renamed_document_matches_the_reference_with_an_explicit_id(tmp_path, capsys, atlas):
+    # A dated report and its original .oql often have different file stems.
+    report = tmp_path / "report-2026-12-30.md"
+    report.write_bytes(b"# Review\n" + atlas.read_bytes())
+    options = ["--scenario-id", "shared-review", "--json"]
+    imported = json.loads(_compile(capsys, report, *options))
+    reference = json.loads(_invoke(capsys, "from-oql", ATLAS_OQL, "--no-vm-probe", *options))
+    assert imported.pop("source_provenance")["start_line"] == 23
+    reference.pop("urirun_gate")
+    assert imported == reference
+
+
+def test_several_blocks_require_one_explicit_selection(tmp_path, capsys):
     """MD02. Index only the OQL fences, in source order."""
-    source = FIXTURES / "multiple-blocks.md"
+    source = _markdown_example(tmp_path, "multiple-blocks.md")
     blocks = extract_oql_blocks(source.read_text(encoding="utf-8"))
     assert [(b.block_id, b.start_line, b.end_line) for b in blocks] == [(1, 4, 7), (2, 11, 14)]
     for index, name in enumerate(("first", "second"), 1):
@@ -99,7 +123,8 @@ def test_bad_selection_never_calls_compiler(filename, options, message, tmp_path
     """MD02–MD04. No default, concatenation or partial output."""
     monkeypatch.setattr(cli, "oql_to_tutorial", _forbidden)
     out = tmp_path / "tutorial.json"
-    error = _invoke(capsys, "from-oql", FIXTURES / filename, "--markdown", *options, "--output", out, status=2)
+    source = _markdown_example(tmp_path, filename)
+    error = _invoke(capsys, "from-oql", source, "--markdown", *options, "--output", out, status=2)
     assert message in error
     assert not out.exists()
 
@@ -257,7 +282,7 @@ def test_probe_does_not_shift_the_next_write_to_the_wrong_source_block(tmp_path,
     assert prompt["actor"] == final["actor"] == "human"
 
 
-def test_optional_core_dialect_diagnostics_and_real_errors(monkeypatch, capsys):
+def test_optional_core_dialect_diagnostics_and_real_errors(monkeypatch, capsys, atlas):
     """Keep the established bridge extensions without hiding other parser errors."""
     doc = SimpleNamespace(oql_version=6, declared_version=6, errors=[
         "Linia 4: w VERSION: 6 użyj 'TASK:' i nazwy przez 'NAME ...'",
@@ -265,20 +290,20 @@ def test_optional_core_dialect_diagnostics_and_real_errors(monkeypatch, capsys):
     ])
     parser = SimpleNamespace(parse_oql=lambda *_: doc)
     monkeypatch.setitem(sys.modules, "oqlos.core.oql_parser", parser)
-    assert json.loads(_compile(capsys, ATLAS, "--json"))["steps"][1]["probe"]["type"] == "needs_probe"
+    assert json.loads(_compile(capsys, atlas, "--json"))["steps"][1]["probe"]["type"] == "needs_probe"
     doc.errors.append("Linia 6: invalid argument")
-    assert "invalid syntax" in _invoke(capsys, "from-oql", "--markdown", ATLAS, status=2)
+    assert "invalid syntax" in _invoke(capsys, "from-oql", "--markdown", atlas, status=2)
     doc.errors.clear()
     doc.oql_version = 5
-    assert "incompatible version" in _invoke(capsys, "from-oql", "--markdown", ATLAS, status=2)
+    assert "incompatible version" in _invoke(capsys, "from-oql", "--markdown", atlas, status=2)
 
     def broken_parser(*args):
         raise ValueError("invalid input")
 
     parser.parse_oql = broken_parser
-    assert "parser failed" in _invoke(capsys, "from-oql", "--markdown", ATLAS, status=2)
+    assert "parser failed" in _invoke(capsys, "from-oql", "--markdown", atlas, status=2)
     # Existing direct OQL callers still have the fallback.
-    assert "Atlas qualification" in _invoke(capsys, "from-oql", ATLAS.with_suffix(".oql"))
+    assert "Atlas qualification" in _invoke(capsys, "from-oql", ATLAS_OQL)
 
 
 def test_measurement_preview_retains_quantity_and_unit(tmp_path, capsys):
@@ -300,12 +325,12 @@ TEST_STEP:
     assert " s s " not in preview
 
 
-def test_explicit_import_only_and_existing_json_error(tmp_path, capsys):
+def test_explicit_import_only_and_existing_json_error(tmp_path, capsys, atlas):
     """MD10. Markdown never becomes a direct plan or verify input."""
-    assert "requires from-oql --markdown" in _invoke(capsys, "from-oql", ATLAS, status=2)
-    assert "requires --markdown" in _invoke(capsys, "from-oql", ATLAS.with_suffix(".oql"), "--block", 1, status=2)
+    assert "requires from-oql --markdown" in _invoke(capsys, "from-oql", atlas, status=2)
+    assert "requires --markdown" in _invoke(capsys, "from-oql", ATLAS_OQL, "--block", 1, status=2)
     for command in ("plan", "verify"):
-        assert "requires the JSON form" in _invoke(capsys, command, ATLAS, status=2)
+        assert "requires the JSON form" in _invoke(capsys, command, atlas, status=2)
     source = tmp_path / "original.md"
     source.write_text(_fence(SAMPLE), encoding="utf-8")
     assert "overwrite" in _invoke(capsys, "from-oql", source, "--markdown", "--output", source, status=2)

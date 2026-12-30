@@ -22,8 +22,10 @@ The implementation session is bounded to 120 minutes with 30 minute checkpoints.
 
 ## Local checks
 
-The full suite passed 1470 tests and 138 subtests. The optional OQLOS run
-passed 76 tests and the Rust kernel passed 9 tests. The handoff fixture
+The initial full suite passed 1470 tests and 138 subtests. After adding
+the dated filename comparison and materializing the original input bytes
+from test fixtures, 114 focused tests and 77 tests with OQLOS passed.
+The Rust kernel passed 9 tests. The handoff fixture
 was compiled and compared without verifying its probes. In a separate
 user-requested check of the dated Scope document, read-only verification
 found the historical index marker and stopped at the first missing probe.
