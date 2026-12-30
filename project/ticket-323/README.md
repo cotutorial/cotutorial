@@ -13,26 +13,35 @@ report for ticket-322. Keep the existing release work untouched. No deployment,
 installation, publication, acceptance decision or Atlas operations.
 Time budget is 120 minutes, with checkpoints every 30 minutes.
 
-The report is part of the existing indexed developer guide. Preparation
-of a new standalone analysis stopped on seven findings in older Atlas
-documents. The index is also reserved by the observed branch delta for
-ticket-224. The read-only audit of the explicitly selected developer guide
-reports its existing metadata issue in both the base and candidate.
-No index, adoption policy or historical report is changed here.
+On 2026-12-30 the owner extended SESSION_EXECUTION_AUTHORIZATION to the
+eight documentation findings. Move this ticket's Markdown section to an
+indexed document, keep the old development URL and headings as a link map,
+move all development instructions to the information guide, add the missing
+Atlas links and fix the section markers in the r6.38 report. Preserve all
+historical results and decisions. The separate authorized archive of the
+merged ticket-224 ref cleared the index conflict.
 
 ## Acceptance criteria
 
 - [x] AC-01: Explain explicit selection, output, preview, plan and the separate verification boundary using a self-contained example.
 - [x] AC-02: Report the implementation revision, MD01–MD12 results, limits and a separate documentation check.
+- [x] AC-03: Verify the indexed guide and previously affected documents against the live documentation standard.
 
 ## Local checks
 
-The CLI at `c03d2aec1681fda89502fc09382caf6dd871fb59` compiled the guide
-directly. The printed and saved tutorial matched. The plan contained two
-steps. Verification of this synthetic example stopped at `needs_probe`
-with exit code 1. The separate documentation format audit returned the
-same eight findings for an explicit check of the guide on both revisions.
-Formal acceptance remains pending.
+The CLI at `608d6e4d892027b79e0ad4ccd06403dc952e7925` compiled
+`docs/ANALYSIS/MARKDOWN_OQL.md` directly. The four documented commands
+produced a preview, identical printed and saved JSON, and a two-step plan.
+Verification of this synthetic example stopped at `needs_probe` with exit
+code 1. The built-in template also generated a matching JSON plan offline.
+All 31 file-target and dependency tests passed.
+
+The initial audit identified eight findings. The revised documentation
+passed the duplicate check and both prepared delivery plans with 14
+documents checked, zero findings and zero warnings. All 29 local links
+resolved and seven previous headings remain available. Historical r6.38
+results match after removing formatting markers. These checks do not grant
+formal acceptance or publication authority.
 
 ## Tracking boundary
 
