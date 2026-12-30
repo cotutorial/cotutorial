@@ -1,0 +1,28 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-329",
+  "summary": "Resolve launcher and example paths for the current home directory",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-329/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/data/builtin-templates.json",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "src/cotutorial/queue_dispatchers.py",
+    "tests/test_package_paths.py",
+    "tests/test_queue_dispatchers.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

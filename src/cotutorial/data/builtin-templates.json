@@ -361,7 +361,7 @@
           "depends_on": ["step-4-human-visual-mask-prompt"],
           "description": "Observes the VM connect-scenario UI and oqlctl run for zero OQL parser errors across CALIBRATE_PRESSURE 'PI1', PRESSURE -10.0/-10.25 mbar, IF_DELTA_IN < 1.0 mbar in 10 s, and safe pump shutoff.",
           "bang_commands": [
-            "cotutorial from-oql /home/tom/github/oqlos/oql-scenario/dragerfps7000-pelnytestmaski.oql --connect-url \"http://localhost:8100/connect-scenario?font=default&theme=dark&role=system&lang=en&size=100&hw=auto&view=edit&scenario=dragerfps7000-pelnytestmaski&test=dragerfps7000-pelnytestmaski.oql\" --twinerd-demo --dry-run"
+            "cotutorial from-oql \"$HOME/github/oqlos/oql-scenario/dragerfps7000-pelnytestmaski.oql\" --connect-url \"http://localhost:8100/connect-scenario?font=default&theme=dark&role=system&lang=en&size=100&hw=auto&view=edit&scenario=dragerfps7000-pelnytestmaski&test=dragerfps7000-pelnytestmaski.oql\" --twinerd-demo --dry-run"
           ]
         }
       ]
