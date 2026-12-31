@@ -93,6 +93,8 @@ def _probe_evidence(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     evidence = {"exit": source.get("exit"), "stdoutSha256": source["stdoutSha256"]}
     if source.get("stderrSha256"):
         evidence["stderrSha256"] = source["stderrSha256"]
+    if source.get("artifacts"):
+        evidence["artifacts"] = [{key: item.get(key) for key in ("path", "bytes", "sha256")} for item in source["artifacts"]]
     return evidence
 
 
@@ -157,31 +159,62 @@ def build_run_receipt(tutorial: Any, run: Any, *, actor: Optional[str] = None) -
     return receipt
 
 
+def _step_evidence(steps: Any, step_id: str) -> Dict[str, Any]:
+    """Return the evidence of one step, or an empty mapping when the id is absent or repeated."""
+    entries = [e for e in steps if isinstance(e, dict) and e.get("id") == step_id] if isinstance(steps, list) else []
+    # A repeated id would let the caller's file match whichever entry suits it.
+    evidence = entries[0].get("probeEvidence") if len(entries) == 1 else None
+    return evidence if isinstance(evidence, dict) else {}
+
+
+def _file_matches(path: str | Path, bound: str, label: str, errors: List[str]) -> bool:
+    """Compare one file with a bound digest and explain a difference."""
+    try:
+        actual = hashlib.sha256(Path(path).expanduser().read_bytes()).hexdigest()
+    except OSError as exc:
+        errors.append(f"unreadable {label}: {type(exc).__name__}")
+        return False
+    if actual != bound:
+        errors.append(f"{label} does not match the digest bound in the receipt")
+    return actual == bound
+
+
 def _check_step_outputs(steps: Any, step_outputs: Mapping[str, str | Path], errors: List[str]) -> Dict[str, bool]:
     """Compare saved probe outputs with the digests bound in the receipt, failing closed."""
     matches: Dict[str, bool] = {}
     for step_id, output in step_outputs.items():
-        matches[step_id] = False
-        entries = [e for e in steps if isinstance(e, dict) and e.get("id") == step_id] if isinstance(steps, list) else []
-        # A repeated id would let the caller's file match whichever entry suits it.
-        evidence = entries[0].get("probeEvidence") if len(entries) == 1 else None
-        bound = evidence.get("stdoutSha256") if isinstance(evidence, dict) else None
+        bound = _step_evidence(steps, step_id).get("stdoutSha256")
         if not bound:
             errors.append(f"step {step_id} has no bound output digest")
-            continue
-        try:
-            actual = hashlib.sha256(Path(output).expanduser().read_bytes()).hexdigest()
-        except OSError as exc:
-            errors.append(f"unreadable output for step {step_id}: {type(exc).__name__}")
-            continue
-        matches[step_id] = actual == bound
-        if not matches[step_id]:
-            errors.append(f"output for step {step_id} does not match the digest bound in the receipt")
+        matches[step_id] = bool(bound) and _file_matches(output, bound, f"output for step {step_id}", errors)
+    return matches
+
+
+def _check_step_artifacts(
+    steps: Any, step_artifacts: Mapping[str, Mapping[str, str | Path]], errors: List[str]
+) -> Dict[str, Dict[str, bool]]:
+    """Compare files with the artifact digests bound under their declared paths, failing closed."""
+    matches: Dict[str, Dict[str, bool]] = {}
+    for step_id, files in step_artifacts.items():
+        declared = _step_evidence(steps, step_id).get("artifacts")
+        rows = [row for row in declared if isinstance(row, dict)] if isinstance(declared, list) else []
+        matches[step_id] = {}
+        for name, path in files.items():
+            digests = [row.get("sha256") for row in rows if row.get("path") == name]
+            bound = digests[0] if len(digests) == 1 else None
+            if not bound:
+                errors.append(f"step {step_id} has no bound digest for artifact {name}")
+            matches[step_id][name] = bool(bound) and _file_matches(
+                path, bound, f"artifact {name} for step {step_id}", errors
+            )
     return matches
 
 
 def verify_run_receipt(
-    path: str | Path, *, step_outputs: Optional[Mapping[str, str | Path]] = None
+    path: str | Path,
+    *,
+    step_outputs: Optional[Mapping[str, str | Path]] = None,
+    step_artifacts: Optional[Mapping[str, Mapping[str, str | Path]]] = None,
 ) -> Dict[str, Any]:
     """Re-derive a receipt's own digest and structure without trusting the emitter.
 
@@ -194,6 +227,8 @@ def verify_run_receipt(
     ``step_outputs`` maps a step id to a file holding that probe's full stdout. Each file must
     match the digest the receipt binds; a step without one, including every step of a receipt
     written before ``probeEvidence`` existed, is an error rather than a silent pass.
+    ``step_artifacts`` does the same for files a probe declared under ``artifacts``, mapping a
+    step id to ``{declared path: file to check}``.
     """
     target = Path(path).expanduser()
     report: Dict[str, Any] = {
@@ -248,6 +283,8 @@ def verify_run_receipt(
                 errors.append(f"step {index} missing {', '.join(missing)}")
     if step_outputs:
         report["stepOutputs"] = _check_step_outputs(steps, step_outputs, errors)
+    if step_artifacts:
+        report["stepArtifacts"] = _check_step_artifacts(steps, step_artifacts, errors)
     signature = doc.get("signature")
     if signature is not None:
         sig_report = report["signature"]
