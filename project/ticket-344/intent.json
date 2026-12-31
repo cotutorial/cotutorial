@@ -1,0 +1,88 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-344",
+  "summary": "Get a real blocker analysis from the model service and never return invented commands",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-344/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/oqllm_bridge.py",
+    "tests/test_oqllm_blocker_analysis.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "512e38ea065238c11c362de748f132749470bf6c",
+    "targetBranch": "main",
+    "outcome": "A failed step gets a real analysis from the model service and no invented command.",
+    "nonGoals": [
+      "No change of tutorial generation or of the decision route.",
+      "No execution of commands from an analysis."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "The model explains and never adds an effect; the step stays the only source of commands.",
+      "components": [
+        {
+          "name": "oqllm-bridge",
+          "paths": [
+            "src/cotutorial/oqllm_bridge.py",
+            "tests/test_oqllm_blocker_analysis.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_oqllm_blocker_analysis.py tests/test_twinerd_tab_executor.py tests/test_oqllm_route_gate.py"
+        ],
+        "evidence": "Without configuration the analysis asks a text model with a bounded answer; a configured model is kept."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_oqllm_blocker_analysis.py tests/test_twinerd_tab_executor.py tests/test_oqllm_route_gate.py"
+        ],
+        "evidence": "Only commands and links that the step declares are returned, and a human boundary stays with the human."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_oqllm_blocker_analysis.py tests/test_twinerd_tab_executor.py tests/test_oqllm_route_gate.py"
+        ],
+        "evidence": "A fallback names its reason without private text."
+      }
+    ]
+  }
+}

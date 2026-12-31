@@ -20,6 +20,11 @@ from cotutorial.models import KvmDemoAction, Tutorial, TutorialStep
 DEFAULT_OQLLM_API = "https://api.oqllm.com"
 DEFAULT_LOCAL_OQLLM = "http://127.0.0.1:11437"
 TEMPLATE_MATCH_THRESHOLD = 0.5
+# The default chat model is an operation router: it answers with a route, never
+# with prose. An analysis needs a text model and a bounded answer.
+DEFAULT_ANALYSIS_MODEL = "subllm/auto"
+ANALYSIS_MAX_TOKENS = 1500
+ANALYSIS_TIMEOUT_S = 90.0
 
 
 def _json_from_text(text: str) -> Any:
@@ -130,6 +135,7 @@ def _chat_completion_json(
     timeout: float = 300.0,
     receipt_sink: Optional[List[str]] = None,
     max_resumes: int = 6,
+    token_limit: Optional[int] = None,
 ) -> Dict[str, Any]:
     url = f"{(base_url or resolve_oqllm_base()).rstrip('/')}/v1/chat/completions"
     credential = auth_key if auth_key is not None else (api_key if api_key is not None else resolve_oqllm_token())
@@ -144,6 +150,8 @@ def _chat_completion_json(
         max_tokens = max(1, min(262144, int(os.environ.get("OQLLM_MAX_TOKENS", "262144"))))
     except ValueError:
         max_tokens = 2048
+    if token_limit is not None:
+        max_tokens = min(max_tokens, max(1, token_limit))
     payload: Dict[str, Any] = {
         "model": model or os.environ.get("OQLLM_MODEL") or "oqlos/system-one-router",
         "response_format": resp_fmt,
@@ -489,27 +497,57 @@ def analyze_blocker(
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Analyze a failed probe or human boundary via OQLLM with deterministic fallback."""
+    """Analyze a failed probe or human boundary via OQLLM with deterministic fallback.
+
+    The model explains; it never adds an effect. Only links and commands that the
+    step itself declares are returned, and a human boundary stays with the human.
+    A fallback names its reason, so a broken model route is visible.
+    """
     safe_obs = redact_secrets(json.dumps(probe_output, ensure_ascii=False))
     step = next((s for s in tutorial.steps if s.id == step_id), None)
+    needs_human = bool((step and step.actor == "human") or probe_output.get("needs_human"))
+    fallback_reason = "no_model_credential"
     if api_key or resolve_oqllm_token() or base_url:
         try:
             sys_prompt = (
                 "Analyze an operational blocker. Return JSON with keys: "
-                f"root_cause, next_actor ('human'|'machine'), action_summary, bang_links, bang_commands. Language: {lang}."
+                "root_cause, next_actor ('human'|'machine'), action_summary. "
+                "Use only the observation and the step purpose. Do not propose commands, "
+                f"approvals or a manual merge. Language: {lang}."
             )
-            user_prompt = f"Tutorial: {tutorial.id}\nStep: {step_id}\nObservation: {safe_obs}"
-            res = _chat_completion_json(sys_prompt, user_prompt, base_url=base_url, api_key=api_key)
+            user_prompt = (
+                f"Tutorial: {tutorial.id}\nStep: {step_id}\n"
+                f"Purpose: {redact_secrets(step.description) if step else ''}\nObservation: {safe_obs}"
+            )
+            res = _chat_completion_json(
+                sys_prompt, user_prompt, base_url=base_url, api_key=api_key,
+                model=(os.environ.get("OQLLM_ANALYSIS_MODEL") or os.environ.get("OQLLM_MODEL")
+                       or DEFAULT_ANALYSIS_MODEL),
+                timeout=ANALYSIS_TIMEOUT_S, max_resumes=1, token_limit=ANALYSIS_MAX_TOKENS,
+            )
             if isinstance(res, dict) and str(res.get("root_cause") or "").strip():
-                res["source"] = "oqllm"
-                return res
-        except Exception:
-            pass
+                actor = res.get("next_actor")
+                return {
+                    "source": "oqllm",
+                    "step_id": step_id,
+                    "next_actor": "human" if needs_human or actor not in ("human", "machine") else actor,
+                    "root_cause": str(res["root_cause"]).strip(),
+                    "action_summary": str(res.get("action_summary") or "").strip(),
+                    "bang_links": step.bang_links if step else [],
+                    "bang_commands": step.bang_commands if step else [],
+                }
+            fallback_reason = "model_returned_no_root_cause"
+        except OqllmGenerationError as exc:
+            code = exc.details.get("error") or exc.details.get("http")
+            fallback_reason = f"model_request_failed:{code}" if code else "model_request_failed"
+        except Exception as exc:
+            fallback_reason = f"model_request_failed:{type(exc).__name__}"
 
     return {
         "source": "deterministic-fallback",
+        "fallback_reason": fallback_reason,
         "step_id": step_id,
-        "next_actor": "human" if (step and step.actor == "human") or probe_output.get("needs_human") else "machine",
+        "next_actor": "human" if needs_human else "machine",
         "root_cause": probe_output.get("message") or "Step requires prerequisite state or owner authorization.",
         "action_summary": step.description if step else "Review observation and execute ! commands.",
         "bang_links": step.bang_links if step else [],
