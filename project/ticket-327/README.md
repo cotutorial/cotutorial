@@ -17,6 +17,10 @@ JSONL using the stored task, queue, attempt and explicit ticket fields.
 Keep the producer records and historical samples intact. The observation
 grants no execution, publication, acceptance or production authority.
 
+On 2026-12-31 the owner approved taking over this ticket and publishing it
+through a pull request for the independent Validator. This replaces the earlier
+local-only limit. Installation and execution remain outside the ticket.
+
 ## Acceptance criteria
 
 - [x] AC-01: Correlate completed and paused tasks using original queue and log identifiers.
