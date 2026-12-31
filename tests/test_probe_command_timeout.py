@@ -6,6 +6,9 @@ from __future__ import annotations
 import subprocess
 from typing import Any
 
+import pytest
+
+from cotutorial import uribus_runtime
 from cotutorial.models import Tutorial, TutorialStep
 from cotutorial.runner import _probe_shell, execute_read_probe, run_tutorial
 
@@ -154,3 +157,45 @@ def test_run_tutorial_default_timeout_keeps_narrow_probe_signature(monkeypatch) 
     )
     assert run.overall_status == "completed"
     assert calls == [True]
+
+
+@pytest.mark.parametrize("dry_run", (True, False))
+@pytest.mark.parametrize(("options", "expected"), (({}, {}), ({"command_timeout": 120}, {"command_timeout": 120})))
+def test_uribus_default_timeout_keeps_narrow_probe_signature(
+    monkeypatch, tmp_path, options, expected, dry_run
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def _observe(probe, *, allow_shell, **extra):
+        calls.append(extra)
+        return {"status": "passed", "probe": probe["type"], "message": "ok"}
+
+    tut = Tutorial(
+        id="probe-timeout-uribus",
+        title="Narrow probe signature on UriBus",
+        summary="The default command_timeout is not passed to the probe.",
+        steps=[
+            TutorialStep(
+                id="read-step",
+                title="Read probe step",
+                kind="read",
+                actor="machine",
+                description="Observe the probe arguments.",
+                probe={"type": "shell", "command": "echo ok"},
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        uribus_runtime, "evaluate_urirun_acceptance", lambda _tut: {"accepted": True, "violations": []}
+    )
+    monkeypatch.setattr(uribus_runtime, "save_run", lambda *a, **k: None)
+    monkeypatch.setattr(uribus_runtime, "execute_read_probe", _observe)
+    uribus_runtime.execute_tutorial_uribus(
+        tut,
+        uribus_path=tmp_path / "events.jsonl",
+        urtlog_state_dir=tmp_path / "urtlog",
+        allow_shell_probes=True,
+        dry_run=dry_run,
+        **options,
+    )
+    assert calls == [expected]

@@ -22,6 +22,10 @@ false positives in the offline matcher within the existing file scope.
 Preserve the ranking of supported requests, policy gates and offline mode.
 The owner's separate Bash selection applies only to interactive sessions.
 
+On 2026-12-31 the owner approved taking over this ticket and publishing it
+through a pull request for the independent Validator. This replaces the earlier
+local-only limit. Installation and execution remain outside the ticket.
+
 ## Acceptance criteria
 
 - [x] AC-01: A routing proposal and its nested recommendation both deny execution.

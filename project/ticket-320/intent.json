@@ -1,0 +1,88 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-320",
+  "summary": "Prepare CoTutorial 0.13.0 release metadata",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-320/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "dockuri.json",
+    "docs/HELP.md",
+    "docs/OPERATIONS.md",
+    "pyproject.toml",
+    "uriprocess.json",
+    "docs/HELP.json",
+    "src/registry/generated/dockuri.projection.json",
+    "src/registry/generated/dockuri.projection.json.meta.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e206e76a1a3c0ac904f99b8da0cfbd3cb8ed00a5",
+    "targetBranch": "main",
+    "outcome": "cotutorial 0.13.0 is proposed with one version in every source, a recorded source commit, dependencies and qualification.",
+    "nonGoals": [
+      "Publishing, tagging or installing the release.",
+      "Changing behavior or dependencies."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 8,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Change only release metadata.",
+      "components": [
+        {
+          "name": "release-metadata",
+          "paths": [
+            "VERSION",
+            "pyproject.toml",
+            "dockuri.json",
+            "uriprocess.json",
+            "docs/HELP.md",
+            "docs/HELP.json",
+            "src/registry/generated/dockuri.projection.json",
+            "src/registry/generated/dockuri.projection.json.meta.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit. Nothing is published."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh",
+          "pytest -q"
+        ],
+        "evidence": "project/ticket-320/README.md"
+      }
+    ]
+  }
+}
