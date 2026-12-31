@@ -36,6 +36,7 @@ from cotutorial.auth import (
 )
 from cotutorial.models import Tutorial, TutorialRun, TutorialStep
 from cotutorial.action_routing import display_commands
+from cotutorial.markdown_scenario import is_supported_markdown_scenario, parse_markdown_scenario
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
@@ -730,6 +731,12 @@ def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm
     resolved = _resolve_target_from_url(target)
     if resolved and not resolved.startswith(("http://", "https://")):
         local_path = Path(resolved).expanduser()
+        if is_supported_markdown_scenario(local_path):
+            # Also when the file is missing: a document name never reaches the registry or a model.
+            raise TutorialNotFoundError(
+                f"'{local_path}' is a Markdown scenario. It can only be read and checked, with "
+                "`cotutorial plan`; running it is not supported."
+            )
         if local_path.is_file():
             try:
                 raw_doc = json.loads(local_path.read_text(encoding="utf-8"))
@@ -758,8 +765,20 @@ def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm
 
 
 def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tutorial, List[Dict[str, Any]]]:
-    tut = _resolve_tutorial(target, template_id=template_id, use_llm=False)
+    if is_supported_markdown_scenario(target) and not target.startswith(("http://", "https://")):
+        tut = _read_markdown_plan(target)
+    else:
+        tut = _resolve_tutorial(target, template_id=template_id, use_llm=False)
     return tut, tut.validate()
+
+
+def _read_markdown_plan(target: str) -> Tutorial:
+    """The one plan block of a local Markdown scenario. Nothing in the document runs."""
+    try:
+        found = parse_markdown_scenario(Path(target).expanduser(), require_embedded_json=True)
+        return Tutorial.from_dict(found.plan or {})
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise TutorialNotFoundError(f"Markdown scenario '{target}' has no valid plan: {exc}") from exc
 
 
 def verify_tutorial(

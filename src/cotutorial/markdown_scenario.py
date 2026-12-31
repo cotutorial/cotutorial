@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 SUPPORTED_SCHEMA = "cotutorial.tutorial/v1"
-FENCED_JSON_RE = re.compile(r"^`{3}json[ \t]*\n(.*?)\n^`{3}[ \t]*$", re.MULTILINE | re.DOTALL)
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 SUPPORTED_SUFFIX = ".cotutorial.md"
 SUPPORTED_FILENAMES = frozenset({"COTUTORIAL.md"})
 
@@ -65,6 +65,35 @@ def _extract_title(text: str) -> str | None:
     return None
 
 
+def _json_blocks(text: str) -> list[str]:
+    """Return fenced json blocks; a block shown inside a longer fence is only an example.
+
+    An unclosed json fence is an error: reading it as prose would silently drop the plan.
+    """
+    blocks: list[str] = []
+    fence, is_json, body = "", False, []
+    for line in text.splitlines():
+        found = FENCE_RE.fullmatch(line)
+        if not fence:
+            # A backtick in the info string means inline code, not an opening fence.
+            if found and not (found[1][0] == "`" and "`" in found[2]):
+                fence, body = found[1], []
+                is_json = found[2].split()[:1] != [] and found[2].split()[0].lower() == "json"
+        elif found and found[1][0] == fence[0] and len(found[1]) >= len(fence) and not found[2].strip():
+            if is_json:
+                blocks.append("\n".join(body))
+            fence = ""
+        else:
+            body.append(line)
+    if fence and is_json:
+        raise MarkdownScenarioError("Fenced json plan block is not closed")
+    return blocks
+
+
+def _reject_constant(name: str) -> None:
+    raise MarkdownScenarioError(f"Unsupported JSON number: {name}")
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in pairs:
@@ -92,9 +121,12 @@ def parse_markdown_scenario(
     if len(raw) > max_bytes:
         raise MarkdownScenarioError("Scenario file exceeds size limit")
 
-    text = raw.decode("utf-8")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MarkdownScenarioError("Scenario file is not UTF-8 text") from exc
     title = _extract_title(text)
-    blocks = FENCED_JSON_RE.findall(text)
+    blocks = _json_blocks(text)
 
     if len(blocks) > 1:
         raise MarkdownScenarioError("Expected at most one fenced json plan block")
@@ -111,8 +143,8 @@ def parse_markdown_scenario(
         )
 
     try:
-        plan = json.loads(blocks[0], object_pairs_hook=_reject_duplicate_keys)
-    except json.JSONDecodeError as exc:
+        plan = json.loads(blocks[0], object_pairs_hook=_reject_duplicate_keys, parse_constant=_reject_constant)
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise MarkdownScenarioError(f"Invalid embedded JSON plan: {exc}") from exc
 
     if not isinstance(plan, dict):
@@ -123,6 +155,8 @@ def parse_markdown_scenario(
         raise MarkdownScenarioError("Embedded JSON plan requires a non-empty string id")
     if not isinstance(plan.get("steps"), list) or not plan["steps"]:
         raise MarkdownScenarioError("Embedded JSON plan requires a non-empty steps list")
+    if not all(isinstance(step, dict) and isinstance(step.get("id"), str) and step["id"].strip() for step in plan["steps"]):
+        raise MarkdownScenarioError("Every step of the embedded JSON plan must be an object with a string id")
 
     return MarkdownScenarioResult(
         path=source,

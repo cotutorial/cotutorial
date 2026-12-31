@@ -18,6 +18,7 @@ from cotutorial.markdown_scenario import (  # noqa: E402
     is_supported_markdown_scenario,
     parse_markdown_scenario,
 )
+from cotutorial.runner import TutorialNotFoundError, plan_tutorial, run_tutorial, verify_tutorial  # noqa: E402
 
 
 def _valid_plan(plan_id: str = "demo-plan") -> str:
@@ -121,3 +122,77 @@ def test_rejects_symlink_scenario_file(tmp_path: Path) -> None:
     assert [p.name for p in discover_markdown_scenarios(tmp_path)] == ["target.cotutorial.md"]
     with pytest.raises(MarkdownScenarioError):
         parse_markdown_scenario(link)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "# T\r\n```json\r\nPLAN\r\n```\r\n",  # saved on Windows
+        "```JSON plan\nPLAN\n```\n",
+        "~~~json\nPLAN\n~~~\n",
+        "````markdown\n```json\n{}\n```\n````\n```json\nPLAN\n```\n",  # an example, then the plan
+    ],
+)
+def test_plan_block_is_not_lost(tmp_path: Path, document: str) -> None:
+    source = tmp_path / "a.cotutorial.md"
+    source.write_bytes(document.replace("PLAN", _valid_plan()).encode())
+    assert parse_markdown_scenario(source).kind == "embedded_json_v1"
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"# \xff\xfe",
+        b"```json\n" + _valid_plan().encode() + b"\n",  # never closed
+        b"```json\n" + b"[" * 100_000 + b"\n```\n",
+        b"```json\n" + _valid_plan().replace('"Demo"', "NaN").encode() + b"\n```\n",
+        b'```json\n{"schema": "cotutorial.tutorial/v1", "id": "a", "steps": [1]}\n```\n',
+    ],
+)
+def test_damaged_document_is_a_validation_error(tmp_path: Path, document: bytes) -> None:
+    source = tmp_path / "a.cotutorial.md"
+    source.write_bytes(document)
+    with pytest.raises(MarkdownScenarioError):
+        parse_markdown_scenario(source)
+
+
+@pytest.fixture
+def no_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a Markdown document must not reach a process, a model or the registry")
+
+    monkeypatch.setattr("subprocess.Popen", refuse)
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    monkeypatch.setattr("cotutorial.runner.generate_tutorial", refuse)
+    monkeypatch.setattr("cotutorial.portal_sync.get_user_registry_tutorial", refuse)
+
+
+def test_plan_reads_markdown_without_running_it(tmp_path: Path, no_side_effects: None) -> None:
+    marker = tmp_path / "ran"
+    plan = json.loads(_valid_plan())
+    plan["steps"][0]["probe"] = {"type": "shell", "command": f"touch {marker}"}
+    source = tmp_path / "COTUTORIAL.md"
+    source.write_text(f"```bash\ntouch {marker}\n```\n```json\n{json.dumps(plan)}\n```\n", encoding="utf-8")
+
+    tutorial, waves = plan_tutorial(str(source))
+    assert tutorial.id == "demo-plan" and len(waves) == 1
+
+    for call in (
+        lambda: run_tutorial(str(source), yes=True, allow_shell_probes=True),
+        lambda: verify_tutorial(str(source), allow_shell_probes=True),
+    ):
+        with pytest.raises(TutorialNotFoundError, match="cotutorial plan"):
+            call()
+    assert not marker.exists()
+
+
+def test_plan_refuses_a_missing_draft_or_broken_document(tmp_path: Path, no_side_effects: None) -> None:
+    draft = tmp_path / "draft.cotutorial.md"
+    draft.write_text("# Draft\n", encoding="utf-8")
+    cycle = tmp_path / "cycle.cotutorial.md"
+    plan = json.loads(_valid_plan())
+    plan["steps"][0]["depends_on"] = ["check"]
+    cycle.write_text(f"```json\n{json.dumps(plan)}\n```\n", encoding="utf-8")
+    for target in (draft, cycle, tmp_path / "missing.cotutorial.md", Path("missing.cotutorial.md")):
+        with pytest.raises(TutorialNotFoundError):
+            plan_tutorial(str(target))
