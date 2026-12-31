@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-342",
+  "summary": "Pre-rank candidates to top 8 before remote /v1/decide call",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-342/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/decision.py",
+    "tests/test_algorithmic_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "targetBranch": "main",
+    "acceptedBaseSha": "d4d28daca3ae5980a4a177f10a06a0db1cba6f0f",
+    "outcome": "Unfiltered decide_action_uri calls pre-rank candidates deterministically to at most 8 nonzero options before calling remote /v1/decide, and skip the doomed 63-URI remote call when no local topic matches (returning clarify/no_match immediately).",
+    "nonGoals": [
+      "No change to explicit caller-provided candidates allowlists or policy gates.",
+      "No change to offline scoring or DNS/release planners."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "runtimeDependencies": [],
+    "architecture": {
+      "status": "accepted",
+      "decision": "Reuse _local_score_candidates to cap unfiltered remote /v1/decide options at MAX_REMOTE_DECIDE_CANDIDATES=8 so CPU-only d1:2b completes in ~7.5s instead of timing out at >45s on 63 URIs.",
+      "components": [
+        {
+          "name": "system-one-decision",
+          "paths": [
+            "src/cotutorial/decision.py",
+            "tests/test_algorithmic_decision.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "rollback": "Revert MAX_REMOTE_DECIDE_CANDIDATES pre-ranking in src/cotutorial/decision.py and its test.",
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      }
+    },
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest tests/test_algorithmic_decision.py tests/test_nl_decision.py -q"
+        ],
+        "evidence": "All existing decision tests pass."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "pytest tests/test_algorithmic_decision.py -k preranks_unfiltered"
+        ],
+        "evidence": "Unfiltered matched query sends <=8 options including lockerless/secrets/list; unmatched query skips remote call and returns clarify/no_match with execution_allowed=false."
+      }
+    ]
+  }
+}
