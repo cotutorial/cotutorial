@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-333",
+  "summary": "FBB-14 Qualify booking sandbox recipes against exact contracts and evidence",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-333/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/booking_sandbox.py",
+    "tests/fixtures/booking/**",
+    "tests/test_booking_sandbox.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

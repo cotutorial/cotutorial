@@ -1,0 +1,26 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-331",
+  "summary": "Bind declared probe artifact digests into run receipts",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-331/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/run_receipt.py",
+    "src/cotutorial/runner.py",
+    "tests/test_receipt_probe_artifacts.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

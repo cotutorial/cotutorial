@@ -36,6 +36,7 @@ from cotutorial.auth import (
 )
 from cotutorial.models import Tutorial, TutorialRun, TutorialStep
 from cotutorial.action_routing import display_commands
+from cotutorial.markdown_scenario import is_supported_markdown_scenario, parse_markdown_scenario
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
@@ -372,6 +373,49 @@ def _timed_out_probe(command: str, timeout: int, exc: subprocess.TimeoutExpired)
     return result
 
 
+def _artifact_path(entry: Any) -> Optional[Path]:
+    """Return a declared artifact path when it stays inside the working directory."""
+    if not isinstance(entry, str) or not entry.strip():
+        return None
+    path = Path(entry)
+    if path.is_absolute() or ".." in path.parts:
+        return None
+    # A link anywhere on the way would let the bound name point at some other file.
+    if any(parent.is_symlink() for parent in (path, *path.parents)):
+        return None
+    return path
+
+
+def _artifact_digests(declared: Any) -> tuple[List[Dict[str, Any]], List[str]]:
+    """Hash the files a probe declares as its output; every one that cannot be bound is a failure."""
+    if not isinstance(declared, list) or not declared:
+        return [], ["probe artifacts must be a non-empty list of relative paths"]
+    bound: List[Dict[str, Any]] = []
+    failures: List[str] = []
+    for entry in declared:
+        path = _artifact_path(entry)
+        if path is None:
+            failures.append(f"artifact {entry!r} must be a relative path without '..' or symlinks")
+            continue
+        if any(item["path"] == entry for item in bound):
+            failures.append(f"artifact {entry!r} is declared twice")
+            continue
+        if not path.is_file():
+            failures.append(f"artifact {entry!r} is missing or not a regular file")
+            continue
+        try:
+            digest, size = hashlib.sha256(), 0
+            with path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+        except OSError as exc:
+            failures.append(f"artifact {entry!r} is unreadable: {type(exc).__name__}")
+            continue
+        bound.append({"path": entry, "bytes": size, "sha256": digest.hexdigest()})
+    return bound, failures
+
+
 def _probe_shell(
     probe: Dict[str, Any],
     *,
@@ -412,6 +456,10 @@ def _probe_shell(
         "stdoutSha256": hashlib.sha256(stdout.encode("utf-8")).hexdigest(),
     }
     failures = _probe_expectation_failures(probe, exit_code=res.returncode, stdout=stdout, stderr=stderr)
+    if "artifacts" in probe:
+        artifacts, artifact_failures = _artifact_digests(probe["artifacts"])
+        result["artifacts"] = artifacts
+        failures.extend(artifact_failures)
     if failures:
         # The command usually says why it failed on stderr; without it the operator only sees
         # "EXPECT exit 0, got 1". Redacted and truncated so a failure message stays shareable.
@@ -683,6 +731,12 @@ def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm
     resolved = _resolve_target_from_url(target)
     if resolved and not resolved.startswith(("http://", "https://")):
         local_path = Path(resolved).expanduser()
+        if is_supported_markdown_scenario(local_path):
+            # Also when the file is missing: a document name never reaches the registry or a model.
+            raise TutorialNotFoundError(
+                f"'{local_path}' is a Markdown scenario. It can only be read and checked, with "
+                "`cotutorial plan`; running it is not supported."
+            )
         if local_path.is_file():
             try:
                 raw_doc = json.loads(local_path.read_text(encoding="utf-8"))
@@ -711,8 +765,20 @@ def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm
 
 
 def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tutorial, List[Dict[str, Any]]]:
-    tut = _resolve_tutorial(target, template_id=template_id, use_llm=False)
+    if is_supported_markdown_scenario(target) and not target.startswith(("http://", "https://")):
+        tut = _read_markdown_plan(target)
+    else:
+        tut = _resolve_tutorial(target, template_id=template_id, use_llm=False)
     return tut, tut.validate()
+
+
+def _read_markdown_plan(target: str) -> Tutorial:
+    """The one plan block of a local Markdown scenario. Nothing in the document runs."""
+    try:
+        found = parse_markdown_scenario(Path(target).expanduser(), require_embedded_json=True)
+        return Tutorial.from_dict(found.plan or {})
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise TutorialNotFoundError(f"Markdown scenario '{target}' has no valid plan: {exc}") from exc
 
 
 def verify_tutorial(

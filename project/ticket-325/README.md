@@ -22,6 +22,10 @@ contained Python tests without their fixtures. Include the test inputs in
 MANIFEST.in for source-based regression checks. Keep them out of the wheel.
 These checks use the project checkout and its existing governance hook.
 
+On 2026-12-31 the owner approved taking over this ticket and publishing it
+through a pull request for the independent Validator. This replaces the earlier
+local-only limit. Installation and execution remain outside the ticket.
+
 ## Acceptance criteria
 
 - [x] AC-01: The wheel records exactly one copy of the root manifest with the same bytes.
