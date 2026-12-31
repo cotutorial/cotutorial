@@ -25,6 +25,10 @@ The local continuation updates the guide to the revised ticket-322 source.
 Recheck the guide, the original example and the affected document set.
 Keep the Atlas records and publication boundary unchanged.
 
+On 2026-12-31 the owner approved taking over this ticket and publishing it
+through a pull request for the independent Validator. This replaces the earlier
+local-only limit. Installation and execution remain outside the ticket.
+
 ## Acceptance criteria
 
 - [x] AC-01: Explain explicit selection, output, preview, plan and the separate verification boundary using a self-contained example.
