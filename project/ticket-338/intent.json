@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-338",
+  "summary": "Add curllm_core-free Playwright CDP attach fallback in curllm_bridge",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-338/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/curllm_bridge.py",
+    "tests/test_curllm_bridge.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
