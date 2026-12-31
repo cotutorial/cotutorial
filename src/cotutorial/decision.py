@@ -132,6 +132,12 @@ _GENERIC_INTENT_WORDS = frozenset(
      "odczytaj", "stan", "prosze", "list", "lista", "approval", "approvals"},
 )
 
+# A request that opens with one of these only asks to see something.
+_READ_VERBS = frozenset(
+    {"show", "list", "display", "review", "inspect", "check",
+     "pokaz", "lista", "wyswietl", "przeglad", "przegladaj", "sprawdz"},
+)
+
 
 def _fold_tokens(text: str) -> list[str]:
     cleaned = []
@@ -163,9 +169,16 @@ def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[
     )
     wants_lockerless = any(t.startswith(h) for t in q_toks for h in _LOCKERLESS_QUERY_HINTS)
 
+    asks_to_read = next((t for t in q_toks if t not in {"please", "prosze"}), "") in _READ_VERBS
+
     raw_weights: list[float] = []
     for uri, line in zip(uris, catalog_lines):
         op = meta_by_uri.get(uri) or {}
+        # A shared noun is not enough: "list project owners" must not propose
+        # the removal of a project member.
+        if asks_to_read and op.get("mutates"):
+            raw_weights.append(0.0)
+            continue
         # Descriptions can rank a candidate, but cannot nominate one. For example,
         # "owner" occurs in the description of a secret operation. Neither that
         # word nor the shared service prefix identifies the requested operation.

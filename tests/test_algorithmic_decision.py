@@ -263,6 +263,30 @@ def test_offline_route_requires_an_operation_subject(query, mode, monkeypatch):
     assert result["execution_allowed"] is result["decision"]["execution_allowed"] is False
 
 
+_PROJECT_CONTRACT = {"operations": [
+    {"id": "project.member.remove", "uri": "proc://lockerless/projects/members/remove", "mutates": True,
+     "summary": "Take someone off a project", "nl": {"en": ["^remove (?<email>.+) from project (?<slug>.+)$"]}},
+    {"id": "project.member.list", "uri": "proc://lockerless/projects/members/list", "mutates": False,
+     "summary": "Members of a project", "nl": {"en": ["^list project members$"]}},
+]}
+
+
+@pytest.mark.parametrize("operations", [_PROJECT_CONTRACT["operations"], _PROJECT_CONTRACT["operations"][:1]])
+@pytest.mark.parametrize("query", ["List project members", "Please show project owners", "Pokaż project members"])
+def test_read_request_never_proposes_a_mutating_operation(query, operations, monkeypatch):
+    # The Lockerless contract comes from another repository and can grow at any time.
+    monkeypatch.setattr("cotutorial.decision.load_lockerless_contract", lambda: {"operations": operations})
+    selected = decide_action_uri(query, autonomy_mode="auto", use_remote=False)["selected_uri"]
+    assert selected == ("proc://lockerless/projects/members/list" if len(operations) == 2 else "")
+
+
+def test_mutating_request_still_reaches_its_operation(monkeypatch):
+    monkeypatch.setattr("cotutorial.decision.load_lockerless_contract", lambda: _PROJECT_CONTRACT)
+    result = decide_action_uri("remove jan from project atlas", autonomy_mode="auto", use_remote=False)
+    assert result["selected_uri"] == "proc://lockerless/projects/members/remove"
+    assert result["execution_allowed"] is False
+
+
 def test_candidate_restriction_does_not_make_an_incidental_word_a_match(monkeypatch):
     monkeypatch.delenv("COTUTORIAL_REPO_REGISTRY", raising=False)
     result = decide_action_uri(
