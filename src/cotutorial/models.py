@@ -223,6 +223,8 @@ class Tutorial:
     generator: str = "builtin-template"
     tags: List[str] = field(default_factory=list)
     plan_hash: str = ""
+    # Source evidence is descriptive. It must not change the operational plan hash.
+    source_provenance: dict[str, Any] | None = None
 
     def compute_plan_hash(self) -> str:
         payload = {
@@ -269,6 +271,7 @@ class Tutorial:
             "generator": self.generator,
             "tags": list(self.tags),
             "plan_hash": self.plan_hash,
+            **({"source_provenance": dict(self.source_provenance)} if self.source_provenance else {}),
             "steps": [s.to_dict() for s in self.steps],
         }
 
@@ -318,6 +321,7 @@ class Tutorial:
             generator=str(data.get("generator") or "oqllm"),
             tags=[str(t) for t in (data.get("tags") or [])],
             plan_hash=str(data.get("plan_hash") or ""),
+            source_provenance=dict(data["source_provenance"]) if isinstance(data.get("source_provenance"), dict) else None,
         )
         tut.validate()
         return tut
