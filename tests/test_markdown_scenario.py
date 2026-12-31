@@ -35,16 +35,18 @@ def _valid_plan(plan_id: str = "demo-plan") -> str:
 def test_supported_filenames_and_discovery(tmp_path: Path) -> None:
     (tmp_path / "01-analyze.cotutorial.md").write_text("# analyze\n\nDRAFT scenario.\n", encoding="utf-8")
     (tmp_path / "COTUTORIAL.md").write_text(f"# Host\n\n```json\n{_valid_plan()}\n```\n", encoding="utf-8")
+    (tmp_path / "cotutorial.md").write_text(f"# Lower\n\n```json\n{_valid_plan('lower-plan')}\n```\n", encoding="utf-8")
     (tmp_path / "README.md").write_text("# Not a scenario\n", encoding="utf-8")
     (tmp_path / ".cotutorial.md").write_text("# Missing stem\n", encoding="utf-8")
 
     assert is_supported_markdown_scenario("01-analyze.cotutorial.md")
     assert is_supported_markdown_scenario("COTUTORIAL.md")
+    assert is_supported_markdown_scenario("cotutorial.md")
     assert not is_supported_markdown_scenario("README.md")
     assert not is_supported_markdown_scenario(".cotutorial.md")
 
     found = [p.name for p in discover_markdown_scenarios(tmp_path)]
-    assert found == ["01-analyze.cotutorial.md", "COTUTORIAL.md"]
+    assert found == ["01-analyze.cotutorial.md", "COTUTORIAL.md", "cotutorial.md"]
 
 
 def test_draft_markdown_scenario_is_never_executable(tmp_path: Path) -> None:

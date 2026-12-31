@@ -15,7 +15,7 @@ from typing import Any
 SUPPORTED_SCHEMA = "cotutorial.tutorial/v1"
 FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 SUPPORTED_SUFFIX = ".cotutorial.md"
-SUPPORTED_FILENAMES = frozenset({"COTUTORIAL.md"})
+SUPPORTED_FILENAMES = frozenset({"COTUTORIAL.md", "cotutorial.md"})
 
 
 class MarkdownScenarioError(ValueError):
