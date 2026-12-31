@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-341",
+  "summary": "Classify decide timeout and HTTP 504 explicitly as timeout",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-341/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/decision.py",
+    "tests/test_algorithmic_decision.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "targetBranch": "main",
+    "acceptedBaseSha": "84768f8d7332de09aa707f1983ee2c4facaf6326",
+    "outcome": "decide_action_uri classifies TimeoutError, URLError(TimeoutError), and HTTP 504 explicitly as 'timeout' instead of collapsing them into 'inference_error' or 'http_error', preserving fail-closed execution_allowed=false.",
+    "nonGoals": [
+      "No change to candidate URI filtering, timeout defaults, or fallback benchmark logic.",
+      "No changes to oqllm-proxy or host services."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "runtimeDependencies": [],
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add explicit TimeoutError, URLError(reason=TimeoutError), and HTTP 504 branches in decide_action_uri error handling while keeping ValueError/other OSError classified as inference_error.",
+      "components": [
+        {
+          "name": "system-one-decision",
+          "paths": [
+            "src/cotutorial/decision.py",
+            "tests/test_algorithmic_decision.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "rollback": "Revert the timeout branches in src/cotutorial/decision.py and the added unit test.",
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      }
+    },
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest tests/test_algorithmic_decision.py tests/test_nl_decision.py"
+        ],
+        "evidence": "All existing decision tests pass."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "pytest tests/test_algorithmic_decision.py -k timeout_and_504"
+        ],
+        "evidence": "TimeoutError, URLError(TimeoutError), and HTTP 504 report reason='timeout' with execution_allowed=false; ValueError still reports 'inference_error'."
+      }
+    ]
+  }
+}

@@ -435,3 +435,31 @@ def test_decide_action_uri_local_oqllm_sub03_headers_float_risk_and_fallback() -
     assert fb["decision_model"] is None
 
 
+def test_decide_action_uri_classifies_timeout_and_504_explicitly() -> None:
+    import io
+    import urllib.error
+    from unittest.mock import patch
+
+    http_504 = urllib.error.HTTPError(
+        "http://127.0.0.1:11437/v1/decide", 504, "Gateway Timeout", hdrs=None, fp=io.BytesIO(b"{}")
+    )
+    for err, expected in [
+        (TimeoutError("timed out"), "timeout"),
+        (urllib.error.URLError(TimeoutError("timed out")), "timeout"),
+        (http_504, "timeout"),
+        (ValueError("bad json"), "inference_error"),
+    ]:
+        with patch("urllib.request.urlopen", side_effect=err):
+            out = decide_action_uri(
+                "sprawdz status dockuri",
+                base_url="http://127.0.0.1:11437",
+                auth_key="",
+                use_remote=True,
+                timeout=15.0,
+            )
+        assert out["blocked_by_constraint"] == expected
+        assert out["decision"]["reason"] == expected
+        assert out["decision"]["status"] == "blocked"
+        assert out["execution_allowed"] is False
+
+
