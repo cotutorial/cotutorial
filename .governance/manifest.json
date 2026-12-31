@@ -127,6 +127,8 @@
           "proto/**",
           "MANIFEST.in",
           "dockuri.json",
+          "src/registry/generated/dockuri.projection.json",
+          "src/registry/generated/dockuri.projection.json.meta.json",
           "uriprocess.json"
         ]
       },

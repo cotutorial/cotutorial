@@ -23,6 +23,10 @@ The requested continuation checks inline comments, raw examples, document
 metadata, list fence endings and incomplete declarations during explicit
 Markdown import. Keep literal code examples and valid standalone OQL intact.
 
+On 2026-12-31 the owner approved taking over this ticket and publishing it
+through a pull request for the independent Validator. This replaces the earlier
+local-only limit. Installation and execution remain outside the ticket.
+
 ## Acceptance criteria
 
 - [x] AC-01: Select one explicit top-level OQL fence, keep its bytes, order and line range, and reject incomplete or ambiguous input.

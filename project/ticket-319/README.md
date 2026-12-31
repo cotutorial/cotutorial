@@ -16,3 +16,4 @@ Propagate `command_timeout` into `_probe_shell` and `execute_read_probe` in `src
 - [x] AC-02: `execute_read_probe`, `execute_tutorial`, and `uribus_runtime` forward `command_timeout` to read-step shell probes.
 - [x] AC-03: Targeted probe/runner tests, `./project/governance-check.sh`, and `wellman check` pass with 0 errors.
 - [x] AC-04: Live `wellman cotutorial run fleet-check --command-timeout 120` using the updated source runtime completes on both `wellman` and `cotutorial`.
+- [x] AC-05: Preserve narrow `execute_read_probe` monkeypatch signatures when `command_timeout` is at `DEFAULT_SHELL_COMMAND_TIMEOUT`.

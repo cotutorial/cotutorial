@@ -1,5 +1,5 @@
 {
-  "artifactSha256": "sha256:6304e346ca9d9a72ce9b082a994b26855b6b1e1d20e8cb95263d710b05ff09b8",
+  "artifactSha256": "sha256:277c5c2c8f96cf9c6eb54a7e2a7f3d64d3ba4c8a750064e0c49fa71541b567ea",
   "entryCount": 16,
   "extraArtifacts": [
     {
@@ -14,7 +14,7 @@
   },
   "projectionId": "DOCKURI_V1",
   "schema": "wellmanifest.registry/sidecar/v1",
-  "semanticSha256": "sha256:a5569c52c1620bfa0d8b0197b25c0b9384a4d7f9f6942757d0c42e60dd6c0314",
+  "semanticSha256": "sha256:c7867532e725a4e6de679804f2ddc607a75273e8f82d2515544a0b6ec9d52f31",
   "source": "src/registry/dockuri.registry.policy",
   "specSha256": "sha256:c27c960946ad46d96f053bc9851b11d5c96b551d30aa2894add579e325d92978",
   "target": "src/registry/generated/dockuri.projection.json",

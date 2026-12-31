@@ -1,0 +1,7 @@
+{
+  "recipe": "booking-bridge/intake-p0/v1",
+  "contract": "fabless.booking.request/v0-draft",
+  "fixture_sha256": "b462fc96ee49493890ce3c9dabce0ad31db049772400f221777db66593fd2b39",
+  "offline": true,
+  "execution_authority": false
+}
