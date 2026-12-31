@@ -69,6 +69,18 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "markdown_plan",
+        "description": "Validate a single cotutorial.md / COTUTORIAL.md / *.cotutorial.md file and return its wave plan (read-only, never executes).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+                "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -141,6 +153,30 @@ def call_mcp_tool(
 
     if name == "ecosystem_status":
         return discover_ecosystem_status()
+
+    if name == "markdown_plan":
+        from cotutorial.markdown_scenario import MarkdownScenarioError, parse_markdown_scenario
+        from cotutorial.runner import plan_tutorial
+
+        if set(args) != {"path"}:
+            raise ValueError("Expected only 'path' argument for markdown_plan")
+        raw_path = str(args.get("path") or "").strip()
+        if not raw_path:
+            raise ValueError("Missing required 'path' argument for markdown_plan")
+        try:
+            parsed = parse_markdown_scenario(raw_path, require_embedded_json=True)
+            tut, waves = plan_tutorial(raw_path)
+        except MarkdownScenarioError as exc:
+            raise ValueError(str(exc)) from exc
+        return {
+            "ok": True,
+            "path": str(parsed.path),
+            "kind": parsed.kind,
+            "title": parsed.title,
+            "execution_authorized": False,
+            "waves": waves,
+            "tutorial": tut.to_dict(),
+        }
 
     raise KeyError(f"Unknown MCP tool: {name}")
 
