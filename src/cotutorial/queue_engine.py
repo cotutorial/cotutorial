@@ -20,6 +20,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import stat
 import subprocess
 import threading
 import time
@@ -1088,6 +1089,10 @@ def ingest_planfile_cli(
 def ingest_inbox_dir(store: QueueStore, inbox_dir: Path | str) -> Dict[str, Any]:
     """Ingest live `.json` and `.jsonl` task files dropped into `inbox_dir`.
 
+    Leave empty files and files that change during the read for the next scan.
+    For multi-write batches, close a temporary file with a different suffix
+    (e.g. `.part`) and atomically rename it into the inbox when complete.
+
     Malformed JSON files or lines are moved/copied to `<inbox_dir>/quarantine/`
     and never abort ingestion of valid entries.
     """
@@ -1105,10 +1110,25 @@ def ingest_inbox_dir(store: QueueStore, inbox_dir: Path | str) -> Dict[str, Any]
     malformed = 0
 
     for entry in sorted(root.iterdir()):
-        if not entry.is_file() or entry.suffix.lower() not in {".json", ".jsonl"}:
+        if entry.suffix.lower() not in {".json", ".jsonl"}:
+            continue
+        try:
+            before = entry.stat()
+            if not stat.S_ISREG(before.st_mode) or before.st_size == 0:
+                continue
+            raw_text = entry.read_text(encoding="utf-8", errors="replace")
+            after = entry.stat()
+        except (FileNotFoundError, IsADirectoryError):
+            continue
+        if (
+            not raw_text
+            or not os.path.samestat(before, after)
+            or before.st_size != after.st_size
+            or before.st_mtime_ns != after.st_mtime_ns
+            or before.st_ctime_ns != after.st_ctime_ns
+        ):
             continue
         files_processed += 1
-        raw_text = entry.read_text(encoding="utf-8", errors="replace")
         bad_lines: List[str] = []
 
         items: List[Dict[str, Any]] = []

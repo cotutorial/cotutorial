@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -164,6 +165,78 @@ def test_crash_recovery_reclaims_expired_leases(tmp_path: Path) -> None:
     runner = ContinuousQueueRunner(store)
     runner.drain()
     assert store.get_task(t1.task_id).status == "done"
+
+
+@pytest.mark.parametrize("suffix", [".json", ".jsonl"])
+def test_inbox_waits_for_the_first_write(tmp_path: Path, suffix: str) -> None:
+    store = QueueStore(tmp_path / "test.sqlite3")
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    path = inbox / ("batch" + suffix)
+    tasks = [{"title": f"row {i}", "queue": f"inbox:{i}", "kind": "noop"} for i in range(2)]
+    data = json.dumps(tasks) if suffix == ".json" else "\n".join(map(json.dumps, tasks))
+
+    # Pause the producer after create and before write, without timing the reader.
+    with path.open("w", encoding="utf-8") as writer:
+        before = ingest_inbox_dir(store, inbox)
+        assert before == {"files_processed": 0, "enqueued": 0, "deduplicated": 0, "malformed": 0}
+        assert path.is_file()
+        assert not list((inbox / "processed").iterdir())
+        assert not list((inbox / "quarantine").iterdir())
+        writer.write(data)
+
+    after = ingest_inbox_dir(store, inbox)
+    assert after == {"files_processed": 1, "enqueued": 2, "deduplicated": 0, "malformed": 0}
+    assert not path.exists()
+    (archived,) = (inbox / "processed").iterdir()
+    assert archived.read_text(encoding="utf-8") == data
+    assert ingest_inbox_dir(store, inbox)["enqueued"] == 0
+    assert store.summary()["totals"]["pending"] == 2
+
+
+@pytest.mark.parametrize("change", ["append", "rewrite", "replace", "remove"])
+def test_inbox_defers_a_changed_read_and_keeps_other_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str,
+) -> None:
+    store = QueueStore(tmp_path / "test.sqlite3")
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    changing = inbox / "a.jsonl"
+    first = json.dumps({"title": "first", "kind": "noop"})
+    second = json.dumps({"title": "other", "kind": "noop"})
+    changing.write_text(first, encoding="utf-8")
+    (inbox / "b.jsonl").write_text(second + "\n{broken\n", encoding="utf-8")
+    original = Path.read_text
+
+    def race(path: Path, *args, **kwargs):
+        body = original(path, *args, **kwargs)
+        if path == changing:
+            if change == "append":
+                with path.open("a", encoding="utf-8") as writer:
+                    writer.write("\n" + second)
+            elif change == "rewrite":
+                # Set a distinct mtime even on filesystems with coarse timestamps.
+                prior = path.stat()
+                path.write_text(second, encoding="utf-8")
+                os.utime(path, ns=(prior.st_atime_ns, prior.st_mtime_ns + 2_000_000_000))
+            elif change == "replace":
+                tmp = inbox / "new.part"
+                tmp.write_text(second, encoding="utf-8")
+                tmp.replace(path)
+            else:
+                path.unlink()
+        return body
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", race)
+        result = ingest_inbox_dir(store, inbox)
+    assert result == {"files_processed": 1, "enqueued": 1, "deduplicated": 0, "malformed": 1}
+    assert len(list((inbox / "quarantine").iterdir())) == 1
+    assert not list((inbox / "processed").glob("a.*"))
+    expected = {"append": 2, "rewrite": 1, "replace": 1, "remove": 0}[change]
+    assert ingest_inbox_dir(store, inbox)["enqueued"] == expected
+    assert ingest_inbox_dir(store, inbox)["enqueued"] == 0
+    assert store.summary()["totals"]["pending"] == expected + 1
 
 
 def test_continuous_multi_worker_live_intake_stress(tmp_path: Path) -> None:
