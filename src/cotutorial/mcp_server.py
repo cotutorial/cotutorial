@@ -222,7 +222,8 @@ def handle_jsonrpc_message(
     if method == "tools/list":
         if profile == "full":
             from cotutorial.runner import MCP_TOOLS as full_tools
-            tools = [t for t in full_tools if t["name"] not in _LOCAL] + _local_tools()
+            markdown_tool = next(t for t in MCP_TOOLS if t["name"] == "markdown_plan")
+            tools = [t for t in full_tools if t["name"] not in _LOCAL and t["name"] != "markdown_plan"] + [markdown_tool] + _local_tools()
         else:
             tools = _local_tools() if profile == "local" else list_mcp_tools()
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}}
@@ -237,7 +238,7 @@ def handle_jsonrpc_message(
         if tool_name not in _LOCAL:
             if profile == "local":
                 return _jsonrpc_error(msg_id, -32601, "Unknown local tool")
-            if profile == "full":
+            if profile == "full" and tool_name != "markdown_plan":
                 from cotutorial.runner import handle_jsonrpc
                 return handle_jsonrpc(dict(raw_message))
         try:
