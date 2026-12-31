@@ -19,6 +19,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -111,14 +112,55 @@ def _read_pyproject_version(source_root: Path) -> str | None:
     return None
 
 
+def _discovery_snapshot(
+    payload: Mapping[str, Any], comparison_time: datetime | None,
+) -> dict[str, Any]:
+    """Validate a fresh CLI publication before comparing time-bound catalogs."""
+    from .repo_registry import refresh_repo_registry, registry_freshness
+
+    result: dict[str, Any] = {"operationIds": [], "catalogDigest": None, "discoveryOk": False}
+    if not isinstance(payload, Mapping):
+        return result
+    labels = payload.get("operationLabels")
+    catalog = payload.get("apiFitCatalog")
+    if not isinstance(labels, Mapping) or not isinstance(catalog, Mapping):
+        return result
+    result["operationIds"] = sorted(labels)
+    observed = _nonempty_str(catalog.get("catalogDigest"))
+    generated = _nonempty_str(payload.get("generatedAt"))
+    if not observed or not generated or catalog.get("executionAllowed") is not False:
+        return result
+
+    # expiresAt participates in the seal. Reproduce the original seal at its
+    # own generation time first. Both operations below work on private copies.
+    try:
+        freshness = registry_freshness(payload)
+        if freshness["publication"] != "VALID":
+            return result
+        if freshness["observations"] and freshness["freshness"] != "FRESH":
+            return result
+        if refresh_repo_registry(payload, now=generated)["apiFitCatalog"] != catalog:
+            return result
+        if comparison_time is not None:
+            if datetime.fromisoformat(generated) < comparison_time:
+                return result
+            catalog = refresh_repo_registry(payload, now=comparison_time)["apiFitCatalog"]
+            result.update(observedDigest=observed, comparisonTime=comparison_time.isoformat())
+    except (ValueError, TypeError, OverflowError):
+        return result
+    result.update(catalogDigest=catalog["catalogDigest"], discoveryOk=True)
+    return result
+
+
 def _probe_repo_registry(
     cmd_prefix: Sequence[str],
     probe_roots: Sequence[Path],
     *,
+    comparison_time: datetime | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     if not probe_roots:
-        return {"probed": False, "operationIds": [], "catalogDigest": None}
+        return {}
     with tempfile.TemporaryDirectory() as tmp_dir:
         out_path = Path(tmp_dir) / "registry.json"
         cmd = [*cmd_prefix, "repo-registry", "--include-dockuri-v1", "--json", "--output", str(out_path)]
@@ -132,27 +174,9 @@ def _probe_repo_registry(
             check=False,
         )
         if proc.returncode != 0 or not out_path.is_file():
-            return {
-                "probed": True,
-                "ok": False,
-                "returncode": proc.returncode,
-                "error": _scrub_text((proc.stderr or proc.stdout).strip()[:240]),
-                "operationIds": [],
-                "catalogDigest": None,
-            }
+            return {"operationIds": [], "catalogDigest": None, "discoveryOk": False}
         payload = json.loads(out_path.read_text(encoding="utf-8"))
-        labels = payload.get("operationLabels")
-        op_ids = sorted(labels.keys()) if isinstance(labels, Mapping) else []
-        catalog = payload.get("apiFitCatalog")
-        cat_digest = _nonempty_str(catalog.get("catalogDigest")) if isinstance(catalog, Mapping) else None
-        return {
-            "probed": True,
-            "ok": True,
-            "returncode": 0,
-            "operationCount": len(op_ids),
-            "operationIds": op_ids,
-            "catalogDigest": cat_digest,
-        }
+        return _discovery_snapshot(payload, comparison_time)
 
 
 def _collect_cli_flags(
@@ -192,6 +216,7 @@ def collect_source_snapshot(
     subcommand: str = "repo-registry",
     probe_roots: Sequence[Path] = (),
     python_executable: str | Path | None = None,
+    comparison_time: datetime | None = None,
 ) -> dict[str, Any]:
     """Collect read-only parity metadata from a CoTutorial source checkout."""
     root = Path(source_root).resolve()
@@ -216,7 +241,7 @@ def collect_source_snapshot(
     py_version = _nonempty_str(py_ver_proc.stdout) if py_ver_proc.returncode == 0 else None
     cmd_prefix = [py_exe, "-c", "import sys; from cotutorial.cli import main; raise SystemExit(main(sys.argv[1:]))"]
     cli_flags = _collect_cli_flags(cmd_prefix, subcommand, env=env)
-    discovery = _probe_repo_registry(cmd_prefix, probe_roots, env=env)
+    discovery = _probe_repo_registry(cmd_prefix, probe_roots, env=env, comparison_time=comparison_time)
 
     snapshot: dict[str, Any] = {
         "version": version,
@@ -227,11 +252,49 @@ def collect_source_snapshot(
         "subcommand": subcommand,
         "cliFlags": cli_flags,
     }
-    if discovery.get("probed"):
-        snapshot["operationIds"] = discovery["operationIds"]
-        snapshot["catalogDigest"] = discovery["catalogDigest"]
-        snapshot["discoveryOk"] = bool(discovery.get("ok"))
+    snapshot.update(discovery)
     return snapshot
+
+
+# Run in the selected interpreter, including when its CoTutorial predates this
+# probe. Only that distribution's file list may identify an installed manifest.
+_INSTALLED_METADATA_PROBE = """
+import hashlib, json, os, platform, sysconfig
+from importlib.metadata import distribution, PackageNotFoundError
+from pathlib import Path
+import cotutorial
+
+module = Path(cotutorial.__file__).resolve()
+try:
+    dist = distribution("cotutorial")
+except PackageNotFoundError:
+    dist = None
+
+locations = {
+    module.parent / "dockuri.json",
+    module.parent.parent / "dockuri.json",
+    Path(sysconfig.get_path("data")) / "share" / "cotutorial" / "dockuri.json",
+}
+manifest = None
+if dist and Path(dist.locate_file("cotutorial/__init__.py")).resolve() == module:
+    candidates = [
+        Path(os.path.abspath(entry.locate()))
+        for entry in dist.files or () if entry.name == "dockuri.json"
+    ]
+    matches = [path for path in candidates if path in locations]
+    if len(matches) == 1:
+        path = matches[0]
+        if path.is_file() and path.resolve() == path:
+            manifest = hashlib.sha256(path.read_bytes()).hexdigest()
+
+print(json.dumps({
+    "version": dist.version if dist else None,
+    "pythonVersion": platform.python_version(),
+    "moduleOriginKind": "site-packages" if "site-packages" in module.parts else "other",
+    "manifestPath": "dockuri.json" if manifest else None,
+    "manifestSha256": manifest,
+}))
+"""
 
 
 def collect_installed_snapshot(
@@ -239,6 +302,7 @@ def collect_installed_snapshot(
     *,
     subcommand: str = "repo-registry",
     probe_roots: Sequence[Path] = (),
+    comparison_time: datetime | None = None,
 ) -> dict[str, Any]:
     """Collect read-only parity metadata from the installed CoTutorial runtime."""
     resolved_str = str(installed_bin) if installed_bin is not None else shutil.which("cotutorial")
@@ -249,31 +313,12 @@ def collect_installed_snapshot(
         raise FileNotFoundError("installed_cotutorial_not_executable")
 
     py_exe = _python_for_bin(binary)
-    probe_code = (
-        "import hashlib, importlib.metadata, json, pathlib, platform\n"
-        "import cotutorial\n"
-        "p = pathlib.Path(cotutorial.__file__).resolve()\n"
-        "origin = 'site-packages' if 'site-packages' in p.parts else 'other'\n"
-        "try:\n"
-        "    ver = importlib.metadata.version('cotutorial')\n"
-        "except Exception:\n"
-        "    ver = None\n"
-        "manifest_sha = None\n"
-        "manifest_rel = None\n"
-        "for cand in (p.parent / 'dockuri.json', p.parent.parent / 'dockuri.json'):\n"
-        "    if cand.is_file():\n"
-        "        manifest_rel = cand.name\n"
-        "        manifest_sha = hashlib.sha256(cand.read_bytes()).hexdigest()\n"
-        "        break\n"
-        "print(json.dumps({'version': ver, 'pythonVersion': platform.python_version(), "
-        "'moduleOriginKind': origin, 'manifestPath': manifest_rel, 'manifestSha256': manifest_sha}))\n"
-    )
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     meta_proc = subprocess.run(
-        [str(py_exe), "-I", "-c", probe_code],
+        [str(py_exe), "-I", "-B", "-c", _INSTALLED_METADATA_PROBE],
         capture_output=True,
         text=True,
         env=env,
@@ -285,7 +330,7 @@ def collect_installed_snapshot(
         )
     meta = json.loads(meta_proc.stdout)
     cli_flags = _collect_cli_flags([str(binary)], subcommand, env=env)
-    discovery = _probe_repo_registry([str(binary)], probe_roots, env=env)
+    discovery = _probe_repo_registry([str(binary)], probe_roots, env=env, comparison_time=comparison_time)
 
     snapshot: dict[str, Any] = {
         "version": _nonempty_str(meta.get("version")),
@@ -296,10 +341,7 @@ def collect_installed_snapshot(
         "subcommand": subcommand,
         "cliFlags": cli_flags,
     }
-    if discovery.get("probed"):
-        snapshot["operationIds"] = discovery["operationIds"]
-        snapshot["catalogDigest"] = discovery["catalogDigest"]
-        snapshot["discoveryOk"] = bool(discovery.get("ok"))
+    snapshot.update(discovery)
     return snapshot
 
 
@@ -382,6 +424,18 @@ def compare_runtime_snapshots(
             "installedCatalogDigest": inst_digest,
             "catalogDigestMatch": digest_match,
         }
+        if source.get("comparisonTime") or installed.get("comparisonTime"):
+            discovery_parity.update(
+                comparisonTime=source.get("comparisonTime"),
+                sourceObservedDigest=source.get("observedDigest"),
+                installedObservedDigest=installed.get("observedDigest"),
+            )
+            if (
+                source.get("comparisonTime") != installed.get("comparisonTime")
+                or not _nonempty_str(source.get("observedDigest"))
+                or not _nonempty_str(installed.get("observedDigest"))
+            ):
+                drifts.append({"kind": "incomplete_catalog_comparison", "field": "comparisonTime"})
         if missing_ops or extra_ops:
             drifts.append(
                 {
@@ -492,15 +546,18 @@ def handle_runtime_parity(args: argparse.Namespace) -> int:
     """Run read-only runtime parity comparison. Exit 0=PARITY_OK, 1=PARITY_BLOCKED, 2=error."""
     try:
         probe_roots = [Path(p) for p in (args.probe_root or [])]
+        comparison_time = datetime.now(timezone.utc).replace(microsecond=0) if probe_roots else None
         source = collect_source_snapshot(
             Path(args.source_root),
             subcommand=args.subcommand,
             probe_roots=probe_roots,
+            comparison_time=comparison_time,
         )
         installed = collect_installed_snapshot(
             args.installed_bin,
             subcommand=args.subcommand,
             probe_roots=probe_roots,
+            comparison_time=comparison_time,
         )
         report = compare_runtime_snapshots(source, installed, subcommand=args.subcommand)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
