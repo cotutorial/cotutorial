@@ -413,9 +413,13 @@ def decide_action_uri(
                 if answers.get("execution_allowed") is not True:
                     break
             except urllib.error.HTTPError as error:
-                failure = "http_error"
+                failure = "timeout" if error.code == 504 else "http_error"
                 if error.code < 500:
                     break
+            except TimeoutError:
+                failure = "timeout"
+            except urllib.error.URLError as error:
+                failure = "timeout" if isinstance(error.reason, TimeoutError) else "inference_error"
             except (OSError, ValueError, TypeError, AttributeError, OverflowError):
                 failure = "inference_error"
 
