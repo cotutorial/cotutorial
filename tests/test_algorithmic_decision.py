@@ -452,6 +452,7 @@ def test_decide_action_uri_classifies_timeout_and_504_explicitly() -> None:
         with patch("urllib.request.urlopen", side_effect=err):
             out = decide_action_uri(
                 "sprawdz status dockuri",
+                candidates=["proc://cotutorial/watch/tick/v1"],
                 base_url="http://127.0.0.1:11437",
                 auth_key="",
                 use_remote=True,
@@ -461,5 +462,58 @@ def test_decide_action_uri_classifies_timeout_and_504_explicitly() -> None:
         assert out["decision"]["reason"] == expected
         assert out["decision"]["status"] == "blocked"
         assert out["execution_allowed"] is False
+
+
+def test_decide_action_uri_preranks_unfiltered_remote_candidates_to_top_8() -> None:
+    from unittest.mock import patch
+
+    captured: list[list[str]] = []
+
+    class _FakeResp:
+        headers = {}
+
+        def read(self) -> bytes:
+            return json.dumps({
+                "model": "d1:2b",
+                "decision_source": "native_d1",
+                "answers": {
+                    "action_uri": "proc://lockerless/secrets/list",
+                    "risk_score": 1.0,
+                    "execution_allowed": True,
+                },
+                "probabilities": {},
+            }).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+    def _capture(req, timeout=30):
+        body = json.loads(req.data.decode("utf-8"))
+        q = next(item for item in body["questions"] if item["id"] == "action_uri")
+        captured.append(q["options"])
+        return _FakeResp()
+
+    with patch("cotutorial.decision._is_loopback_port_open", return_value=True), patch(
+        "urllib.request.urlopen", side_effect=_capture
+    ):
+        out = decide_action_uri("pokaz wpisy w lockerless", auth_key="", use_remote=True)
+
+    assert len(captured) == 1
+    assert 1 <= len(captured[0]) <= 8
+    assert "proc://lockerless/secrets/list" in captured[0]
+    assert out["selected_uri"] == "proc://lockerless/secrets/list"
+    assert out["execution_allowed"] is False
+
+    # Unmatched query with candidates=None skips doomed 63-URI remote call.
+    with patch("cotutorial.decision._is_loopback_port_open", return_value=True), patch(
+        "urllib.request.urlopen", side_effect=AssertionError("unexpected remote call")
+    ):
+        unmatched = decide_action_uri("show zephyrglimmer", auth_key="", use_remote=True)
+    assert unmatched["decision"]["status"] == "clarify"
+    assert unmatched["blocked_by_constraint"] == "no_match"
+    assert unmatched["execution_allowed"] is False
 
 

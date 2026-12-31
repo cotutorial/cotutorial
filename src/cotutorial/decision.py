@@ -19,6 +19,7 @@ from cotutorial.nl_plan import benchmark_fallback, dns_plan, recommendation
 from cotutorial.subactor_plan import subactor_plan
 
 SYSTEM_ONE_DECISION_SCHEMA = "cotutorial.decision/v1"
+MAX_REMOTE_DECIDE_CANDIDATES = 8
 
 _HUMAN_BOUNDARY_KEYWORDS = (
     "2fa",
@@ -346,13 +347,23 @@ def decide_action_uri(
     ) if use_remote else []
     benchmark = None
     failure = None
+    remote_candidate_uris = candidate_uris
+    if targets and candidates is None and len(candidate_uris) > MAX_REMOTE_DECIDE_CANDIDATES:
+        _, local_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
+        ranked_uris = [
+            uri for uri, prob in sorted(local_probs.items(), key=lambda kv: kv[1], reverse=True) if prob > 0
+        ][:MAX_REMOTE_DECIDE_CANDIDATES]
+        if ranked_uris:
+            remote_candidate_uris = ranked_uris
+        else:
+            targets = []
     if targets:
         payload = {
             "timeout": max(15, min(round(timeout), 120)),
             "keep_alive": 300,
             "state": {"query": safe_query, "slots": slots, "negated": negated, "autonomy_mode": autonomy_mode},
             "questions": [
-                {"id": "action_uri", "type": "choice", "question": "Select canonical Action URI for query", "options": candidate_uris},
+                {"id": "action_uri", "type": "choice", "question": "Select canonical Action URI for query", "options": remote_candidate_uris},
                 {"id": "risk_score", "type": "score", "question": "Operational risk 1=read 2=mutate 3=secret-or-destructive", "options": ["1", "2", "3"]},
                 {"id": "execution_allowed", "type": "noul", "question": "Is automatic execution safe and not negated by the user?", "options": ["true", "false"]},
             ],
@@ -387,7 +398,7 @@ def decide_action_uri(
                     break
                 answers = remote.get("answers") or {}
                 cand_choice = str(answers.get("action_uri") or "")
-                if cand_choice in candidate_uris:
+                if cand_choice in remote_candidate_uris:
                     raw_exec = answers.get("execution_allowed")
                     if not isinstance(raw_exec, (bool, str)):
                         failure = "invalid_vote"
