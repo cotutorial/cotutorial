@@ -432,3 +432,23 @@ def test_get_mail_safe_degrades_on_subdomain_500():
     assert res["available"] is False
     assert res["reason"] == "plesk_subdomain_mail_endpoint_500"
 
+
+def test_probe_tls_after_issue_retries_through_async_nginx_reload():
+    from cotutorial.plesk_panel import _probe_tls_after_issue
+
+    calls = []
+
+    def _flaky_probe(host: str):
+        calls.append(host)
+        if len(calls) < 3:
+            raise OSError("self-signed certificate during nginx reload")
+        return {"host": host, "covers_host": True, "subject_cn": host}
+
+    with patch("cotutorial.plesk_panel.probe_tls", side_effect=_flaky_probe), \
+         patch("cotutorial.plesk_panel.time.sleep") as mock_sleep:
+        out = _probe_tls_after_issue("radar.fabless.pl", attempts=5, delay_seconds=1.0)
+    assert out["covers_host"] is True
+    assert len(calls) == 3
+    assert mock_sleep.call_count == 2
+
+

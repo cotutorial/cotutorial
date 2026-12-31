@@ -1084,6 +1084,22 @@ def delete_subdomain(
     return redact_plesk_output(plan)
 
 
+def _probe_tls_after_issue(domain: str, *, attempts: int = 8, delay_seconds: float = 2.0) -> Dict[str, Any]:
+    """Poll `probe_tls` briefly after `sslit` returns so async nginx reload finishes cleanly."""
+    last: Dict[str, Any] = {"host": domain, "error": "tls_probe_not_run"}
+    for idx in range(max(1, attempts)):
+        try:
+            obs = probe_tls(domain)
+            if obs.get("covers_host"):
+                return obs
+            last = obs
+        except OSError as exc:
+            last = {"host": domain, "error": str(exc)}
+        if idx + 1 < attempts and delay_seconds > 0:
+            time.sleep(delay_seconds)
+    return last
+
+
 def issue_letsencrypt(
     client: PleskClient,
     *,
@@ -1169,10 +1185,7 @@ def issue_letsencrypt(
             client, dom_id, norm, include_www=include_www
         )
 
-    try:
-        result["tls_after"] = probe_tls(norm)
-    except OSError as exc:
-        result["tls_after"] = {"host": norm, "error": str(exc)}
+    result["tls_after"] = _probe_tls_after_issue(norm)
     result["applied"] = True
     return redact_plesk_output(result)
 
