@@ -16,6 +16,10 @@ at a shared instant. Keep the two original digests in the diagnostic.
 Do not grant execution, publish, deploy or change the global environment.
 Use 30 minute checkpoints within 120 active minutes.
 
+On 2026-12-31 the owner approved taking over this ticket and publishing it
+through a pull request for the independent Validator. This replaces the earlier
+local-only limit. Installation and execution remain outside the ticket.
+
 ## Acceptance criteria
 
 - [x] AC-01: A matching wheel returns the actual installed manifest digest and keeps the existing CLI flags.
