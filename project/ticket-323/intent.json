@@ -1,0 +1,60 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-323",
+  "summary": "Document and qualify the local Markdown OQL import",
+  "workstream": "integration",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-323/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/ANALYSIS/MARKDOWN_OQL.md",
+    "docs/DEVELOPMENT.md",
+    "docs/INFORMATION/DEVELOPMENT.md",
+    "docs/README.md",
+    "docs/ANALYSIS/ATLAS_R638_N01_COTUTORIAL_ACCEPTANCE.md"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "29eb3cb8fddabfd073fbc4c9e4c3b51ad2f3add0",
+    "targetBranch": "main",
+    "outcome": "Operators can preview one Markdown OQL block and reproduce the offline checks on the recorded implementation.",
+    "nonGoals": ["Release metadata, deployment, runtime effects, external publication or acceptance"],
+    "complexity": "S",
+    "estimatedMinutes": 45,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep the instructions and qualification report together in an indexed v2 analysis. Preserve the development URL with a redirect map to its indexed guide. Repair six Atlas links and the historical section markers without changing the reported results.",
+      "components": [
+        {"name": "documentation", "paths": ["docs/DEVELOPMENT.md", "docs/INFORMATION/DEVELOPMENT.md", "docs/README.md", "docs/ANALYSIS/MARKDOWN_OQL.md", "docs/ANALYSIS/ATLAS_R638_N01_COTUTORIAL_ACCEPTANCE.md"]}
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {"impact": "none", "states": [], "evidence": []},
+      "rollback": "Revert the documentation change independently of the import implementation."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {"criterion": "AC-01", "commands": ["cotutorial from-oql --help", "cotutorial plan tutorial.json --json"], "evidence": "docs/ANALYSIS/MARKDOWN_OQL.md"},
+      {"criterion": "AC-02", "commands": ["git diff --check", "./project/governance-check.sh", "wellman check"], "evidence": "docs/ANALYSIS/MARKDOWN_OQL.md"},
+      {"criterion": "AC-03", "commands": ["wellman run --root . --allow-primary-venv -- python $DOCS_STANDARD_ROOT/docs/standard/check.py --root . --standard-revision $DOCS_STANDARD_REVISION --base $BASE --deliverable docs/DEVELOPMENT.md"], "evidence": "docs/README.md"}
+    ]
+  }
+}
