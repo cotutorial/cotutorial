@@ -36,6 +36,11 @@ cotutorial = "cotutorial.models:get_registry_spec"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+# Generated DockURI projections contain no importable Python modules.
+exclude = ["registry", "registry.*"]
+
+[tool.setuptools.data-files]
+"share/cotutorial" = ["dockuri.json"]
 
 [tool.sorust]
 python-modules = ["cotutorial._compiled"]
