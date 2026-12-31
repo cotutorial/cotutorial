@@ -7,7 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cotutorial import cli
-from cotutorial.contracts import CONTRACT_VERSION, build_gbnf_grammar, handle_a2a_jsonrpc
+from cotutorial.contracts import (
+    CONTRACT_VERSION,
+    build_gbnf_grammar,
+    handle_a2a_jsonrpc,
+)
 from cotutorial.decision import decide_action_uri
 from cotutorial.recorder import compile_trace_to_tutorial, is_secret_dom_event
 from cotutorial.runner import handle_jsonrpc
@@ -210,7 +214,9 @@ def test_mcp_a2a_gbnf_and_decide_conformance_vectors() -> None:
             assert actual["selected_uri"].startswith(exp["selected_uri_prefix"]), vec["id"]
         if "risk_score" in exp:
             assert actual["risk_score"] == exp["risk_score"], vec["id"]
+        assert actual["decision"]["status"] == exp["decision_status"], vec["id"]
         assert actual["execution_allowed"] is exp["execution_allowed"], vec["id"]
+        assert actual["decision"]["execution_allowed"] is exp["execution_allowed"], vec["id"]
         assert actual["blocked_by_constraint"] == exp["blocked_by_constraint"], vec["id"]
         assert actual["negated"] is exp["negated"], vec["id"]
         for k, v in exp.get("slots", {}).items():
