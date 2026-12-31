@@ -19,6 +19,10 @@ files, malformed record isolation, queue policies and operator boundaries.
 No live ingestion, replay, deployment, or publication is authorized.
 Use 120 active minutes with checkpoints at most 30 minutes apart.
 
+On 2026-12-31 the owner approved taking over this ticket and publishing it
+through a pull request for the independent Validator. This replaces the earlier
+local-only limit. Installation and execution remain outside the ticket.
+
 ## Acceptance criteria
 
 - [x] AC-01: A paused producer retains the JSON or JSONL name. After the
