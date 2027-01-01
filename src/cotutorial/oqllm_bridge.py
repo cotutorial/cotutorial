@@ -519,12 +519,16 @@ def analyze_blocker(
                 f"Tutorial: {tutorial.id}\nStep: {step_id}\n"
                 f"Purpose: {redact_secrets(step.description) if step else ''}\nObservation: {safe_obs}"
             )
-            res = _chat_completion_json(
-                sys_prompt, user_prompt, base_url=base_url, api_key=api_key,
-                model=(os.environ.get("OQLLM_ANALYSIS_MODEL") or os.environ.get("OQLLM_MODEL")
-                       or DEFAULT_ANALYSIS_MODEL),
-                timeout=ANALYSIS_TIMEOUT_S, max_resumes=1, token_limit=ANALYSIS_MAX_TOKENS,
-            )
+            request: Dict[str, Any] = {
+                "base_url": base_url,
+                "api_key": api_key,
+                "model": (os.environ.get("OQLLM_ANALYSIS_MODEL") or os.environ.get("OQLLM_MODEL")
+                          or DEFAULT_ANALYSIS_MODEL),
+                "timeout": ANALYSIS_TIMEOUT_S,
+                "max_resumes": 1,
+                "token_limit": ANALYSIS_MAX_TOKENS,
+            }
+            res = _chat_completion_json(sys_prompt, user_prompt, **request)
             if isinstance(res, dict) and str(res.get("root_cause") or "").strip():
                 actor = res.get("next_actor")
                 return {
