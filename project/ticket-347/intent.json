@@ -1,0 +1,89 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-347",
+  "summary": "Remove machine merge steps and add the merge diagnosis tutorial",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-347/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/data/uribus-scenarios.json",
+    "tests/test_pr_merge_diagnosis_template.py",
+    "tests/test_registry_metadata.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "2d00c8883a456ed3889371121027fb95116d9572",
+    "targetBranch": "main",
+    "outcome": "Built-in tutorials never merge and can explain why a pull request waits.",
+    "nonGoals": [
+      "No change of human steps and no change of the runner."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Merging belongs to the independent Validator; tutorials only read its result.",
+      "components": [
+        {
+          "name": "tutorial-data",
+          "paths": [
+            "src/cotutorial/data/uribus-scenarios.json",
+            "tests/test_pr_merge_diagnosis_template.py",
+            "tests/test_registry_metadata.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_pr_merge_diagnosis_template.py tests/test_registry_metadata.py"
+        ],
+        "evidence": "No machine step of a built-in tutorial merges or approves a pull request; a test checks all templates."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_pr_merge_diagnosis_template.py tests/test_registry_metadata.py"
+        ],
+        "evidence": "`pr-autonomous-merge-diagnosis` has only read steps, each with an expected output."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_pr_merge_diagnosis_template.py tests/test_registry_metadata.py"
+        ],
+        "evidence": "The diagnosis names the first blocker: draft or closed, conflict, change request, failed check or missing OneDev verification."
+      }
+    ]
+  }
+}
