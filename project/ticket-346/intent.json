@@ -1,0 +1,90 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-346",
+  "summary": "Verify Markdown scenarios read-only and close the run bypass",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-346/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/runner.py",
+    "tests/test_markdown_scenario.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "a1e11e08112b126fbae064eac98ecbf48dea29c9",
+    "targetBranch": "main",
+    "outcome": "Markdown scenarios can be verified with read probes and cannot be executed through any command.",
+    "nonGoals": [
+      "No execution of Markdown scenarios and no run shorthand.",
+      "No release or installation."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "One refusal is called by each executing command before the target is read, because a rendered plan no longer shows its origin.",
+      "components": [
+        {
+          "name": "tutorial-runner",
+          "paths": [
+            "src/cotutorial/cli.py",
+            "src/cotutorial/runner.py",
+            "tests/test_markdown_scenario.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_markdown_scenario.py"
+        ],
+        "evidence": "`verify` checks a Markdown scenario, also with `--var`. Shell probes still need `--allow-shell-probes` and no step changes anything."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_markdown_scenario.py"
+        ],
+        "evidence": "Every command that can execute a plan refuses a Markdown scenario before it reads it."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_markdown_scenario.py"
+        ],
+        "evidence": "A saved check of a Markdown scenario cannot be resumed as a run."
+      }
+    ]
+  }
+}
