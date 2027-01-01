@@ -77,8 +77,11 @@ def _graph_view() -> Any:
 from cotutorial.runner import (
     TutorialNotFoundError,
     format_run_report,
+    is_local_markdown_scenario,
     load_run,
     plan_tutorial,
+    refuse_markdown_resume,
+    refuse_markdown_run,
     run_tutorial,
     runs_directory,
     verify_tutorial,
@@ -1260,7 +1263,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.vars:
             rendered = render_tutorial_vars(plan_tutorial(args.target)[0], parse_var_entries(args.vars))
             with _rendered_tutorial_file(rendered) as rendered_path:
-                tut, run = verify_tutorial(str(rendered_path), allow_shell_probes=args.allow_shell_probes)
+                tut, run = verify_tutorial(
+                    str(rendered_path), allow_shell_probes=args.allow_shell_probes,
+                    from_markdown=is_local_markdown_scenario(args.target),
+                )
         else:
             tut, run = verify_tutorial(args.target, allow_shell_probes=args.allow_shell_probes)
         if args.json:
@@ -1279,6 +1285,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if not args.target and not args.resume_run_id:
             print("Provide tutorial target or --resume <run_id>", file=sys.stderr)
             return 2
+        if args.resume_run_id:
+            refuse_markdown_resume(args.resume_run_id)
+        else:
+            refuse_markdown_run(args.target)
         contract_eval: Optional[Dict[str, Any]] = None
         if args.contract or args.contract_mandate:
             try:
@@ -1687,6 +1697,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.tw_command in ("status", "tabs", "clone-browser", "secret-relay", "seal-clipboard", "env-to-lockerless", "share-service", "share-tab", "zero-token-connect", "vm-inject", "workspace", "launch-browser"):
             tut = None
         else:
+            if args.tw_command == "demo":
+                refuse_markdown_run(args.target)
             tut, _ = plan_tutorial(args.target)
         if args.tw_command == "tabs":
             from cotutorial.secret_relay import list_recent_browser_tabs
@@ -2555,6 +2567,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     print(f"  curl -fsSL \"{args.api_base.rstrip('/')}/v1/user/tutorials/{tid}?format=shell\"")
             return 0
         if args.reg_command == "run":
+            refuse_markdown_run(args.target)
             eff_reg_executor = str(args.executor or "standard")
             reg_auto_uses_twinerd = False
             reg_auto_routed_plan: Optional[Dict[str, Any]] = None

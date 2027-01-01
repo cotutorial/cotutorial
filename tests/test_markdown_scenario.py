@@ -18,6 +18,7 @@ from cotutorial.markdown_scenario import (  # noqa: E402
     is_supported_markdown_scenario,
     parse_markdown_scenario,
 )
+from cotutorial.cli import main  # noqa: E402
 from cotutorial.runner import TutorialNotFoundError, plan_tutorial, run_tutorial, verify_tutorial  # noqa: E402
 
 
@@ -179,12 +180,8 @@ def test_plan_reads_markdown_without_running_it(tmp_path: Path, no_side_effects:
     tutorial, waves = plan_tutorial(str(source))
     assert tutorial.id == "demo-plan" and len(waves) == 1
 
-    for call in (
-        lambda: run_tutorial(str(source), yes=True, allow_shell_probes=True),
-        lambda: verify_tutorial(str(source), allow_shell_probes=True),
-    ):
-        with pytest.raises(TutorialNotFoundError, match="cotutorial plan"):
-            call()
+    with pytest.raises(TutorialNotFoundError, match="cotutorial plan"):
+        run_tutorial(str(source), yes=True, allow_shell_probes=True)
     assert not marker.exists()
 
 
@@ -198,3 +195,60 @@ def test_plan_refuses_a_missing_draft_or_broken_document(tmp_path: Path, no_side
     for target in (draft, cycle, tmp_path / "missing.cotutorial.md", Path("missing.cotutorial.md")):
         with pytest.raises(TutorialNotFoundError):
             plan_tutorial(str(target))
+
+
+@pytest.fixture
+def scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """A document with a shell probe and a change; each leaves its own trace when it runs."""
+    monkeypatch.setenv("COTUTORIAL_RUNS_DIR", str(tmp_path / "runs"))
+    plan = json.loads(_valid_plan())
+    plan["steps"] = [
+        {"id": "check", "title": "Check {{name}}", "actor": "machine", "kind": "read",
+         "probe": {"type": "shell", "command": f"touch {tmp_path / 'probed'}", "expect": {"exit": 0}}},
+        {"id": "change", "title": "Change", "actor": "machine", "kind": "mutate", "depends_on": ["check"],
+         "requires_grant": False, "bang_commands": [f"! touch {tmp_path / 'changed'}"]},
+    ]
+    source = tmp_path / "cotutorial.md"
+    source.write_text(f"```json\n{json.dumps(plan)}\n```\n", encoding="utf-8")
+    return source, tmp_path
+
+
+@pytest.mark.parametrize("variables", [[], ["--var", "name=value"]])
+def test_verify_checks_markdown_without_changes(
+    scenario: tuple[Path, Path], variables: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, folder = scenario
+    main(["verify", str(source), "--json", *variables])
+    assert not (folder / "probed").exists(), "a shell probe needs --allow-shell-probes"
+    capsys.readouterr()
+
+    main(["verify", str(source), "--json", "--allow-shell-probes", *variables])
+    run = json.loads(capsys.readouterr().out)["run"]
+    assert run["step_results"]["check"]["status"] == "passed"
+    assert (folder / "probed").exists()
+    assert not (folder / "changed").exists()
+
+    # The saved check cannot be resumed as a run.
+    command = f"change=touch {folder / 'changed'}"
+    assert main(["run", "--resume", run["run_id"], "--executor", "shell", "--yes", "--cmd", command]) == 2
+    assert main(["run", "--resume", run["run_id"], "--executor", "uribus", "--yes", "--cmd", command]) == 2
+    with pytest.raises(TutorialNotFoundError, match="Markdown scenario"):
+        run_tutorial("", resume_run_id=run["run_id"], yes=True, executor="shell", allowed_commands=(command,))
+    assert not (folder / "changed").exists()
+
+
+@pytest.mark.parametrize("command", [
+    ["run"], ["run", "--dry-run"], ["run", "--var", "name=value"], ["run", "--executor", "uribus"],
+    ["run", "--executor", "auto"], ["registry", "run"], ["registry", "run", "--executor", "uribus"], ["twinerd", "demo"],
+])
+def test_no_command_runs_markdown(
+    scenario: tuple[Path, Path], command: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, folder = scenario
+    split = 1 if command[0] == "run" else 2
+    arguments = [*command[:split], str(source), *command[split:], "--yes"]
+    if command[0] == "run":
+        arguments += ["--allow-shell-probes", "--cmd", f"change=touch {folder / 'changed'}"]
+    assert main(arguments) == 2
+    assert "running it is not supported" in capsys.readouterr().err
+    assert not (folder / "probed").exists() and not (folder / "changed").exists()
