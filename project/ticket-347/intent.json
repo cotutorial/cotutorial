@@ -24,7 +24,7 @@
   "conflictsWith": [],
   "integrationTicket": null,
   "delivery": {
-    "acceptedBaseSha": "93e86e3479db8b2d93aded7cc711e37552ad5f1e",
+    "acceptedBaseSha": "ed26d317dfba3077f591984f7eaf4692696dc17b",
     "targetBranch": "main",
     "outcome": "Built-in tutorials never merge and can explain why a pull request waits.",
     "nonGoals": [
