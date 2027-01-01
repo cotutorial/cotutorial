@@ -7,19 +7,24 @@ import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from cotutorial import redact_secrets
 from cotutorial.models import Tutorial, TutorialStep
-from cotutorial.oql_bridge import infer_scenario_id, oql_to_tutorial, parse_oql_blocks
+from cotutorial.oql_bridge import (
+    OQL_GRAMMAR_VERSION,
+    _extract_runnable_blocks,
+    infer_scenario_id,
+    oql_to_tutorial,
+    parse_oql_blocks,
+)
 from cotutorial.oqllm_bridge import _chat_completion_json, resolve_oqllm_base, resolve_oqllm_token
 from cotutorial.uribus_runtime import emit_tutorial_uribus_jsonl
 from cotutorial.urirun_gate import evaluate_urirun_acceptance, mirror_records_to_urtlog
 
 OQL_DIALECT = "oql"
-OQL_GRAMMAR_VERSION = 6
 CONFIG_AUTHORITY = "oql-store"
 
 _SET_LINE_RE = re.compile(r"^(\s*)SET\s+(['\"])([^'\"]+)\2\s+(['\"])([^'\"]*)\4(.*)$", re.IGNORECASE)
@@ -142,16 +147,21 @@ def enrich_oql_tutorial_uribus(tut: Tutorial, source: str, *, scenario_id: Optio
     """Attach canonical URI actions, sensors, and triggers so `urirun_gate` accepts and UriBus traces all 5 modes."""
     parsed = parse_oql_blocks(source)
     sid = _slug(scenario_id or infer_scenario_id(None, None, parsed.get("meta")), "oql-scenario")
-    runnable = [b for b in parsed.get("blocks", []) if b.get("type") in ("TASK", "TEST_STEP", "TEST", "GOAL")]
-    block_idx = 0
+    runnable = iter(_extract_runnable_blocks(parsed))
     enriched_steps: List[TutorialStep] = []
     for step in tut.steps:
-        is_block_step = step.probe is None and step.id != "step-final-safety-review"
-        block = runnable[block_idx] if (is_block_step and block_idx < len(runnable)) else None
-        if is_block_step:
-            block_idx += 1
-        enriched_steps.append(_enrich_step(step, block, sid))
-    out = Tutorial(id=tut.id, title=tut.title, summary=tut.summary, steps=enriched_steps, schema=tut.schema, generator=tut.generator, tags=list(tut.tags))
+        # A TASK with a PROBE still consumes one source block. Only the
+        # bridge-generated preflight and final review have no counterpart.
+        block = None
+        if step.id not in {"step-0-oql-store-probe", "step-0b-twinerd-vm", "step-final-safety-review"}:
+            source_block = next(runnable, None)
+            if step.probe is None or step.kind == "write":
+                block = source_block
+        enriched = _enrich_step(step, block, sid)
+        if enriched.kind == "read" and enriched.probe is None:
+            enriched = replace(enriched, probe={"type": "needs_probe"})
+        enriched_steps.append(enriched)
+    out = replace(tut, steps=enriched_steps, tags=list(tut.tags), plan_hash="")
     out.validate()
     return out
 

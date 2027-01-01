@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-345",
+  "summary": "Propagate run_id to plan-mode template/sensor/trigger UriBus records",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-345/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/uribus_runtime.py",
+    "tests/test_uribus_runtime.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

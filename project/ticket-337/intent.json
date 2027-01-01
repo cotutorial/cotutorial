@@ -1,0 +1,31 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-337",
+  "summary": "Add cotutorial.md, Plesk DNSSEC/CF, MCP markdown_plan, and aftermarket helper",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-337/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/markdown_scenario.py",
+    "src/cotutorial/mcp_server.py",
+    "src/cotutorial/plesk_panel.py",
+    "src/cotutorial/registrar_aftermarket.py",
+    "tests/test_markdown_scenario.py",
+    "tests/test_mcp_server.py",
+    "tests/test_plesk_panel.py",
+    "tests/test_registrar_aftermarket.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

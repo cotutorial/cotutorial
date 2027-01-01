@@ -499,3 +499,31 @@ def test_execute_tutorial_uribus_forwards_command_timeout(tmp_path: Path, monkey
         command_timeout=240,
     )
     assert seen["uri_timeout"] == 240
+
+
+def test_emit_plan_mode_propagates_run_id_and_template_stays_unbound(tmp_path: Path) -> None:
+    tut = Tutorial.from_dict({
+        "id": "run-id-prop-test",
+        "title": "Run ID propagation",
+        "steps": [{
+            "id": "s1",
+            "title": "Step 1",
+            "actor": "machine",
+            "kind": "read",
+            "actions": [{"uri": "proc://example/read/v1"}],
+            "sensors": [{"uri": "sensor://example/s1", "description": "S1"}],
+            "triggers": [{"uri": "trigger://example/t1", "on_uri_pattern": "*"}],
+        }],
+    })
+    plan_path = tmp_path / "plan.uribus.jsonl"
+    tpl_path = tmp_path / "tpl.uribus.jsonl"
+
+    emit_tutorial_uribus_jsonl(tut, plan_path, mode="plan", run_id="run_test_123")
+    emit_tutorial_uribus_jsonl(tut, tpl_path, mode="template", run_id="run_test_123")
+
+    plan_rows = [json.loads(line) for line in plan_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert {"template", "intent", "sensor", "trigger"} == {r["kind"] for r in plan_rows}
+    assert all(r["run_id"] == "run_test_123" for r in plan_rows)
+
+    tpl_rows = [json.loads(line) for line in tpl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert all(r["run_id"] is None for r in tpl_rows)

@@ -32,6 +32,207 @@ class AttachError(RuntimeError):
     """Report a safe connection error without browser or session data."""
 
 
+_SYSTEM_CHROME_CANDIDATES = (
+    "/opt/google/chrome/chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+)
+
+
+def find_system_chrome_executable() -> str | None:
+    """Return an installed system Chromium/Chrome binary for Playwright fallback launches."""
+    for candidate in _SYSTEM_CHROME_CANDIDATES:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _canonical_origin(url: str) -> str:
+    """Normalize scheme://host[:port], rejecting credentials, backslashes, or control chars."""
+    try:
+        if not isinstance(url, str) or "\\" in url or any(ord(c) <= 32 for c in url):
+            raise ValueError
+        parts = urlsplit(url)
+        if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None:
+            raise ValueError
+        host = parts.hostname.encode("idna").decode("ascii").lower()
+        if ":" in host:
+            host = f"[{host}]"
+        port = parts.port
+        suffix = "" if port in (None, 443 if parts.scheme == "https" else 80) else f":{port}"
+        return f"{parts.scheme}://{host}{suffix}"
+    except ValueError:
+        raise AttachError("invalid_url") from None
+
+
+def _loopback_cdp_ws_url(port: int, timeout: float = 10.0) -> str:
+    """Discover a validated loopback Chrome DevTools browser WebSocket URL without proxies."""
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise AttachError("invalid_port")
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        connection.request("GET", "/json/version")
+        response = connection.getresponse()
+        if response.status != 200:
+            raise AttachError("cdp_unavailable")
+        import json as _json
+
+        ws = _json.loads(response.read(65536))["webSocketDebuggerUrl"]
+        if not re.fullmatch(rf"ws://127\.0\.0\.1:{port}/devtools/browser/[a-zA-Z0-9_-]+", str(ws)):
+            raise AttachError("invalid_browser_endpoint")
+        return str(ws)
+    except AttachError:
+        raise
+    except Exception:  # noqa: BLE001 - never disclose driver or socket details
+        raise AttachError("cdp_unavailable") from None
+    finally:
+        connection.close()
+
+
+class _PlaywrightCDPFallbackTab:
+    """Minimal origin-bound tab wrapper when `curllm_core.cdp` is not installed."""
+
+    def __init__(self, page: Any, target_id: str, expected_origin: str) -> None:
+        self._page = page
+        self.target_id = target_id
+        self.origin = expected_origin
+
+    def check_scope(self) -> None:
+        if _canonical_origin(str(self._page.url)) != self.origin:
+            raise AttachError("origin_drift")
+
+    def browser_pid(self) -> int:
+        session = self._page.context.new_cdp_session(self._page)
+        try:
+            info = session.send("SystemInfo.getProcessInfo")
+            for proc in info.get("processInfo") or []:
+                if proc.get("type") == "browser" and isinstance(proc.get("id"), int):
+                    return int(proc["id"])
+        finally:
+            session.detach()
+        raise AttachError("browser_pid_unavailable")
+
+    def obstructions(self, selector: str | None = None, *, element: Any = None, diagnose: bool = False) -> dict:
+        self.check_scope()
+        script = """(arg) => {
+            const el = arg.el || (arg.sel ? document.querySelector(arg.sel) : null);
+            const cookie = [...document.querySelectorAll('#mjp_cookie, [id*="cookie" i], [class*="cookie" i]')].filter(n => {
+                const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0;
+            }).length;
+            if (!el) return {target: 'missing', cookie_dialogs: cookie, dialogs: 0, overlays: 0, popups: 0};
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) return {target: 'hidden', cookie_dialogs: cookie, dialogs: 0, overlays: 0, popups: 0};
+            if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {
+                return {target: 'offscreen', cookie_dialogs: cookie, dialogs: 0, overlays: 0, popups: 0};
+            }
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const clear = !!top && (top === el || el.contains(top));
+            return {target: clear ? 'clear' : 'covered', cookie_dialogs: cookie, dialogs: 0, overlays: clear ? 0 : 1, popups: 0};
+        }"""
+        return dict(self._page.evaluate(script, {"el": element, "sel": selector}))
+
+    def preview(self) -> dict:
+        self.check_scope()
+        return {"dom_elements": [], "obstructions": self.obstructions()}
+
+    def run(self, payload: dict[str, Any], *, allow_input: bool = False) -> dict[str, Any]:
+        action = str(payload.get("action") or "").strip().lower()
+        self.check_scope()
+        if action == "wait":
+            secs = min(max(float(payload.get("seconds") or 0.5), 0.0), 30.0)
+            time.sleep(secs)
+            return {"action": action, "status": "passed"}
+        if action == "wait_selector":
+            sel = str(payload.get("selector") or "")
+            timeout_ms = int(min(max(float(payload.get("timeout_seconds") or 10.0), 0.1), 60.0) * 1000)
+            self._page.locator(sel).first.wait_for(state="visible", timeout=timeout_ms)
+            return {"action": action, "status": "passed"}
+        if action == "assert_url":
+            needle = str(payload.get("contains") or "")
+            ok = bool(needle) and needle in str(self._page.url)
+            return {"action": action, "status": "passed" if ok else "failed"}
+        if action == "assert_text":
+            needle = str(payload.get("contains") or "")
+            text = str(self._page.inner_text("body") or "")
+            ok = bool(needle) and needle in text
+            return {"action": action, "status": "passed" if ok else "failed"}
+        if not allow_input:
+            raise AttachError("input_not_allowed")
+        if action == "navigate":
+            url = str(payload.get("url") or "")
+            if _canonical_origin(url) != self.origin:
+                raise AttachError("origin_drift")
+            self._page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            self.check_scope()
+            return {"action": action, "status": "passed"}
+        if action == "click":
+            sel = str(payload.get("selector") or "")
+            rep = self.obstructions(sel)
+            if rep["target"] != "clear":
+                return {"action": action, "status": "failed", "error": rep["target"]}
+            self._page.locator(sel).first.click(timeout=10000)
+            self.check_scope()
+            return {"action": action, "status": "passed"}
+        if action == "fill":
+            sel = str(payload.get("selector") or "")
+            loc = self._page.locator(sel).first
+            ftype = str(loc.get_attribute("type") or "").lower()
+            ac = str(loc.get_attribute("autocomplete") or "").lower()
+            if ftype == "password" or "one-time-code" in ac or "password" in ac:
+                raise AttachError("secret_field_blocked")
+            loc.fill(str(payload.get("value") or ""), timeout=10000)
+            return {"action": action, "status": "passed"}
+        return {"action": "unknown", "status": "failed", "error": "unsupported_action"}
+
+
+@contextmanager
+def _open_playwright_cdp_fallback(
+    tab_url: str, *, cdp_port: int, target_id: str | None = None, timeout: float = 10.0
+) -> Iterator[_PlaywrightCDPFallbackTab]:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        raise AttachError(
+            "Install curllm or Playwright in the cotutorial environment to attach over CDP."
+        ) from None
+    expected = _canonical_origin(tab_url)
+    parts = urlsplit(tab_url)
+    if parts.query or parts.fragment or not 0 < timeout <= 60:
+        raise AttachError("invalid_tab_scope")
+    ws_url = _loopback_cdp_ws_url(cdp_port, timeout=timeout)
+    with sync_playwright() as driver:
+        try:
+            browser = driver.chromium.connect_over_cdp(ws_url, timeout=timeout * 1000)
+            matches: list[tuple[str, Any]] = []
+            for context in browser.contexts:
+                for page in context.pages:
+                    try:
+                        if _canonical_origin(str(page.url)) != expected:
+                            continue
+                    except AttachError:
+                        continue
+                    if parts.path not in ("", "/") and urlsplit(str(page.url)).path != parts.path:
+                        continue
+                    sess = context.new_cdp_session(page)
+                    try:
+                        ident = str(sess.send("Target.getTargetInfo")["targetInfo"]["targetId"])
+                    finally:
+                        sess.detach()
+                    if target_id is None or ident == target_id:
+                        matches.append((ident, page))
+            if len(matches) != 1:
+                raise AttachError("ambiguous_tab" if matches else "tab_not_found")
+            ident, page = matches[0]
+            tab = _PlaywrightCDPFallbackTab(page, ident, expected)
+            tab.check_scope()
+        except AttachError:
+            raise
+        except Exception:  # noqa: BLE001 - never disclose browser data from driver errors
+            raise AttachError("cdp_unavailable") from None
+        yield tab
+
+
 def _match_display(tab, display: str) -> None:
     # Older Twinerd inventories identify only the X display. A loopback port
     # alone could belong to the operator's desktop or another running VM.
@@ -174,12 +375,18 @@ def browser_session(
     novnc_url: str | None = None,
 ) -> Iterator[BoundTabSession]:
     """Use only the requested transport on the selected Twinerd display."""
+    curllm_open = None
+    cdp_err_cls: type[BaseException] = ()
     try:
         from curllm_core.cdp import CDPError, open_browser
+
+        curllm_open = open_browser
+        cdp_err_cls = CDPError
     except ImportError:
-        raise AttachError(
-            "Install curllm with curllm_core.cdp and Playwright in the cotutorial environment."
-        ) from None
+        if port is None:
+            raise AttachError(
+                "Install curllm with curllm_core.cdp for Firefox mode, or pass --cdp-port for Playwright CDP attach."
+            ) from None
 
     with ExitStack() as stack:
         try:
@@ -194,21 +401,27 @@ def browser_session(
                 raise AttachError(
                     "CDP endpoint does not match the selected Twinerd target"
                 )
-            tab = stack.enter_context(
-                open_browser(
-                    tab_url,
-                    cdp_port=port,
-                    target_id=target_id,
-                    display=display if port is None else None,
+            if curllm_open is not None:
+                tab = stack.enter_context(
+                    curllm_open(
+                        tab_url,
+                        cdp_port=port,
+                        target_id=target_id,
+                        display=display if port is None else None,
+                    )
                 )
-            )
+            else:
+                assert port is not None
+                tab = stack.enter_context(
+                    _open_playwright_cdp_fallback(tab_url, cdp_port=port, target_id=target_id)
+                )
             if port is not None and not endpoint:
                 _match_display(tab, display)
-        except CDPError as exc:
-            raise AttachError(str(exc)) from None
         except AttachError:
             raise
-        except Exception:  # noqa: BLE001 - redact driver and vault diagnostics at the boundary
+        except Exception as exc:  # noqa: BLE001 - redact driver and vault diagnostics at the boundary
+            if cdp_err_cls and isinstance(exc, cdp_err_cls):
+                raise AttachError(str(exc)) from None
             raise AttachError(
                 "Unable to attach curllm to the selected Twinerd browser"
             ) from None

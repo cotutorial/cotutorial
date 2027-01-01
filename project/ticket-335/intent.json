@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-335",
+  "summary": "Qualify *.cotutorial.md draft scenario discovery and validation",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-335/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/markdown_scenario.py",
+    "tests/test_markdown_scenario.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

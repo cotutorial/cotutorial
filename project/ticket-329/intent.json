@@ -24,5 +24,75 @@
   "stacks": [],
   "dependsOn": [],
   "conflictsWith": [],
-  "integrationTicket": null
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "6bb35f406e1468735032fc48fec714ce40e63685",
+    "targetBranch": "main",
+    "outcome": "The package holds no path of one specific home directory.",
+    "nonGoals": [
+      "No dispatch and no installation."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Explicit and PATH commands stay first; the fallback is resolved from the current home.",
+      "components": [
+        {
+          "name": "queue-dispatchers",
+          "paths": [
+            "src/cotutorial/queue_dispatchers.py",
+            "tests/test_queue_dispatchers.py"
+          ]
+        },
+        {
+          "name": "tutorial-data",
+          "paths": [
+            "src/cotutorial/data/builtin-templates.json",
+            "src/cotutorial/data/uribus-scenarios.json",
+            "tests/test_package_paths.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_package_paths.py tests/test_queue_dispatchers.py"
+        ],
+        "evidence": "Explicit and PATH commands take priority and the fallback only uses an executable in the current home."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_package_paths.py tests/test_queue_dispatchers.py"
+        ],
+        "evidence": "Both template resources use quoted paths for the current home and preserve the original commands."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_package_paths.py tests/test_queue_dispatchers.py"
+        ],
+        "evidence": "Missing and unusable interpreters and homes with spaces are exercised without starting a dispatcher."
+      }
+    ]
+  }
 }

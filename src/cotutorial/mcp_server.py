@@ -69,6 +69,18 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "markdown_plan",
+        "description": "Validate a single cotutorial.md / COTUTORIAL.md / *.cotutorial.md file and return its wave plan (read-only, never executes).",
+        "inputSchema": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+                "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -142,6 +154,30 @@ def call_mcp_tool(
     if name == "ecosystem_status":
         return discover_ecosystem_status()
 
+    if name == "markdown_plan":
+        from cotutorial.markdown_scenario import MarkdownScenarioError, parse_markdown_scenario
+        from cotutorial.runner import plan_tutorial
+
+        if set(args) != {"path"}:
+            raise ValueError("Expected only 'path' argument for markdown_plan")
+        raw_path = str(args.get("path") or "").strip()
+        if not raw_path:
+            raise ValueError("Missing required 'path' argument for markdown_plan")
+        try:
+            parsed = parse_markdown_scenario(raw_path, require_embedded_json=True)
+            tut, waves = plan_tutorial(raw_path)
+        except MarkdownScenarioError as exc:
+            raise ValueError(str(exc)) from exc
+        return {
+            "ok": True,
+            "path": str(parsed.path),
+            "kind": parsed.kind,
+            "title": parsed.title,
+            "execution_authorized": False,
+            "waves": waves,
+            "tutorial": tut.to_dict(),
+        }
+
     raise KeyError(f"Unknown MCP tool: {name}")
 
 
@@ -186,7 +222,8 @@ def handle_jsonrpc_message(
     if method == "tools/list":
         if profile == "full":
             from cotutorial.runner import MCP_TOOLS as full_tools
-            tools = [t for t in full_tools if t["name"] not in _LOCAL] + _local_tools()
+            markdown_tool = next(t for t in MCP_TOOLS if t["name"] == "markdown_plan")
+            tools = [t for t in full_tools if t["name"] not in _LOCAL and t["name"] != "markdown_plan"] + [markdown_tool] + _local_tools()
         else:
             tools = _local_tools() if profile == "local" else list_mcp_tools()
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}}
@@ -201,7 +238,7 @@ def handle_jsonrpc_message(
         if tool_name not in _LOCAL:
             if profile == "local":
                 return _jsonrpc_error(msg_id, -32601, "Unknown local tool")
-            if profile == "full":
+            if profile == "full" and tool_name != "markdown_plan":
                 from cotutorial.runner import handle_jsonrpc
                 return handle_jsonrpc(dict(raw_message))
         try:

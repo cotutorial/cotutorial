@@ -8,4 +8,7 @@ recursive-include include *.h
 recursive-include src/cotutorial/data *.json
 recursive-include contracts *.json
 recursive-include tests *.py
+include tests/fixtures/decide_conformance_vectors.json
+recursive-include tests/fixtures/evidence *.json *.jsonl
+recursive-include tests/fixtures/markdown_oql *.fixture *.oql
 global-exclude __pycache__ *.pyc target

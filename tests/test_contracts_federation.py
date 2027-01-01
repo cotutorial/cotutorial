@@ -197,7 +197,8 @@ def test_mcp_and_a2a_decide_parity() -> None:
     assert ok_mcp is not None
     ok_payload = json.loads(ok_mcp["result"]["content"][0]["text"])
     assert ok_payload["selected_uri"] == "proc://lockerless/secrets/list"
-    assert ok_payload["execution_allowed"] is True
+    assert ok_payload["decision"]["status"] == "proposed"
+    assert ok_payload["execution_allowed"] is ok_payload["decision"]["execution_allowed"] is False
 
     neg_mcp = handle_jsonrpc({
         "jsonrpc": "2.0",
@@ -207,7 +208,8 @@ def test_mcp_and_a2a_decide_parity() -> None:
     })
     assert neg_mcp is not None
     neg_payload = json.loads(neg_mcp["result"]["content"][0]["text"])
-    assert neg_payload["execution_allowed"] is False
+    assert neg_payload["decision"]["status"] == "blocked"
+    assert neg_payload["execution_allowed"] is neg_payload["decision"]["execution_allowed"] is False
     assert neg_payload["blocked_by_constraint"] == "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
 
     a2a_dec = handle_a2a_jsonrpc({
@@ -219,4 +221,6 @@ def test_mcp_and_a2a_decide_parity() -> None:
     d_res = a2a_dec["result"]["parts"][0]["data"]
     assert d_res["operation"] == "decide.route"
     assert d_res["result"]["selected_uri"] == "proc://lockerless/secrets/list"
+    assert d_res["result"]["decision"] == ok_payload["decision"]
+    assert d_res["result"]["execution_allowed"] is False
 

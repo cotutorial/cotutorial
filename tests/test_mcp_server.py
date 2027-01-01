@@ -22,7 +22,37 @@ def test_tools_list_exposes_expected_tools():
     resp = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
     assert resp is not None
     names = {tool["name"] for tool in resp["result"]["tools"]}
-    assert {"registry_search", "task_plan", "surfaces_discover", "ecosystem_status"} <= names
+    assert {"registry_search", "task_plan", "surfaces_discover", "ecosystem_status", "markdown_plan"} <= names
+
+
+def test_tools_call_markdown_plan(tmp_path):
+    doc = tmp_path / "cotutorial.md"
+    doc.write_text(
+        "# Single-file runbook\n\n```json\n"
+        + json.dumps({
+            "schema": "cotutorial.tutorial/v1",
+            "id": "single-file-demo",
+            "title": "Demo",
+            "steps": [{"id": "s1", "title": "Probe", "actor": "machine", "kind": "read"}],
+        })
+        + "\n```\n",
+        encoding="utf-8",
+    )
+    resp = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "markdown_plan", "arguments": {"path": str(doc)}}}
+    )
+    assert resp is not None
+    assert resp["result"]["isError"] is False
+    sc = resp["result"]["structuredContent"]
+    assert sc["ok"] is True
+    assert sc["execution_authorized"] is False
+    assert sc["tutorial"]["id"] == "single-file-demo"
+    assert sc["waves"] == [{"wave": 0, "id": "s1", "actor": "machine", "next_state": "ready_machine"}]
+
+    bad = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "markdown_plan", "arguments": {"path": str(tmp_path / "README.md")}}}
+    )
+    assert bad is not None and bad["error"]["code"] == -32602
 
 
 def test_tools_call_registry_search_and_task_plan():
@@ -86,6 +116,46 @@ def test_tools_call_surfaces_and_ecosystem_status(monkeypatch):
         {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "ecosystem_status", "arguments": {}}}
     )
     assert eco is not None and eco["result"]["structuredContent"]["schema"] == "cotutorial.ecosystem-status/v1"
+
+
+def test_full_profile_exposes_markdown_plan(tmp_path):
+    listed = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 30, "method": "tools/list"},
+        profile="full",
+    )
+    assert listed is not None
+    names = {tool["name"] for tool in listed["result"]["tools"]}
+    assert "markdown_plan" in names
+
+    doc = tmp_path / "cotutorial.md"
+    doc.write_text(
+        "# Single-file runbook\n\n```json\n"
+        + json.dumps({
+            "schema": "cotutorial.tutorial/v1",
+            "id": "full-profile-demo",
+            "title": "Demo",
+            "steps": [{"id": "s1", "title": "Probe", "actor": "machine", "kind": "read"}],
+        })
+        + "\n```\n",
+        encoding="utf-8",
+    )
+    called = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "markdown_plan", "arguments": {"path": str(doc)}}},
+        profile="full",
+    )
+    assert called is not None
+    assert called["result"]["isError"] is False
+    sc = called["result"]["structuredContent"]
+    assert sc["ok"] is True
+    assert sc["execution_authorized"] is False
+    assert sc["tutorial"]["id"] == "full-profile-demo"
+
+    bad = mcp_server.handle_jsonrpc_message(
+        {"jsonrpc": "2.0", "id": 32, "method": "tools/call", "params": {"name": "markdown_plan", "arguments": {"path": str(tmp_path / "README.md")}}},
+        profile="full",
+    )
+    assert bad is not None and bad["error"]["code"] == -32602
+
 
 
 def test_fail_closed_errors_and_stdio_loop():

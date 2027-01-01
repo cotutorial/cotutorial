@@ -381,3 +381,74 @@ def test_probe_http_compression_and_subdomain_delete() -> None:
     tpl = get_template("plesk-panel-nginx-publish")
     assert tpl is not None
     assert "probe-http" in json.dumps(tpl["steps"][-1], ensure_ascii=False)
+
+
+def test_query_dns_ds_and_authoritative_tcp_parsers():
+    from types import SimpleNamespace
+    from cotutorial.plesk_panel import query_authoritative_tcp, query_dns_ds
+
+    ds_stdout = (
+        ";; flags: qr aa; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1\n"
+        ";; ANSWER SECTION:\n"
+        "mikrouslugi.pl.\t86400\tIN\tDS\t54540 13 2 DEADBEEF\n"
+        "mikrouslugi.pl.\t86400\tIN\tDS\t54540 13 4 CAFEBABE\n"
+    )
+    empty_ds_stdout = (
+        ";; flags: qr aa; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1\n"
+        ";; AUTHORITY SECTION:\n"
+        "pl.\t3600\tIN\tSOA\ta-dns.pl. dnsmaster.nask.pl. 1 900 300 2592000 3600\n"
+    )
+    with patch("cotutorial.plesk_panel.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=ds_stdout)):
+        res = query_dns_ds("mikrouslugi.pl", nameservers=("a-dns.pl", "f-dns.pl"))
+    assert res["has_ds"] is True
+    assert res["safe_to_delegate"] is False
+    assert res["max_ttl"] == 86400
+    assert res["servers"]["a-dns.pl"]["ds_count"] == 2
+
+    with patch("cotutorial.plesk_panel.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=empty_ds_stdout)):
+        clean = query_dns_ds("fabless.pl", nameservers=("a-dns.pl", "f-dns.pl"))
+    assert clean["has_ds"] is False
+    assert clean["safe_to_delegate"] is True
+
+    auth_stdout = (
+        ";; flags: qr aa; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n"
+        ";; ANSWER SECTION:\n"
+        "mikrouslugi.pl.\t86400\tIN\tA\t217.160.250.222\n"
+    )
+    with patch("cotutorial.plesk_panel.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=auth_stdout)):
+        ans = query_authoritative_tcp("mikrouslugi.pl", "A", "apollo.ns.cloudflare.com")
+    assert ans["ok"] is True and ans["aa"] is True and ans["answers"] == ["217.160.250.222"]
+
+
+def test_get_mail_safe_degrades_on_subdomain_500():
+    class Mail500Client(FakePleskClient):
+        def request_json(self, method: str, path: str, payload=None, *, timeout=None):
+            if path.endswith("/mail"):
+                raise PleskPanelError("Internal Server Error", code="PLS-HTTP-500")
+            return super().request_json(method, path, payload, timeout=timeout)
+
+    client = Mail500Client()
+    res = client.get_mail_safe(634)
+    assert res["available"] is False
+    assert res["reason"] == "plesk_subdomain_mail_endpoint_500"
+
+
+def test_probe_tls_after_issue_retries_through_async_nginx_reload():
+    from cotutorial.plesk_panel import _probe_tls_after_issue
+
+    calls = []
+
+    def _flaky_probe(host: str):
+        calls.append(host)
+        if len(calls) < 3:
+            raise OSError("self-signed certificate during nginx reload")
+        return {"host": host, "covers_host": True, "subject_cn": host}
+
+    with patch("cotutorial.plesk_panel.probe_tls", side_effect=_flaky_probe), \
+         patch("cotutorial.plesk_panel.time.sleep") as mock_sleep:
+        out = _probe_tls_after_issue("radar.fabless.pl", attempts=5, delay_seconds=1.0)
+    assert out["covers_host"] is True
+    assert len(calls) == 3
+    assert mock_sleep.call_count == 2
+
+

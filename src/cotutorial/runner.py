@@ -36,6 +36,7 @@ from cotutorial.auth import (
 )
 from cotutorial.models import Tutorial, TutorialRun, TutorialStep
 from cotutorial.action_routing import display_commands
+from cotutorial.markdown_scenario import is_supported_markdown_scenario, parse_markdown_scenario
 from cotutorial.oqllm_bridge import (
     analyze_blocker,
     generate_tutorial,
@@ -78,11 +79,13 @@ def _run_search_directories(base: Optional[Path] = None) -> List[Path]:
     return dirs
 
 
-def save_run(run: TutorialRun, tutorial: Tutorial, base: Optional[Path] = None) -> Path:
+def save_run(run: TutorialRun, tutorial: Tutorial, base: Optional[Path] = None, *, markdown_check: bool = False) -> Path:
     rdir = runs_directory(base)
     rdir.mkdir(parents=True, exist_ok=True)
     path = rdir / f"{run.run_id}.json"
     payload = {"schema": "cotutorial.run-state/v1", "saved_at": int(time.time()), "tutorial": tutorial.to_dict(), "run": run.to_dict()}
+    if markdown_check:
+        payload["markdown_check"] = True
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     path.write_text(text, encoding="utf-8")
     if not os.environ.get("COTUTORIAL_RUNS_DIR"):
@@ -92,7 +95,7 @@ def save_run(run: TutorialRun, tutorial: Tutorial, base: Optional[Path] = None) 
     return path
 
 
-def load_run(run_id: str, base: Optional[Path] = None) -> tuple[Tutorial, TutorialRun]:
+def _read_run_state(run_id: str, base: Optional[Path] = None) -> tuple[Path, Dict[str, Any]]:
     dirs = _run_search_directories(base)
     path: Optional[Path] = None
     for candidate_dir in dirs:
@@ -103,7 +106,23 @@ def load_run(run_id: str, base: Optional[Path] = None) -> tuple[Tutorial, Tutori
     if path is None:
         searched = ", ".join(str(d) for d in dirs)
         raise FileNotFoundError(f"Run state not found: {run_id} (searched: {searched})")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+def refuse_markdown_resume(run_id: str) -> None:
+    """A check of a Markdown scenario is saved for reading; resuming it would run the document."""
+    try:
+        state = _read_run_state(run_id)[1]
+    except (FileNotFoundError, ValueError):
+        return  # load_run reports a missing or damaged state
+    if state.get("markdown_check"):
+        raise TutorialNotFoundError(
+            f"Run '{run_id}' is a check of a Markdown scenario; running it is not supported."
+        )
+
+
+def load_run(run_id: str, base: Optional[Path] = None) -> tuple[Tutorial, TutorialRun]:
+    path, data = _read_run_state(run_id, base)
     if path.stem.startswith("google_scan_") or "scan" in data:
         raise ValueError("Read-only scan snapshot. Use google-scan --status RUN_ID.")
     tut = Tutorial.from_dict(data["tutorial"])
@@ -372,6 +391,49 @@ def _timed_out_probe(command: str, timeout: int, exc: subprocess.TimeoutExpired)
     return result
 
 
+def _artifact_path(entry: Any) -> Optional[Path]:
+    """Return a declared artifact path when it stays inside the working directory."""
+    if not isinstance(entry, str) or not entry.strip():
+        return None
+    path = Path(entry)
+    if path.is_absolute() or ".." in path.parts:
+        return None
+    # A link anywhere on the way would let the bound name point at some other file.
+    if any(parent.is_symlink() for parent in (path, *path.parents)):
+        return None
+    return path
+
+
+def _artifact_digests(declared: Any) -> tuple[List[Dict[str, Any]], List[str]]:
+    """Hash the files a probe declares as its output; every one that cannot be bound is a failure."""
+    if not isinstance(declared, list) or not declared:
+        return [], ["probe artifacts must be a non-empty list of relative paths"]
+    bound: List[Dict[str, Any]] = []
+    failures: List[str] = []
+    for entry in declared:
+        path = _artifact_path(entry)
+        if path is None:
+            failures.append(f"artifact {entry!r} must be a relative path without '..' or symlinks")
+            continue
+        if any(item["path"] == entry for item in bound):
+            failures.append(f"artifact {entry!r} is declared twice")
+            continue
+        if not path.is_file():
+            failures.append(f"artifact {entry!r} is missing or not a regular file")
+            continue
+        try:
+            digest, size = hashlib.sha256(), 0
+            with path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+        except OSError as exc:
+            failures.append(f"artifact {entry!r} is unreadable: {type(exc).__name__}")
+            continue
+        bound.append({"path": entry, "bytes": size, "sha256": digest.hexdigest()})
+    return bound, failures
+
+
 def _probe_shell(
     probe: Dict[str, Any],
     *,
@@ -412,6 +474,10 @@ def _probe_shell(
         "stdoutSha256": hashlib.sha256(stdout.encode("utf-8")).hexdigest(),
     }
     failures = _probe_expectation_failures(probe, exit_code=res.returncode, stdout=stdout, stderr=stderr)
+    if "artifacts" in probe:
+        artifacts, artifact_failures = _artifact_digests(probe["artifacts"])
+        result["artifacts"] = artifacts
+        failures.extend(artifact_failures)
     if failures:
         # The command usually says why it failed on stderr; without it the operator only sees
         # "EXPECT exit 0, got 1". Redacted and truncated so a failure message stays shareable.
@@ -679,7 +745,27 @@ def _unknown_tutorial_message(target: str) -> str:
     )
 
 
+def is_local_markdown_scenario(target: str) -> bool:
+    """Whether a target names a local Markdown scenario, also when the file is missing."""
+    resolved = _resolve_target_from_url(target)
+    return bool(resolved) and not resolved.startswith(("http://", "https://")) and is_supported_markdown_scenario(resolved)
+
+
+def refuse_markdown_run(target: str) -> None:
+    """Every command that can execute a plan calls this before it reads the target.
+
+    A plan that was read or rendered with variables no longer shows where it came from.
+    """
+    if is_local_markdown_scenario(target):
+        raise TutorialNotFoundError(
+            f"'{target}' is a Markdown scenario. It can only be read and checked, with "
+            "`cotutorial plan` or `cotutorial verify`; running it is not supported."
+        )
+
+
 def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm: bool = True) -> Tutorial:
+    # A document name never reaches the registry or a model.
+    refuse_markdown_run(target)
     resolved = _resolve_target_from_url(target)
     if resolved and not resolved.startswith(("http://", "https://")):
         local_path = Path(resolved).expanduser()
@@ -711,8 +797,20 @@ def _resolve_tutorial(target: str, *, template_id: Optional[str] = None, use_llm
 
 
 def plan_tutorial(target: str, *, template_id: Optional[str] = None) -> tuple[Tutorial, List[Dict[str, Any]]]:
-    tut = _resolve_tutorial(target, template_id=template_id, use_llm=False)
+    if is_local_markdown_scenario(target):
+        tut = _read_markdown_plan(_resolve_target_from_url(target))
+    else:
+        tut = _resolve_tutorial(target, template_id=template_id, use_llm=False)
     return tut, tut.validate()
+
+
+def _read_markdown_plan(target: str) -> Tutorial:
+    """The one plan block of a local Markdown scenario. Nothing in the document runs."""
+    try:
+        found = parse_markdown_scenario(Path(target).expanduser(), require_embedded_json=True)
+        return Tutorial.from_dict(found.plan or {})
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise TutorialNotFoundError(f"Markdown scenario '{target}' has no valid plan: {exc}") from exc
 
 
 def verify_tutorial(
@@ -721,9 +819,12 @@ def verify_tutorial(
     template_id: Optional[str] = None,
     use_llm: bool = False,
     allow_shell_probes: bool = False,
+    from_markdown: bool = False,
 ) -> tuple[Tutorial, TutorialRun]:
+    """Run only the read probes. `from_markdown` marks a rendered copy of a Markdown scenario."""
     return run_tutorial(
         target, template_id=template_id, dry_run=True, yes=False, use_llm=use_llm, allow_shell_probes=allow_shell_probes,
+        markdown_check=from_markdown or is_local_markdown_scenario(target),
     )
 
 
@@ -1054,14 +1155,21 @@ def run_tutorial(
     surface_uribus_log: Optional[Path] = None,
     routed_plan: Optional[Dict[str, Any]] = None,
     max_workers: Optional[int] = None,
+    markdown_check: bool = False,
 ) -> tuple[Tutorial, TutorialRun]:
     effective_workers = _resolve_max_workers(max_workers)
+    if markdown_check and (yes or not dry_run or resume_run_id or executor != "standard"):
+        raise ValueError("A Markdown scenario can only be checked with read probes")
     if resume_run_id:
+        refuse_markdown_resume(resume_run_id)
         tut, existing_run = load_run(resume_run_id)
         step_results = dict(existing_run.step_results)
         run_id = existing_run.run_id
     else:
-        tut = _resolve_tutorial(target, template_id=template_id, use_llm=use_llm)
+        if markdown_check and is_local_markdown_scenario(target):
+            tut = plan_tutorial(target)[0]
+        else:
+            tut = _resolve_tutorial(target, template_id=template_id, use_llm=use_llm)
         step_results, run_id = {}, f"run_{tut.id}_{secrets.token_hex(4)}"
 
     waves = tut.validate()
@@ -1617,7 +1725,7 @@ def run_tutorial(
         run_id=run_id, tutorial_id=tut.id, plan_hash=tut.plan_hash, overall_status=overall_status,
         step_results=step_results, waves=waves, oqllm_analysis=analysis,
     )
-    save_run(run, tut)
+    save_run(run, tut, markdown_check=markdown_check)
     if receipt_out:
         from cotutorial.run_receipt import build_run_receipt, write_run_receipt
 

@@ -1,0 +1,21 @@
+VERSION: 6
+SCENARIO: Atlas qualification evidence review
+DESCRIPTION: Read-only review of reported evidence; no task execution, publication or acceptance.
+TASK atlas backlog index presence:
+  NAME 'Atlas backlog index presence only'
+  PROBE file_contains development/walidacja/r677/ALL-OPEN-BACKLOG.json canonical_tasks
+TASK common version qualification:
+  NAME 'Review independent common version evidence'
+  PROBE needs_probe
+TASK twin bench comparison:
+  NAME 'Review independently labeled comparison'
+  PROBE needs_probe
+TASK twin graph qualification:
+  NAME 'Review graph evidence and dependencies'
+  PROBE needs_probe
+TASK twin owner outcome:
+  NAME 'Review owner outcome measurements'
+  PROBE needs_probe
+TASK reactor outcome:
+  NAME 'Review independent end to end result'
+  PROBE needs_probe

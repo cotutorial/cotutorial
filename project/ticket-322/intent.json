@@ -1,0 +1,30 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-322",
+  "summary": "Compile an explicitly selected Markdown OQL block with from-oql",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-322/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/cli.py",
+    "src/cotutorial/markdown_oql.py",
+    "src/cotutorial/models.py",
+    "src/cotutorial/oql_bridge.py",
+    "src/cotutorial/oql_config_bridge.py",
+    "tests/fixtures/markdown_oql/**",
+    "tests/test_markdown_oql.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

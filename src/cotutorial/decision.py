@@ -19,6 +19,7 @@ from cotutorial.nl_plan import benchmark_fallback, dns_plan, recommendation
 from cotutorial.subactor_plan import subactor_plan
 
 SYSTEM_ONE_DECISION_SCHEMA = "cotutorial.decision/v1"
+MAX_REMOTE_DECIDE_CANDIDATES = 8
 
 _HUMAN_BOUNDARY_KEYWORDS = (
     "2fa",
@@ -128,7 +129,13 @@ _QUERY_STOPWORDS = frozenset(
 _LOCKERLESS_QUERY_HINTS = frozenset({"lockerless", "sekret", "sekretow", "haslo", "hasla", "wpisy", "wpis", "lease", "share", "audyt", "audit", "approval", "akceptacj", "vault"})
 _GENERIC_INTENT_WORDS = frozenset(
     {"show", "get", "please", "check", "inspect", "read", "status", "state", "pokaz", "podaj", "sprawdz",
-     "odczytaj", "stan", "prosze"},
+     "odczytaj", "stan", "prosze", "list", "lista", "approval", "approvals"},
+)
+
+# A request that opens with one of these only asks to see something.
+_READ_VERBS = frozenset(
+    {"show", "list", "display", "review", "inspect", "check",
+     "pokaz", "lista", "wyswietl", "przeglad", "przegladaj", "sprawdz"},
 )
 
 
@@ -139,23 +146,52 @@ def _fold_tokens(text: str) -> list[str]:
     return [tok for tok in "".join(cleaned).split() if tok and tok not in _QUERY_STOPWORDS]
 
 
+def _routing_subjects(tokens: list[str]) -> set[str]:
+    return {t for t in tokens if len(t) >= 3 and t not in _GENERIC_INTENT_WORDS}
+
+
 def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[str, dict[str, Any]], catalog_lines: list[str]) -> tuple[str, dict[str, float]]:
     if not uris:
         return "", {}
 
     q_toks = _fold_tokens(safe_query)
     q_stems = {t[:5] for t in q_toks if len(t) >= 3}
-    subjects = {t[:5] for t in q_toks if len(t) >= 3 and t not in _GENERIC_INTENT_WORDS}
-    wants_lockerless = any(any(h in t for h in _LOCKERLESS_QUERY_HINTS) for t in q_toks)
+    subjects = _routing_subjects(q_toks)
+    # Keep whole words for eligibility. The short prefixes used for ranking
+    # otherwise turn "przegląd" (review) into "przeglądarkę" (browser).
+    # Some Polish triggers declare plural endings separately, e.g. szablon(y|ow).
+    subjects |= {t.removesuffix(s) for t in subjects for s in ("y", "ow") if len(t) >= 7 and t.endswith(s)}
+    status_words = {"health", "zdrowie", "status", "stan", "ping"}
+    product_status = (
+        "cotutorial" in q_toks
+        and set(q_toks) <= _GENERIC_INTENT_WORDS | status_words | {"cotutorial"}
+        and bool(status_words.intersection(q_toks))
+    )
+    wants_lockerless = any(t.startswith(h) for t in q_toks for h in _LOCKERLESS_QUERY_HINTS)
+
+    asks_to_read = next((t for t in q_toks if t not in {"please", "prosze"}), "") in _READ_VERBS
 
     raw_weights: list[float] = []
     for uri, line in zip(uris, catalog_lines):
         op = meta_by_uri.get(uri) or {}
-        op_toks = _fold_tokens(f"{op.get('id', '')} {uri} {line}")
-        op_stems = {t[:5] for t in op_toks if len(t) >= 3}
-        if not subjects & op_stems:
+        # A shared noun is not enough: "list project owners" must not propose
+        # the removal of a project member.
+        if asks_to_read and op.get("mutates"):
             raw_weights.append(0.0)
             continue
+        # Descriptions can rank a candidate, but cannot nominate one. For example,
+        # "owner" occurs in the description of a secret operation. Neither that
+        # word nor the shared service prefix identifies the requested operation.
+        nl = op.get("nl") or {}
+        triggers = [*(nl.get("pl") or []), *(nl.get("en") or [])]
+        literals = " ".join(str(t).partition("(?<")[0] for t in triggers)
+        path = uri.partition("://")[2].partition("/")[2]
+        topics = _routing_subjects(_fold_tokens(f"{op.get('id', '')} {path} {literals}"))
+        if not subjects.intersection(topics) and not (product_status and op.get("id") == "health"):
+            raw_weights.append(0.0)
+            continue
+        op_toks = _fold_tokens(f"{op.get('id', '')} {uri} {line}")
+        op_stems = {t[:5] for t in op_toks if len(t) >= 3}
         _idx, score = match_intent(safe_query, [line])
         weight = max(0.01, float(score))
 
@@ -171,8 +207,7 @@ def _local_score_candidates(safe_query: str, uris: list[str], meta_by_uri: dict[
         if id_toks and id_toks & set(q_toks):
             weight += 0.25
 
-        nl = op.get("nl") or {}
-        for trig in (*(nl.get("pl") or []), *(nl.get("en") or [])):
+        for trig in triggers:
             trig_s = str(trig)
             if "(?<" in trig_s or "[" in trig_s:
                 continue
@@ -246,7 +281,7 @@ def decide_action_uri(
     timeout: float = 30.0,
     catalog: DiagnosticCatalog | None = None,
 ) -> dict[str, Any]:
-    """Decide through the existing policy or an explicitly admitted diagnostic catalog."""
+    """Recommend a route without granting execution, including in auto mode."""
     if catalog is None:
         from cotutorial.repo_registry import diagnostic_catalog_from_env
 
@@ -307,7 +342,7 @@ def decide_action_uri(
 
     selected_uri: str = ""
     risk_score: int = 2
-    execution_allowed: bool = not negated
+    positive_vote = False
     probabilities: dict[str, Any] = {}
     decision_source = "local-deterministic"
     decide_receipt_id: str | None = None
@@ -325,13 +360,23 @@ def decide_action_uri(
     ) if use_remote else []
     benchmark = None
     failure = None
+    remote_candidate_uris = candidate_uris
+    if targets and candidates is None and len(candidate_uris) > MAX_REMOTE_DECIDE_CANDIDATES:
+        _, local_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
+        ranked_uris = [
+            uri for uri, prob in sorted(local_probs.items(), key=lambda kv: kv[1], reverse=True) if prob > 0
+        ][:MAX_REMOTE_DECIDE_CANDIDATES]
+        if ranked_uris:
+            remote_candidate_uris = ranked_uris
+        else:
+            targets = []
     if targets:
         payload = {
             "timeout": max(15, min(round(timeout), 120)),
             "keep_alive": 300,
             "state": {"query": safe_query, "slots": slots, "negated": negated, "autonomy_mode": autonomy_mode},
             "questions": [
-                {"id": "action_uri", "type": "choice", "question": "Select canonical Action URI for query", "options": candidate_uris},
+                {"id": "action_uri", "type": "choice", "question": "Select canonical Action URI for query", "options": remote_candidate_uris},
                 {"id": "risk_score", "type": "score", "question": "Operational risk 1=read 2=mutate 3=secret-or-destructive", "options": ["1", "2", "3"]},
                 {"id": "execution_allowed", "type": "noul", "question": "Is automatic execution safe and not negated by the user?", "options": ["true", "false"]},
             ],
@@ -366,7 +411,7 @@ def decide_action_uri(
                     break
                 answers = remote.get("answers") or {}
                 cand_choice = str(answers.get("action_uri") or "")
-                if cand_choice in candidate_uris:
+                if cand_choice in remote_candidate_uris:
                     raw_exec = answers.get("execution_allowed")
                     if not isinstance(raw_exec, (bool, str)):
                         failure = "invalid_vote"
@@ -377,10 +422,10 @@ def decide_action_uri(
                         risk_score = max(1, min(3, round(float(answers.get("risk_score", 2)))))
                     except (TypeError, ValueError):
                         risk_score = _risk_for_operation(meta_by_uri.get(cand_choice), cand_choice)
-                    if isinstance(raw_exec, bool):
-                        execution_allowed = raw_exec
-                    elif isinstance(raw_exec, str):
-                        execution_allowed = raw_exec.strip().lower() in ("true", "1", "yes", "allow")
+                    positive_vote = (
+                        raw_exec if isinstance(raw_exec, bool)
+                        else raw_exec.strip().lower() in ("true", "1", "yes", "allow")
+                    )
                     risk_score = max(risk_score, _risk_for_operation(meta_by_uri.get(cand_choice), cand_choice))
                     selected_uri = cand_choice
                     failure = None
@@ -392,51 +437,55 @@ def decide_action_uri(
                 if answers.get("execution_allowed") is not True:
                     break
             except urllib.error.HTTPError as error:
-                failure = "http_error"
+                failure = "timeout" if error.code == 504 else "http_error"
                 if error.code < 500:
                     break
+            except TimeoutError:
+                failure = "timeout"
+            except urllib.error.URLError as error:
+                failure = "timeout" if isinstance(error.reason, TimeoutError) else "inference_error"
             except (OSError, ValueError, TypeError, AttributeError, OverflowError):
                 failure = "inference_error"
 
     if not selected_uri:
         selected_uri, uri_probs = _local_score_candidates(safe_query, candidate_uris, meta_by_uri, candidate_lines)
         risk_score = _risk_for_operation(meta_by_uri.get(selected_uri), selected_uri)
-        execution_allowed = bool(selected_uri) and not negated
+        positive_vote = bool(selected_uri) and not negated
         probabilities = {
             "action_uri": uri_probs,
             "risk_score": {str(i): (1.0 if i == risk_score else 0.0) for i in (1, 2, 3)},
-            "execution_allowed": {"true": float(execution_allowed), "false": float(not execution_allowed)},
+            "execution_allowed": {"true": float(positive_vote), "false": float(not positive_vote)},
         }
 
     # NUL-020 deterministic cross-question Policy-DSL constraint enforcement
     blocked_by_constraint: str | None = None
     if failure:
-        execution_allowed = False
         blocked_by_constraint = failure
     elif not selected_uri and not negated:
         blocked_by_constraint = "no_match"
-    elif negated or not execution_allowed:
-        execution_allowed = False
+    elif negated or not positive_vote:
         blocked_by_constraint = "POLICY-NOUL-NEGATION-BLOCKS-EXECUTION"
     elif autonomy_mode == "suggest" and risk_score >= 2:
-        execution_allowed = False
         blocked_by_constraint = "POLICY-AUTONOMY-SUGGEST-GATE"
     elif autonomy_mode == "confirm" and risk_score >= 3:
-        execution_allowed = False
         blocked_by_constraint = "POLICY-AUTONOMY-CONFIRM-GATE"
 
+    # A model or local vote can support a proposal. Only the execution
+    # boundary can grant permission, so both public flags follow the preview.
+    status = "proposed"
+    if blocked_by_constraint:
+        status = "clarify" if blocked_by_constraint == "no_match" else "blocked"
+    decision = recommendation(
+        uri=selected_uri, risk=risk_score, status=status, reason=blocked_by_constraint or "policy",
+    )
     selected = meta_by_uri.get(selected_uri) or {}
     return {
         "schema": SYSTEM_ONE_DECISION_SCHEMA,
-        "decision": recommendation(
-            uri=selected_uri, risk=risk_score,
-            status="proposed" if execution_allowed else "clarify" if blocked_by_constraint == "no_match" else "blocked",
-            reason=blocked_by_constraint or "policy",
-        ),
+        "decision": decision,
         "selected_uri": selected_uri,
         "title": selected.get("title") or selected.get("summary", ""),
         "risk_score": risk_score,
-        "execution_allowed": execution_allowed,
+        "execution_allowed": decision["execution_allowed"],
         "blocked_by_constraint": blocked_by_constraint,
         "negated": negated,
         "slots": slots,

@@ -3,12 +3,12 @@
   "schema": "wellmanifest.docs/document/v2",
   "id": "atlas-r638-n01-cotutorial-acceptance",
   "kind": "analysis",
-  "version": 1,
+  "version": 2,
   "title": "Atlas r6.38 N01 — pełny lokalny odbiór CoTutorial (c32bf85) i readback GOV-WORK-START-001",
   "status": "proposed",
   "owner": "cotutorial/cotutorial",
   "scope": "repository",
-  "updated": "2026-12-28",
+  "updated": "2026-12-30",
   "source_revision": "c32bf854229e8bc610b6b52b18d7d715d5d26704",
   "priority": "P1",
   "evidence": [
@@ -24,6 +24,9 @@
 
 W czystym, zarządzanym worktree `ticket-267` na rewizji **`c32bf854229e8bc610b6b52b18d7d715d5d26704`** (po PR `#341`–`#344`) wykonano pełny lokalny odbiór `cotutorial/cotutorial` bez obchodzenia bramek governance i bez modyfikowania obcych gałęzi lub plików w primary checkoutcie.
 
+<!-- docs:section details -->
+## Wyniki lokalnych testów
+
 - **Jądro Rust (`crates/cotutorial-kernel`):** `cargo build --release --locked` dał powtarzalny binarnie SHA-256 **`49240031db71cb1a23ad2e839abbe1128bd83c483ac5f551a87359d06e2be37d`** (identyczny z primary i `semcod/apifit#39`). `cargo test --locked`: **`9 passed; 0 failed`**.
 - **CLI i semantyka negacji:** `cotutorial 0.12.0 (source=0.12.0@c32bf85, sorust:source-dev abi=v1 rust=49240031db71)`, **`32` subkomendy**, `detect_negation()`: **`8/8`**.
 - **Wymiana Python → Node `v20.19.5`:** `1`/`1.0`/`1e0` → `true`, `true` → `false` (zgodność numeryczna JSON Schema).
@@ -32,7 +35,7 @@ W czystym, zarządzanym worktree `ticket-267` na rewizji **`c32bf854229e8bc610b6
   - Jedyna porażka: `tests/test_runner_honesty.py::test_a_timeout_is_reported_with_its_budget_command_and_output` (linia `80`) — obcięcie komunikatu timeoutu w długiej ścieżce `.worktrees/ticket-267--.../.venv/bin/python` powoduje utratę fragmentu `time.sleep` w `result["message"]`. Nie poprawiano poza zakresem `ticket-267`; zalecany osobny krótki bilet bugfix.
 - **`wellman check` (`v0.29.1`):** **`0 error(s), 4 warning(s)`** (`GOV-REQUIREMENT-UNVERIFIED`, `GOV-SECRET-PATTERN-003`, `GOV-BENEFIT-001` `uribus`, `GOV-BENEFIT-001` `urtlog`).
 
-<!-- docs:section readback -->
+<!-- docs:section validation -->
 ## Readback `GOV-WORK-START-001`, `GOV-PACKAGING-003` i granica Docker
 
 1. **`GOV-WORK-START-001` (`refs/heads/ticket/224-subactor-chat-evidence`):**
@@ -44,7 +47,7 @@ W czystym, zarządzanym worktree `ticket-267` na rewizji **`c32bf854229e8bc610b6
 3. **Granica Docker i produkcja:**
    - `.governance/manifest.json` ustawia `docker.required: false`, a w repozytorium jest **`0` plików `Dockerfile*` / `compose*.yaml`**. Docker runtime, live MCP i produkcja pozostają **`NOT_RUN` / `HOLD`**.
 
-<!-- docs:section recommendations -->
+<!-- docs:section risks -->
 ## Zalecenia (bez automatycznych mutacji)
 
 1. Otworzyć osobny mały bilet `application` na skrócenie lub wypisanie ogona komendy w komunikacie timeoutu (`tests/test_runner_honesty.py:80`), aby pełny `pytest` przechodził w 100% również w długich ścieżkach `wellmanifest/worktrees` v5.

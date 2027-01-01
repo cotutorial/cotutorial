@@ -1,7 +1,7 @@
 # Ticket 329: Resolve launcher and example paths for the current home directory
 
 - **ID**: ticket-329
-- **Owner**: agent:codex
+- **Owner**: agent:claude
 - **Status**: IN_PROGRESS
 - **Workflow state**: VALIDATION
 - **Created**: 2026-12-30
@@ -17,6 +17,9 @@ prefix in the displayed commands. Retain the original targets and dry-run
 scope. Keep the two touched dispatcher files compatible with the project's
 Python checks. Leave return codes available to the existing result handlers.
 No dispatch, active installation or publication is authorized.
+
+On 2027-01-01 the owner approved publishing this ticket. agent:claude took it
+over from agent:codex; the code is unchanged and main is merged in.
 
 ## Acceptance criteria
 

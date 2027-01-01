@@ -306,6 +306,79 @@ class PleskClient:
                     return item
         return None
 
+    def get_mail_safe(self, domain_id: int) -> Dict[str, Any]:
+        """Read domain mail settings, degrading gracefully on Plesk 18.0.83 subdomain HTTP 500."""
+        try:
+            _, res = self.request_json("GET", f"/domains/{int(domain_id)}/mail")
+            return {"available": True, "domain_id": int(domain_id), "mail": res}
+        except PleskPanelError as exc:
+            if exc.code == "PLS-HTTP-500":
+                return {
+                    "available": False,
+                    "domain_id": int(domain_id),
+                    "reason": "plesk_subdomain_mail_endpoint_500",
+                }
+            raise
+
+    def _cf_session_headers(self) -> Tuple[urllib.request.OpenerDirector, Dict[str, str]]:
+        opener = self.open_panel_opener()
+        with opener.open(f"{self.base_url}/modules/cloudflaredns/index.php/", timeout=self.timeout) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+        m = re.search(r'name="forgery_protection_token"[^>]*content="([^"]+)"', html)
+        headers: Dict[str, str] = {"Content-Type": "application/json", "Accept": "application/json"}
+        if m:
+            headers["X-Forgery-Protection-Token"] = m.group(1)
+            headers["X-Requested-With"] = "XMLHttpRequest"
+        return opener, headers
+
+    def list_cloudflaredns_domains(self) -> List[Dict[str, Any]]:
+        """Read Plesk Cloudflare DNS module domain rows (module state is never public DNS proof)."""
+        opener, _ = self._cf_session_headers()
+        with opener.open(f"{self.base_url}/modules/cloudflaredns/index.php/api/domain", timeout=self.timeout) as resp:
+            raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+        rows = raw if isinstance(raw, list) else raw.get("data", raw.get("domains", []))
+        return [
+            {
+                k: row.get(k)
+                for k in (
+                    "uuid",
+                    "name",
+                    "isImported",
+                    "isSyncEnabled",
+                    "nameServers",
+                    "lastOperationName",
+                    "lastOperationStatus",
+                    "CFStatus",
+                )
+                if isinstance(row, dict) and k in row
+            }
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict)
+        ]
+
+    def export_cloudflaredns_domain(self, domain: str) -> Dict[str, Any]:
+        """Export a Plesk zone via the Cloudflare DNS module and return redacted module status."""
+        norm = validate_domain(domain)
+        opener, headers = self._cf_session_headers()
+        req = urllib.request.Request(
+            f"{self.base_url}/modules/cloudflaredns/index.php/api/domain/export",
+            data=json.dumps({"domainNameList": [norm]}).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with opener.open(req, timeout=max(self.timeout, 45.0)) as resp:
+            resp.read()
+        rows = self.list_cloudflaredns_domains()
+        match = next((r for r in rows if str(r.get("name") or "").lower() == norm), None)
+        return redact_plesk_output(
+            {
+                "ok": match is not None,
+                "domain": norm,
+                "module_state": match,
+                "note": "Module state is not authoritative DNS proof; verify both assigned NS with aa flag over TCP.",
+            }
+        )
+
 
 class PleskPanelCdpSession:
     """Scoped Chrome CDP automation for Plesk Panel UI flows."""
@@ -622,6 +695,110 @@ def query_delegated_ns(domain: str) -> List[str]:
     return []
 
 
+def _parse_dig_ds_output(text: str) -> List[Dict[str, Any]]:
+    records: List[Dict[str, Any]] = []
+    for line in text.splitlines():
+        if line.startswith(";") or not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) >= 5 and parts[2] == "IN" and parts[3] == "DS":
+            ttl = int(parts[1]) if parts[1].isdigit() else 0
+            records.append({"ttl": ttl, "rdata": " ".join(parts[4:])})
+    return records
+
+
+def query_dns_ds(
+    domain: str,
+    *,
+    nameservers: Sequence[str] = ("a-dns.pl", "f-dns.pl"),
+) -> Dict[str, Any]:
+    """Query parent DS records over TCP (+norec) before any NS delegation change (PLS-DNS-005)."""
+    norm = validate_domain(domain)
+    servers: Dict[str, Dict[str, Any]] = {}
+    max_ttl = 0
+    has_ds = False
+    for ns in nameservers:
+        proc = subprocess.run(
+            ["dig", "+tcp", "+norec", "DS", norm, f"@{ns}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        ds_rows = _parse_dig_ds_output(proc.stdout) if proc.returncode == 0 else []
+        aa = bool(re.search(r";;\s*flags:.*\baa\b", proc.stdout or ""))
+        if ds_rows:
+            has_ds = True
+            max_ttl = max(max_ttl, *(r["ttl"] for r in ds_rows))
+        servers[str(ns)] = {
+            "ok": proc.returncode == 0,
+            "aa": aa,
+            "ds_count": len(ds_rows),
+            "ds": ds_rows,
+        }
+    return {
+        "domain": norm,
+        "has_ds": has_ds,
+        "max_ttl": max_ttl,
+        "safe_to_delegate": all(v["ok"] and v["aa"] and v["ds_count"] == 0 for v in servers.values()),
+        "servers": servers,
+    }
+
+
+def query_authoritative_tcp(
+    host: str,
+    record_type: str,
+    nameserver: str,
+) -> Dict[str, Any]:
+    """Query an authoritative nameserver over TCP (+norec) and check the aa flag (PLS-DNS-006)."""
+    norm = validate_domain(host)
+    rtype = str(record_type or "A").strip().upper()
+    if rtype not in ("A", "AAAA", "CNAME", "NS", "MX", "TXT", "SOA"):
+        raise PleskPanelError(f"Unsupported DNS record type: {record_type!r}", code="PLS-INPUT-DNS-TYPE")
+    proc = subprocess.run(
+        ["dig", "+tcp", "+norec", f"@{nameserver}", norm, rtype],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    text = proc.stdout or ""
+    aa = bool(re.search(r";;\s*flags:.*\baa\b", text))
+    answers: List[str] = []
+    in_answer = False
+    for line in text.splitlines():
+        if ";; ANSWER SECTION:" in line:
+            in_answer = True
+            continue
+        if in_answer:
+            if not line.strip() or line.startswith(";"):
+                in_answer = False
+                continue
+            parts = line.split(None, 4)
+            if len(parts) == 5 and parts[3].upper() == rtype:
+                answers.append(parts[4].strip())
+    return {
+        "host": norm,
+        "record_type": rtype,
+        "nameserver": str(nameserver),
+        "ok": proc.returncode == 0,
+        "aa": aa,
+        "answers": sorted(answers),
+    }
+
+
+def _reusable_tls_dns_preflight(domain: str, origin_ip: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Reuse urirun-connector-plesk's DoH+system preflight contract when installed."""
+    try:
+        from urirun_connector_plesk.dns_providers import tls_dns_preflight
+    except ImportError:
+        return None
+    try:
+        return tls_dns_preflight(domain, origin_ip or "")
+    except Exception:
+        return None
+
+
 def probe_tls(domain: str, *, port: int = 443, timeout: float = 10.0) -> Dict[str, Any]:
     """Inspect live TLS certificate subject, issuer, expiry, and SANs."""
     norm = validate_domain(domain)
@@ -907,6 +1084,22 @@ def delete_subdomain(
     return redact_plesk_output(plan)
 
 
+def _probe_tls_after_issue(domain: str, *, attempts: int = 8, delay_seconds: float = 2.0) -> Dict[str, Any]:
+    """Poll `probe_tls` briefly after `sslit` returns so async nginx reload finishes cleanly."""
+    last: Dict[str, Any] = {"host": domain, "error": "tls_probe_not_run"}
+    for idx in range(max(1, attempts)):
+        try:
+            obs = probe_tls(domain)
+            if obs.get("covers_host"):
+                return obs
+            last = obs
+        except OSError as exc:
+            last = {"host": domain, "error": str(exc)}
+        if idx + 1 < attempts and delay_seconds > 0:
+            time.sleep(delay_seconds)
+    return last
+
+
 def issue_letsencrypt(
     client: PleskClient,
     *,
@@ -939,9 +1132,13 @@ def issue_letsencrypt(
     except OSError as exc:
         tls_before = {"host": norm, "error": str(exc)}
 
+    dns_preflight = _reusable_tls_dns_preflight(norm, origin_ip) if challenge == "http" else None
     dns_aligned = True
     if challenge == "http" and origin_ip:
-        dns_aligned = origin_ip.strip() in public_a
+        if isinstance(dns_preflight, dict):
+            dns_aligned = bool(dns_preflight.get("ready"))
+        else:
+            dns_aligned = origin_ip.strip() in public_a
 
     # Exact-SAN CLI arguments: never add -wildcard, -secure-mail, or -secure-webmail.
     sslit_params = ["--call", "sslit", "--certificate", "-issue", "-domain", norm, "-secure-domain"]
@@ -961,6 +1158,7 @@ def issue_letsencrypt(
         "public_a": public_a,
         "delegated_ns": delegated_ns,
         "dns_aligned": dns_aligned,
+        "dns_preflight": dns_preflight,
         "sslit_params": sslit_params,
         "plesk_certificates_stdout": str(cert_list.get("stdout") or "").strip(),
         "tls_before": tls_before,
@@ -987,10 +1185,7 @@ def issue_letsencrypt(
             client, dom_id, norm, include_www=include_www
         )
 
-    try:
-        result["tls_after"] = probe_tls(norm)
-    except OSError as exc:
-        result["tls_after"] = {"host": norm, "error": str(exc)}
+    result["tls_after"] = _probe_tls_after_issue(norm)
     result["applied"] = True
     return redact_plesk_output(result)
 
@@ -1186,6 +1381,24 @@ def _build_parser() -> argparse.ArgumentParser:
     p_http.add_argument("--url", required=True)
     p_http.add_argument("--require-encoding", action="store_true")
     p_http.add_argument("--timeout", type=float, default=20.0)
+
+    p_ds = sub.add_parser("dns-ds", help="Check parent DS records over TCP (+norec) before changing NS (PLS-DNS-005).")
+    p_ds.add_argument("--domain", required=True)
+    p_ds.add_argument("--ns", action="append", dest="nameservers")
+
+    p_auth = sub.add_parser("dns-auth", help="Query an authoritative nameserver over TCP (+norec) and verify aa flag.")
+    p_auth.add_argument("--host", required=True)
+    p_auth.add_argument("--type", dest="record_type", default="A")
+    p_auth.add_argument("--ns", required=True)
+
+    p_cfl = sub.add_parser("cf-list", help="List domains in Plesk Cloudflare DNS module (read-only).")
+    p_cfl.add_argument("--host", required=True)
+    p_cfl.add_argument("--api-key-env", default="PLESK_KEY")
+
+    p_cfe = sub.add_parser("cf-export", help="Export a Plesk zone via the Cloudflare DNS module.")
+    p_cfe.add_argument("--host", required=True)
+    p_cfe.add_argument("--domain", required=True)
+    p_cfe.add_argument("--api-key-env", default="PLESK_KEY")
     return parser
 
 
@@ -1201,9 +1414,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 require_encoding=args.require_encoding,
                 timeout=args.timeout,
             )
+        elif args.command == "dns-ds":
+            out = query_dns_ds(
+                args.domain,
+                nameservers=tuple(args.nameservers) if args.nameservers else ("a-dns.pl", "f-dns.pl"),
+            )
+        elif args.command == "dns-auth":
+            out = query_authoritative_tcp(args.host, args.record_type, args.ns)
         else:
             client = PleskClient(args.host, api_key_env=args.api_key_env)
-            if args.command == "subdomain-ensure":
+            if args.command == "cf-list":
+                out = {"ok": True, "domains": client.list_cloudflaredns_domains()}
+            elif args.command == "cf-export":
+                out = client.export_cloudflaredns_domain(args.domain)
+            elif args.command == "subdomain-ensure":
                 out = ensure_subdomain(
                     client,
                     subdomain=args.subdomain,
