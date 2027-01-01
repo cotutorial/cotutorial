@@ -451,18 +451,24 @@
           }
         },
         {
-          "id": "step-5-merge",
-          "title": "Merge {{pr}} once the checks describe the change, not the runner",
+          "id": "step-5-confirm-validator-merge",
+          "title": "Confirm that the independent Validator merged {{pr}}",
           "actor": "machine",
-          "kind": "write",
+          "kind": "read",
           "depends_on": [
             "step-4-verify-checks"
           ],
-          "requires_grant": true,
-          "description": "Squash merge with the ticket id in the commit message; stops when a required check fails for a reason the rebase introduced.",
-          "bang_commands": [
-            "gh pr merge {{pr}} --repo {{repo}} --squash"
-          ]
+          "requires_grant": false,
+          "description": "Only the independent Validator approves and merges. This step reads the result and never merges. While the pull request is open, run pr-autonomous-merge-diagnosis to find the first blocker.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json state --jq .state",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "MERGED"
+            },
+            "timeout": 60
+          }
         }
       ]
     },
@@ -629,19 +635,24 @@
           ]
         },
         {
-          "id": "step-5-merge",
-          "title": "Merge once the freshness check describes the new pin",
+          "id": "step-5-confirm-validator-merge",
+          "title": "Confirm that the independent Validator merged {{pr}}",
           "actor": "machine",
-          "kind": "write",
+          "kind": "read",
           "depends_on": [
             "step-4-publish-branch"
           ],
-          "requires_grant": true,
-          "description": "The freshness failure disappears only when the adopted version is the published stable; any other red check is triaged as infrastructure before merging.",
-          "bang_commands": [
-            "gh pr checks {{pr}} --repo {{repo}}",
-            "gh pr merge {{pr}} --repo {{repo}} --squash"
-          ]
+          "requires_grant": false,
+          "description": "Only the independent Validator approves and merges. This step reads the result and never merges. While the pull request is open, run pr-autonomous-merge-diagnosis to find the first blocker.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json state --jq .state",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "MERGED"
+            },
+            "timeout": 60
+          }
         }
       ]
     },
@@ -807,21 +818,40 @@
           ]
         },
         {
-          "id": "step-5-reverify-and-merge",
-          "title": "Prove the gate passes, publish under the lease and merge",
+          "id": "step-5-reverify-and-publish",
+          "title": "Prove the gate passes and publish under the lease",
           "actor": "machine",
           "kind": "write",
           "depends_on": [
             "step-4-bind-the-gate"
           ],
           "requires_grant": true,
-          "description": "The same gate that listed the errors must answer GOV-PASS before anything is pushed; then commit, push with the controller fencing and merge.",
+          "description": "The same gate that listed the errors must answer GOV-PASS before anything is pushed; then commit and push with the controller fencing.",
           "bang_commands": [
             "base=$(git merge-base HEAD origin/main); bash project/governance-check.sh --base \"$base\"",
             "git add -A",
-            "git push --force-with-lease origin HEAD:{{branch}}",
-            "gh pr merge {{pr}} --repo {{repo}} --squash"
+            "git push --force-with-lease origin HEAD:{{branch}}"
           ]
+        },
+        {
+          "id": "step-6-confirm-validator-merge",
+          "title": "Confirm that the independent Validator merged {{pr}}",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-5-reverify-and-publish"
+          ],
+          "requires_grant": false,
+          "description": "Only the independent Validator approves and merges. This step reads the result and never merges. While the pull request is open, run pr-autonomous-merge-diagnosis to find the first blocker.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json state --jq .state",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "MERGED"
+            },
+            "timeout": 60
+          }
         }
       ]
     },
@@ -932,19 +962,38 @@
         },
         {
           "id": "step-6-resume-machine-work",
-          "title": "Resume: refresh targets, merge what was approved, publish receipts",
+          "title": "Resume: refresh targets and publish receipts",
           "actor": "machine",
           "kind": "write",
           "depends_on": [
             "step-5-decide-standard-adoption"
           ],
           "requires_grant": true,
-          "description": "After the decisions the machine half runs on its own: adopt the published stable instead of a stale target, merge the approved pull requests, and record a receipt for every item that ended without a material change.",
+          "description": "After the decisions the machine half runs on its own: adopt the published stable instead of a stale target, read the checks, and record a receipt for every item that ended without a material change. The Validator merges what was approved.",
           "bang_commands": [
             "wellman adopt --root . --json",
-            "gh pr checks {{pr}} --repo {{repo}}",
-            "gh pr merge {{pr}} --repo {{repo}} --squash"
+            "gh pr checks {{pr}} --repo {{repo}}"
           ]
+        },
+        {
+          "id": "step-7-confirm-validator-merge",
+          "title": "Confirm that the independent Validator merged {{pr}}",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-6-resume-machine-work"
+          ],
+          "requires_grant": false,
+          "description": "Only the independent Validator approves and merges. This step reads the result and never merges. While the pull request is open, run pr-autonomous-merge-diagnosis to find the first blocker.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json state --jq .state",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "MERGED"
+            },
+            "timeout": 60
+          }
         }
       ]
     },
@@ -1112,19 +1161,38 @@
         },
         {
           "id": "step-4-publish-and-close",
-          "title": "Push under the ticket lease and merge once the interpreter job is green",
+          "title": "Push under the ticket lease and read the checks",
           "actor": "machine",
           "kind": "write",
           "depends_on": [
             "step-3-record-and-verify"
           ],
           "requires_grant": true,
-          "description": "The same job that was red must turn green; an unrelated red check is triaged as infrastructure before merging. This is what closes the loop opened in step 1.",
+          "description": "The same job that was red must turn green; an unrelated red check is triaged as infrastructure. This is what closes the loop opened in step 1.",
           "bang_commands": [
             "git push --force-with-lease origin HEAD:{{branch}}",
-            "gh pr checks {{pr}} --repo {{repo}}",
-            "gh pr merge {{pr}} --repo {{repo}} --squash"
+            "gh pr checks {{pr}} --repo {{repo}}"
           ]
+        },
+        {
+          "id": "step-5-confirm-validator-merge",
+          "title": "Confirm that the independent Validator merged {{pr}}",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-publish-and-close"
+          ],
+          "requires_grant": false,
+          "description": "Only the independent Validator approves and merges. This step reads the result and never merges. While the pull request is open, run pr-autonomous-merge-diagnosis to find the first blocker.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json state --jq .state",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "MERGED"
+            },
+            "timeout": 60
+          }
         }
       ]
     },
@@ -2748,6 +2816,120 @@
             "step-5-report-return-package-validation"
           ],
           "description": "Owner reviews pinned receipts, digests, and gaps; missing independent verifier or evidence binding keeps production_gate HOLD."
+        }
+      ]
+    },
+    {
+      "id": "pr-autonomous-merge-diagnosis",
+      "title": "Find out why pull request {{pr}} of {{repo}} is not merged autonomously",
+      "summary": "Read-only. Five ordered checks stop at the first blocker: draft or closed, conflict, change request, failed check, missing OneDev verification. When all pass, the independent Validator has everything it needs. Nothing here approves or merges.",
+      "tags": [
+        "pull-request",
+        "merge",
+        "autonomy",
+        "validator",
+        "onedev",
+        "diagnosis",
+        "read-only"
+      ],
+      "steps": [
+        {
+          "id": "step-1-open",
+          "title": "Check that {{pr}} is open and not a draft",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [],
+          "requires_grant": false,
+          "description": "A draft, closed or already merged pull request is not a candidate for publication.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json state,isDraft --jq 'if .state==\"OPEN\" and (.isDraft|not) then \"READY\" else \"NOT_A_CANDIDATE state=\\(.state) draft=\\(.isDraft)\" end'",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "READY"
+            },
+            "timeout": 60
+          }
+        },
+        {
+          "id": "step-2-no-conflict",
+          "title": "Check that {{pr}} has no conflict with its base",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-1-open"
+          ],
+          "requires_grant": false,
+          "description": "CONFLICTING needs a merge of the base branch. UNKNOWN means GitHub is still computing; read again later.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json mergeable,mergeStateStatus --jq '\"\\(if .mergeable==\"MERGEABLE\" then \"NO_CONFLICT\" else \"BLOCKED\" end) mergeable=\\(.mergeable) state=\\(.mergeStateStatus)\"'",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "NO_CONFLICT"
+            },
+            "timeout": 60
+          }
+        },
+        {
+          "id": "step-3-no-change-request",
+          "title": "Check that no reviewer asks for changes on the current head",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-2-no-conflict"
+          ],
+          "requires_grant": false,
+          "description": "Counts only the last decision of each reviewer on the current head. Read the review and push a corrected head; never dismiss it.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json reviews,headRefOid --jq '.headRefOid as $h | [.reviews[] | select(.commit.oid==$h and (.state==\"APPROVED\" or .state==\"CHANGES_REQUESTED\"))] | group_by(.author.login) | map(last) | map(select(.state==\"CHANGES_REQUESTED\") | .author.login) | if length==0 then \"NO_CHANGE_REQUEST\" else \"CHANGES_REQUESTED by \\(join(\", \"))\" end'",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "NO_CHANGE_REQUEST"
+            },
+            "timeout": 60
+          }
+        },
+        {
+          "id": "step-4-no-failed-check",
+          "title": "Check that no check failed on the current head",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-3-no-change-request"
+          ],
+          "requires_grant": false,
+          "description": "Names every failed check. A check that never started, for example because of hosted billing, is an infrastructure problem and not a code defect.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json statusCheckRollup --jq '[.statusCheckRollup[] | select((.conclusion // .state) as $s | [\"FAILURE\",\"ERROR\",\"TIMED_OUT\",\"ACTION_REQUIRED\",\"STARTUP_FAILURE\"] | index($s)) | (.name // .context)] | if length==0 then \"NO_FAILED_CHECK\" else \"FAILED: \\(join(\", \"))\" end'",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "NO_FAILED_CHECK"
+            },
+            "timeout": 60
+          }
+        },
+        {
+          "id": "step-5-onedev-verified",
+          "title": "Check that OneDev verified the current head",
+          "actor": "machine",
+          "kind": "read",
+          "depends_on": [
+            "step-4-no-failed-check"
+          ],
+          "requires_grant": false,
+          "description": "Without this status the Validator waits. PENDING means the queue has the head; MISSING means no profile or no intake for this repository.",
+          "probe": {
+            "type": "shell",
+            "command": "gh pr view {{pr}} --repo {{repo}} --json statusCheckRollup --jq '[.statusCheckRollup[] | select(.context==\"onedev/local-verify\") | .state] | (last // \"MISSING\") | if .==\"SUCCESS\" then \"ONEDEV_VERIFIED\" else \"WAITING onedev/local-verify=\\(.)\" end'",
+            "expect": {
+              "exit": 0,
+              "stdout_contains": "ONEDEV_VERIFIED"
+            },
+            "timeout": 60
+          }
         }
       ]
     }
