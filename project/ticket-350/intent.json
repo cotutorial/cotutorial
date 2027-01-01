@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-350",
+  "summary": "Add generic read-only Planfile reconciliation scanner (PLF-44651)",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-350/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/cotutorial/atlas_reconcile.py",
+    "tests/test_atlas_ticket_reconciliation.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
