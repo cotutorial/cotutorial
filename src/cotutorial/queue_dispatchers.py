@@ -15,10 +15,10 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import threading
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any
 
 from cotutorial.queue_engine import (
     ContinuousQueueRunner,
@@ -37,7 +37,7 @@ DISPATCHER_MODES = frozenset({"park", "koru", "willman", "auto"})
 DEFAULT_WILLMAN_HUB = os.environ.get("WILLMAN_HUB_URL", "http://127.0.0.1:8780")
 
 
-def _resolve_repo_path(payload: Dict[str, Any]) -> str:
+def _resolve_repo_path(payload: dict[str, Any]) -> str:
     ticket = payload.get("ticket") if isinstance(payload.get("ticket"), dict) else {}
     for candidate in (
         payload.get("repo_path"),
@@ -51,19 +51,25 @@ def _resolve_repo_path(payload: Dict[str, Any]) -> str:
     return ""
 
 
-def _resolve_koru_cmd(koru_bin: Optional[str] = None) -> Optional[List[str]]:
+def _resolve_koru_cmd(koru_bin: str | None = None) -> list[str] | None:
     exe = koru_bin or shutil.which("koru")
     return [exe] if exe else None
 
 
-def _resolve_willman_cmd(willman_bin: Optional[str] = None) -> Optional[List[str]]:
+def _resolve_willman_cmd(willman_bin: str | None = None) -> list[str] | None:
     if willman_bin:
         return [willman_bin]
     exe = shutil.which("willman")
     if exe:
         return [exe]
-    venv_py = Path("/home/tom/github/heyasa/willman/.venv/bin/python")
-    if venv_py.is_file():
+    try:
+        home = Path.home()
+    except RuntimeError:
+        return None
+    if not home.is_absolute():
+        return None
+    venv_py = home / "github/heyasa/willman/.venv/bin/python"
+    if venv_py.is_file() and os.access(venv_py, os.X_OK):
         return [str(venv_py), "-m", "willman.cli"]
     return None
 
@@ -71,7 +77,7 @@ def _resolve_willman_cmd(willman_bin: Optional[str] = None) -> Optional[List[str
 def dispatch_to_koru(
     task: QueueTask,
     *,
-    koru_bin: Optional[str] = None,
+    koru_bin: str | None = None,
     actor: str = "cotutorial-loop",
     timeout: float = 300.0,
     dry_run: bool = False,
@@ -116,7 +122,7 @@ def dispatch_to_koru(
     if dry_run:
         cmd.append("--dry-run")
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(5.0, float(timeout)))
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(5.0, float(timeout)), check=False)
     receipt = {
         "dispatcher": "koru",
         "ticket_id": ticket_id,
@@ -152,7 +158,7 @@ def dispatch_to_willman(
     task: QueueTask,
     *,
     willman_hub: str = DEFAULT_WILLMAN_HUB,
-    willman_bin: Optional[str] = None,
+    willman_bin: str | None = None,
     timeout: float = 60.0,
     enqueue_only: bool = True,
     dry_run: bool = False,
@@ -191,7 +197,7 @@ def dispatch_to_willman(
         cmd.append("--enqueue-only")
     cmd.append(instruction)
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(5.0, float(timeout)))
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=max(5.0, float(timeout)), check=False)
     receipt = {
         "dispatcher": "willman",
         "hub": willman_hub,
@@ -221,8 +227,8 @@ def make_autonomous_executor(
     *,
     mode: str = "auto",
     willman_hub: str = DEFAULT_WILLMAN_HUB,
-    koru_bin: Optional[str] = None,
-    willman_bin: Optional[str] = None,
+    koru_bin: str | None = None,
+    willman_bin: str | None = None,
     koru_timeout: float = 300.0,
     willman_timeout: float = 60.0,
     enqueue_only: bool = True,
@@ -309,7 +315,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     db_path = Path(args.db).expanduser() if args.db else default_queue_db_path()
     store = QueueStore(db_path)
@@ -345,8 +351,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             pass
 
         worker_count = max(1, int(args.workers))
-        results: List[Dict[str, Any]] = []
-        threads: List[threading.Thread] = []
+        results: list[dict[str, Any]] = []
+        threads: list[threading.Thread] = []
 
         def _worker(idx: int) -> None:
             runner = ContinuousQueueRunner(

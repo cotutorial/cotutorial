@@ -975,8 +975,8 @@
             }
           ],
           "bang_commands": [
-            "for d in /home/tom/github/subactor/.worktrees/.quarantine/*/; do git -C \"$d\" rev-parse --git-common-dir 2>/dev/null && git -C \"$d\" status --porcelain | wc -l; done",
-            "git -C /home/tom/github/subactor/.worktrees/.quarantine rev-parse --is-inside-work-tree"
+            "for d in \"$HOME/github/subactor/.worktrees/.quarantine\"/*/; do git -C \"$d\" rev-parse --git-common-dir 2>/dev/null && git -C \"$d\" status --porcelain | wc -l; done",
+            "git -C \"$HOME/github/subactor/.worktrees/.quarantine\" rev-parse --is-inside-work-tree"
           ],
           "probe": {
             "type": "needs_probe",

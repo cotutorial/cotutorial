@@ -5,17 +5,60 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Any, List
+from typing import Any
 
 import pytest
 
 from cotutorial.queue_dispatchers import (
+    _resolve_willman_cmd,
     dispatch_to_koru,
     dispatch_to_willman,
-    main as dispatch_cli_main,
     make_autonomous_executor,
 )
+from cotutorial.queue_dispatchers import (
+    main as dispatch_cli_main,
+)
 from cotutorial.queue_engine import ContinuousQueueRunner, QueueStore, QueueTask
+
+
+def test_willman_prefers_explicit_command_then_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("cotutorial.queue_dispatchers.shutil.which", lambda name: "/opt/bin/willman")
+    assert _resolve_willman_cmd("/custom path/willman") == ["/custom path/willman"]
+    assert _resolve_willman_cmd() == ["/opt/bin/willman"]
+
+
+def test_willman_fallback_uses_only_current_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "operator with spaces"
+    monkeypatch.setattr("cotutorial.queue_dispatchers.shutil.which", lambda name: None)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    interpreter = home / "github/heyasa/willman/.venv/bin/python"
+    assert _resolve_willman_cmd() is None
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch(mode=0o600)
+    assert _resolve_willman_cmd() is None
+    interpreter.chmod(0o700)
+    assert _resolve_willman_cmd() == [str(interpreter), "-m", "willman.cli"]
+
+
+def test_willman_unresolved_home_returns_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(cls: type[Path]) -> Path:
+        raise RuntimeError("no home directory")
+
+    monkeypatch.setattr("cotutorial.queue_dispatchers.shutil.which", lambda name: None)
+    monkeypatch.setattr(Path, "home", classmethod(missing))
+    assert _resolve_willman_cmd() is None
+
+
+def test_willman_ignores_relative_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("cotutorial.queue_dispatchers.shutil.which", lambda name: None)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: Path("relative")))
+    interpreter = tmp_path / "relative/github/heyasa/willman/.venv/bin/python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch(mode=0o700)
+    assert _resolve_willman_cmd() is None
 
 
 def test_koru_dispatcher_executes_ticket_and_records_receipt(
@@ -24,9 +67,9 @@ def test_koru_dispatcher_executes_ticket_and_records_receipt(
 ) -> None:
     repo_dir = tmp_path / "demo-repo"
     repo_dir.mkdir()
-    captured: List[List[str]] = []
+    captured: list[list[str]] = []
 
-    def fake_run(cmd: List[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         captured.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr="")
 
@@ -64,7 +107,7 @@ def test_koru_dispatcher_parks_safely_when_repo_path_missing() -> None:
 def test_willman_dispatcher_submits_and_retries_on_hub_error(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"n": 0}
 
-    def fake_run(cmd: List[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls["n"] += 1
         if calls["n"] == 1:
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="connection refused")
