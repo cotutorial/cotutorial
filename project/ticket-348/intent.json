@@ -1,0 +1,87 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-348",
+  "summary": "Prepare CoTutorial 0.14.0 release metadata",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-348/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "dockuri.json",
+    "docs/HELP.json",
+    "docs/HELP.md",
+    "pyproject.toml",
+    "src/registry/generated/dockuri.projection.json",
+    "src/registry/generated/dockuri.projection.json.meta.json",
+    "uriprocess.json"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "2d00c8883a456ed3889371121027fb95116d9572",
+    "targetBranch": "main",
+    "outcome": "The current code has its own version number.",
+    "nonGoals": [
+      "No upload to PyPI and no tag.",
+      "No change of behavior or dependencies."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 8,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Change only release metadata.",
+      "components": [
+        {
+          "name": "release-metadata",
+          "paths": [
+            "VERSION",
+            "pyproject.toml",
+            "dockuri.json",
+            "uriprocess.json",
+            "docs/HELP.md",
+            "docs/HELP.json",
+            "src/registry/generated/dockuri.projection.json",
+            "src/registry/generated/dockuri.projection.json.meta.json"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh",
+          "pytest -q"
+        ],
+        "evidence": "Every version source says 0.14.0, the registry projection is rebuilt, and the dependencies are unchanged."
+      }
+    ]
+  }
+}
