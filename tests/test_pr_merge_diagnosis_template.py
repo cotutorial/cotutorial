@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -52,7 +51,6 @@ def _review(state: str, head: str = HEAD) -> dict:
     return {"author": {"login": "validator"}, "commit": {"oid": head}, "state": state}
 
 
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq evaluates the filters that gh runs")
 @pytest.mark.parametrize("pull_request, blocker", [
     (_pull_request(), None),
     (_pull_request(state="MERGED"), "step-1-open"),
