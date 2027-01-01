@@ -132,6 +132,7 @@ def emit_tutorial_uribus_jsonl(
     tpl_uri = f"proc://cotutorial/scenario/{clean_segment(tut.id)}"
     records: List[Dict[str, Any]] = []
 
+    plan_run_id = run_id if eff_mode == "plan" else None
     tpl_root = build_uribus_record(
         kind="template",
         uri=tpl_uri,
@@ -139,6 +140,7 @@ def emit_tutorial_uribus_jsonl(
         summary=f"Template: {tut.title}",
         inputs=[f"urn:cotutorial:device:{clean_segment(device_id)}"] if device_id else (),
         outputs=[root_urn],
+        run_id=plan_run_id,
         metadata={"tutorial_id": tut.id, "plan_hash": tut.plan_hash, "step_count": len(tut.steps)},
         at_us=base_us,
     )
@@ -190,6 +192,7 @@ def emit_tutorial_uribus_jsonl(
                     uri=str(sensor.get("uri") or f"sensor://cotutorial/{clean_segment(tut.id)}/{clean_segment(step.id)}"),
                     status="unknown",
                     summary=str(sensor.get("description") or f"Declared sensor for {step.id}"),
+                    run_id=plan_run_id,
                     causation_id=tpl_root["event_id"],
                     metadata={"step_id": step.id, "declared": True},
                     at_us=base_us + idx + 100 + s_idx,
@@ -203,6 +206,7 @@ def emit_tutorial_uribus_jsonl(
                     uri=str(trig.get("uri") or f"trigger://cotutorial/{clean_segment(tut.id)}/{clean_segment(step.id)}"),
                     status="armed",
                     summary=f"Trigger on {trig.get('on_uri_pattern', '*')}",
+                    run_id=plan_run_id,
                     causation_id=tpl_root["event_id"],
                     metadata={"step_id": step.id, "trigger_rule": trig},
                     at_us=base_us + idx + 200 + t_idx,
