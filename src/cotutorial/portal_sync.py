@@ -527,7 +527,15 @@ def tutorial_from_registry_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
             kind = "write"
         deps = list(step.get("depends_on") if isinstance(step.get("depends_on"), list) else ([prev_id] if prev_id else []))
         actions = list(step.get("actions") or [])
-        if not actions:
+        # A shell read probe has its own opt-in and timeout. Inventing a proc://
+        # action here makes URI Bus reject the plan before it can report that
+        # the shell probe was refused. Keep all explicitly declared actions.
+        probe = step.get("probe")
+        shell_read = (
+            actor == "machine" and kind == "read" and not step.get("uri")
+            and isinstance(probe, dict) and probe.get("type") == "shell"
+        )
+        if not actions and not shell_read:
             if bang_cmds:
                 timeout_raw = step.get("timeout_seconds") or 3600
                 try:
@@ -551,7 +559,7 @@ def tutorial_from_registry_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
                 "kind": kind,
                 "description": str(step.get("description") or cmd or step.get("title") or sid),
                 "depends_on": deps,
-                "probe": step.get("probe"),
+                "probe": probe,
                 "bang_links": bang_links,
                 "bang_commands": bang_cmds,
                 "boundary_code": step.get("boundary_code"),
