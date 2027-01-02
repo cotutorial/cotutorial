@@ -1,0 +1,82 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-351",
+  "summary": "Qualify sanitized Atlas observations with explicit runtime and causal evidence (PLF-44589)",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-351/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "docs/research/atlas-r6103/owner_readback.py",
+    "docs/research/atlas-r6103/test_owner_readback.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "bfbd2aa1b3996792a2d264837e7c295a921f575f",
+    "targetBranch": "main",
+    "outcome": "Export bounded owner observations to the existing Atlas integration qualifier, with explicit gaps and no effect authority.",
+    "nonGoals": [
+      "No background service, credentials, raw journal ingestion, GitHub traffic or independent acceptance.",
+      "No changes to the qualification package, Atlas archives, product runtime or registry."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 29,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep the standard-library collector beside the Atlas research material and read only explicit local exports. Project allowlisted facts and opaque correlators into the existing probe format. Keep qualification and all runtime actions independent.",
+      "components": [
+        {
+          "name": "atlas-qualification",
+          "paths": [
+            "docs/research/atlas-r6103/owner_readback.py",
+            "docs/research/atlas-r6103/test_owner_readback.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert only the two reviewed research files through the normal delivery process. Existing receipts and Atlas packages remain unchanged."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -I -B -m unittest discover -s docs/research/atlas-r6103 -p test_owner_readback.py"
+        ],
+        "evidence": "Check the exact source identity, a five-stage causal chain, paired CI and explicit gaps. Test incomplete, conflicting, malformed and sensitive inputs with the original evaluator independently."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -I -B -m unittest discover -s docs/research/atlas-r6103 -p test_owner_readback.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Verify runner compatibility on a pinned CoTutorial 0.14.0 base. Retain the sanitized independent observation and the input digest with no production action."
+      }
+    ]
+  }
+}
