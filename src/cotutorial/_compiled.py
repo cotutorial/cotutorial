@@ -40,11 +40,14 @@ def reduce_run_state(tutorial: Dict[str, Any], step_results: Dict[str, Dict[str,
         if st in ("passed", "completed", "skipped"):
             completed += 1
             continue
+        actor = str(step.get("actor") or "machine")
         if st == "failed":
             failed_steps.append(sid)
+            # Satisfied prerequisites do not schedule a retry of a failed task.
+            if actor != "human":
+                continue
         deps = [str(d) for d in (step.get("depends_on") or [])]
         if all(statuses.get(d) in ("passed", "completed", "skipped") for d in deps):
-            actor = str(step.get("actor") or "machine")
             if actor == "human":
                 awaiting_human.append(sid)
             else:
